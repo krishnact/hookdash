@@ -45,6 +45,14 @@ export const deliverySettingsSchema = deliverySettingsBaseSchema.refine(
   },
 );
 
+export const retentionSettingsBaseSchema = z.object({
+  enabled: z.boolean().default(true),
+  retention_days: z.number().int().min(1).max(3650).default(30),
+  keep_dead_letter: z.boolean().default(true),
+  cleanup_interval_minutes: z.number().int().min(5).max(1440).default(60),
+  batch_size: z.number().int().min(50).max(5000).default(500),
+});
+
 export const configSchema = z.object({
   server: z.object({
     port: z.number().int().min(1).max(65535).default(9090),
@@ -61,6 +69,8 @@ export const configSchema = z.object({
     url: z.string().min(1).optional(),
     key_prefix: z.string().min(1).default('hookdash:rl'),
   }).default({}),
+
+  retention: retentionSettingsBaseSchema.default({}),
 
   sources: z.array(sourceConfigSchema).default([]),
 });

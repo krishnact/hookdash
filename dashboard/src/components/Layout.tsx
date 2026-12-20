@@ -4,10 +4,21 @@ interface LayoutProps {
   currentPage: string;
   onNavigate: (page: string) => void;
   sseConnected: boolean;
+  updatesPaused: boolean;
+  onTogglePause: () => void;
+  onManualRefresh: () => void;
   children: React.ReactNode;
 }
 
-export function Layout({ currentPage, onNavigate, sseConnected, children }: LayoutProps) {
+export function Layout({
+  currentPage,
+  onNavigate,
+  sseConnected,
+  updatesPaused,
+  onTogglePause,
+  onManualRefresh,
+  children,
+}: LayoutProps) {
   return (
     <div style={{ display: 'flex', minHeight: '100vh' }}>
       {/* Sidebar */}
@@ -119,7 +130,7 @@ export function Layout({ currentPage, onNavigate, sseConnected, children }: Layo
               transition: 'all 0.2s',
             }}
           >
-            <span>🔄</span> Retry Policy
+            <span>⚙️</span> Settings
           </button>
 
           <button
@@ -145,22 +156,63 @@ export function Layout({ currentPage, onNavigate, sseConnected, children }: Layo
           </button>
         </nav>
 
-        {/* Live Status indicator */}
+        {/* Live Status & Bandwidth Control */}
         <div
           style={{
             display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            padding: '12px 16px',
+            flexDirection: 'column',
+            gap: '10px',
+            padding: '12px 14px',
             background: 'rgba(255, 255, 255, 0.02)',
             borderRadius: '8px',
             border: '1px solid var(--border-color)',
-            fontSize: '13px',
-            color: sseConnected ? 'var(--text-primary)' : 'var(--text-muted)',
+            fontSize: '12px',
+            color: updatesPaused ? 'var(--warning-color)' : sseConnected ? 'var(--text-primary)' : 'var(--text-muted)',
           }}
         >
-          <span className={sseConnected ? 'live-indicator' : ''} style={{ background: sseConnected ? undefined : '#4b5563', boxShadow: sseConnected ? undefined : 'none', width: '8px', height: '8px', borderRadius: '50%', display: 'inline-block' }} />
-          {sseConnected ? 'Real-time Feed Connected' : 'Connecting Feed...'}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span
+              className={!updatesPaused && sseConnected ? 'live-indicator' : ''}
+              style={{
+                background: updatesPaused
+                  ? 'var(--warning-color)'
+                  : sseConnected
+                    ? undefined
+                    : '#4b5563',
+                boxShadow: updatesPaused || !sseConnected ? 'none' : undefined,
+                width: '8px',
+                height: '8px',
+                borderRadius: '50%',
+                display: 'inline-block',
+                flexShrink: 0,
+              }}
+            />
+            <span>
+              {updatesPaused
+                ? 'Updates Paused'
+                : sseConnected
+                  ? 'Live (every 5s)'
+                  : 'Connecting Feed...'}
+            </span>
+          </div>
+          <div style={{ display: 'flex', gap: '6px' }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ flex: 1, justifyContent: 'center', padding: '5px 8px', fontSize: '11px' }}
+              onClick={onTogglePause}
+            >
+              {updatesPaused ? 'Resume' : 'Pause'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ flex: 1, justifyContent: 'center', padding: '5px 8px', fontSize: '11px' }}
+              onClick={onManualRefresh}
+            >
+              Refresh
+            </button>
+          </div>
         </div>
       </aside>
 

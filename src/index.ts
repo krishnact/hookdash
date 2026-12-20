@@ -40,10 +40,14 @@ program
       const worker = new DeliveryWorker(config, app.rateLimiter);
       worker.start();
 
+      // Start automatic SQLite retention cleanup
+      app.retentionCleaner.start();
+
       // Graceful shutdown
       const shutdown = async (signal: string) => {
         console.log(`\n[hookdash] ${signal} received, shutting down...`);
         worker.stop();
+        app.retentionCleaner.stop();
         await app.close();
         closeDatabase();
         console.log('[hookdash] Goodbye! 👋');
@@ -109,6 +113,13 @@ delivery:
   retry_backoff_multiplier: 2    # exponential backoff multiplier
   circuit_failure_threshold: 5   # consecutive failures to open circuit
   circuit_cooldown_ms: 60000     # open circuit cooldown (ms)
+
+retention:
+  enabled: true                  # automatic SQLite cleanup
+  retention_days: 30             # delete completed events older than N days
+  keep_dead_letter: true         # preserve dead-letter events for inspection
+  cleanup_interval_minutes: 60   # minutes between cleanup runs
+  batch_size: 500                # rows deleted per batch
 
 # Optional Redis for distributed per-endpoint rate limiting (falls back to in-memory)
 # redis:

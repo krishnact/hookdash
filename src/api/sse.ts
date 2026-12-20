@@ -1,13 +1,68 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { deliveryEvents } from '../delivery/worker.js';
 
+const BATCH_INTERVAL_MS = 5000;
+
 // Global registry of active SSE connections
 const activeClients = new Set<(event: string, data: any) => void>();
 
+// Server-side coalescing state so high webhook volume doesn't flood browsers
+let pendingNewEvents = 0;
+let pendingDeliveryUpdates = 0;
+let flushTimerId: NodeJS.Timeout | null = null;
+
+function flushBatch(): void {
+  flushTimerId = null;
+  if (pendingNewEvents === 0 && pendingDeliveryUpdates === 0) return;
+
+  const payload = {
+    new_events: pendingNewEvents,
+    delivery_updates: pendingDeliveryUpdates,
+    timestamp: new Date().toISOString(),
+  };
+
+  pendingNewEvents = 0;
+  pendingDeliveryUpdates = 0;
+
+  if (activeClients.size === 0) return;
+  for (const send of activeClients) {
+    send('batch:update', payload);
+  }
+}
+
+function scheduleFlush(): void {
+  if (flushTimerId || activeClients.size === 0) return;
+  flushTimerId = setTimeout(flushBatch, BATCH_INTERVAL_MS);
+  flushTimerId.unref?.();
+}
+
+// Coalesce delivery worker updates into the shared 5-second batch window
+deliveryEvents.on('delivery:update', () => {
+  if (activeClients.size === 0) return;
+  pendingDeliveryUpdates++;
+  scheduleFlush();
+});
+
 /**
  * Broadcast an event to all active dashboard SSE connections.
+ * High-frequency events (event:new, delivery:update) are coalesced and flushed
+ * once every 5 seconds as a compact batch:update frame to save bandwidth.
  */
 export function broadcastSSE(event: string, data: any): void {
+  if (activeClients.size === 0) return;
+
+  if (event === 'event:new') {
+    pendingNewEvents++;
+    scheduleFlush();
+    return;
+  }
+
+  if (event === 'delivery:update') {
+    pendingDeliveryUpdates++;
+    scheduleFlush();
+    return;
+  }
+
   for (const send of activeClients) {
     send(event, data);
   }
@@ -36,20 +91,21 @@ export const sseRoutes: FastifyPluginAsync = async (fastify) => {
     }, 15000);
 
     // Initial message
-    send('connected', { timestamp: new Date().toISOString() });
-
-    // Listen to delivery worker events
-    const onDeliveryUpdate = (data: any) => {
-      send('delivery:update', data);
-    };
-
-    deliveryEvents.on('delivery:update', onDeliveryUpdate);
+    send('connected', {
+      timestamp: new Date().toISOString(),
+      batch_interval_ms: BATCH_INTERVAL_MS,
+    });
 
     // Cleanup on disconnect
     request.raw.on('close', () => {
       clearInterval(heartbeatId);
       activeClients.delete(send);
-      deliveryEvents.off('delivery:update', onDeliveryUpdate);
+      if (activeClients.size === 0 && flushTimerId) {
+        clearTimeout(flushTimerId);
+        flushTimerId = null;
+        pendingNewEvents = 0;
+        pendingDeliveryUpdates = 0;
+      }
     });
 
     // Tell Fastify not to send standard response

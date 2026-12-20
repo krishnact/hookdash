@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { Layout } from './components/Layout.tsx';
 import { StatsCards } from './components/StatsCards.tsx';
 import { EventList } from './components/EventList.tsx';
@@ -8,12 +8,21 @@ import { EndpointList } from './components/EndpointList.tsx';
 import { RetrySettings } from './components/RetrySettings.tsx';
 import { api, connectSSE } from './api/client.ts';
 
+const PAUSED_STORAGE_KEY = 'hookdash.updatesPaused';
+
 export default function App() {
   const [currentPage, setCurrentPage] = useState('events'); // events | sources | endpoints | retry | stats
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
-  
-  // SSE Connection
+
+  // SSE Connection & Pause toggle (persisted to save bandwidth)
   const [sseConnected, setSseConnected] = useState(false);
+  const [updatesPaused, setUpdatesPaused] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(PAUSED_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
 
   // Shared Data States
   const [sources, setSources] = useState<any[]>([]);
@@ -30,8 +39,13 @@ export default function App() {
     event_type: '',
   });
 
+  const pageRef = useRef(page);
+  const filtersRef = useRef(filters);
+  pageRef.current = page;
+  filtersRef.current = filters;
+
   // Load basic components context
-  const loadSharedData = async () => {
+  const loadSharedData = useCallback(async () => {
     try {
       const [statsRes, sourcesRes] = await Promise.all([
         api.getStats(),
@@ -42,60 +56,117 @@ export default function App() {
     } catch (err) {
       console.error('Failed to load dashboard context data:', err);
     }
-  };
+  }, []);
 
   // Load events list on page/filter change
-  const loadEvents = async () => {
+  const loadEvents = useCallback(async (overridePage?: number, overrideFilters?: typeof filters) => {
     try {
+      const activePage = overridePage ?? pageRef.current;
+      const activeFilters = overrideFilters ?? filtersRef.current;
       const res = await api.getEvents({
-        page,
+        page: activePage,
         per_page: 20,
-        ...filters,
+        ...activeFilters,
       });
       setEvents(res.data);
       setTotalEvents(res.total);
     } catch (err) {
       console.error('Failed to fetch events:', err);
     }
-  };
-
-  useEffect(() => {
-    loadSharedData();
   }, []);
 
   useEffect(() => {
-    loadEvents();
-  }, [page, filters]);
+    loadSharedData();
+  }, [loadSharedData]);
 
-  // Connect SSE for Real-time events pipeline updates
   useEffect(() => {
-    const disconnect = connectSSE((event, _data) => {
+    loadEvents(page, filters);
+  }, [page, filters, loadEvents]);
+
+  // Connect SSE for batched 5-second updates; disconnects completely when paused to save bandwidth
+  useEffect(() => {
+    if (updatesPaused) {
+      setSseConnected(false);
+      return;
+    }
+
+    let pendingTimer: number | null = null;
+    let pendingNewEvents = false;
+    let pendingDeliveryUpdate = false;
+
+    const flushPending = () => {
+      pendingTimer = null;
+      const hasNew = pendingNewEvents;
+      const hasDelivery = pendingDeliveryUpdate;
+      pendingNewEvents = false;
+      pendingDeliveryUpdate = false;
+
+      if (!hasNew && !hasDelivery) return;
+      loadSharedData();
+      if (hasDelivery || (hasNew && pageRef.current === 1)) {
+        loadEvents();
+      }
+    };
+
+    const disconnect = connectSSE((event, data) => {
       if (event === 'connected') {
         setSseConnected(true);
-      }
-      
-      // On new webhook event incoming
-      if (event === 'event:new') {
-        // Trigger a reload of lists and stats
-        loadSharedData();
-        // If we are on page 1, pull down new events immediately
-        if (page === 1) {
-          loadEvents();
-        }
+        return;
       }
 
-      // On delivery attempt completed / state update
-      if (event === 'delivery:update') {
-        loadSharedData();
-        loadEvents();
+      if (event === 'batch:update') {
+        const hasNew = Boolean(data?.new_events);
+        const hasDelivery = Boolean(data?.delivery_updates);
+        if (hasNew || hasDelivery) {
+          loadSharedData();
+          if (hasDelivery || (hasNew && pageRef.current === 1)) {
+            loadEvents();
+          }
+        }
+        return;
+      }
+
+      // Legacy fallback: coalesce individual events into a 5s client window
+      if (event === 'event:new') {
+        pendingNewEvents = true;
+      } else if (event === 'delivery:update') {
+        pendingDeliveryUpdate = true;
+      }
+
+      if (pendingTimer === null && (pendingNewEvents || pendingDeliveryUpdate)) {
+        pendingTimer = window.setTimeout(flushPending, 5000);
       }
     });
 
     return () => {
+      if (pendingTimer !== null) {
+        window.clearTimeout(pendingTimer);
+      }
       disconnect();
       setSseConnected(false);
     };
-  }, [page, filters]);
+  }, [updatesPaused, loadSharedData, loadEvents]);
+
+  const handleTogglePause = () => {
+    setUpdatesPaused((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(PAUSED_STORAGE_KEY, String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      if (!next) {
+        loadSharedData();
+        loadEvents();
+      }
+      return next;
+    });
+  };
+
+  const handleManualRefresh = () => {
+    loadSharedData();
+    loadEvents();
+  };
 
   const handleSelectEvent = (id: string) => {
     setSelectedEventId(id);
@@ -117,6 +188,9 @@ export default function App() {
       currentPage={selectedEventId ? 'events' : currentPage}
       onNavigate={handleNavigate}
       sseConnected={sseConnected}
+      updatesPaused={updatesPaused}
+      onTogglePause={handleTogglePause}
+      onManualRefresh={handleManualRefresh}
     >
       {/* 1. Event Detail View */}
       {selectedEventId && (

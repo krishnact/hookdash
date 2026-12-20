@@ -110,6 +110,14 @@ export interface RedisConfig {
   key_prefix: string;
 }
 
+export interface RetentionConfig {
+  enabled: boolean;
+  retention_days: number;
+  keep_dead_letter: boolean;
+  cleanup_interval_minutes: number;
+  batch_size: number;
+}
+
 export interface ServerConfig {
   port: number;
   host: string;
@@ -137,6 +145,7 @@ export interface HookdashConfig {
   database: DatabaseConfig;
   delivery: DeliveryConfig;
   redis: RedisConfig;
+  retention: RetentionConfig;
   sources: SourceConfig[];
 }
 

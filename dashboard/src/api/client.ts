@@ -6,6 +6,10 @@ export function connectSSE(onMessage: (event: string, data: any) => void): () =>
     onMessage('connected', JSON.parse(e.data));
   });
 
+  eventSource.addEventListener('batch:update', (e: MessageEvent) => {
+    onMessage('batch:update', JSON.parse(e.data));
+  });
+
   eventSource.addEventListener('event:new', (e: MessageEvent) => {
     onMessage('event:new', JSON.parse(e.data));
   });
@@ -97,6 +101,14 @@ export const api = {
   updateRetrySettings: (data: Record<string, number>) =>
     request('/api/settings/retry', { method: 'PUT', body: JSON.stringify(data) }),
   resetRetrySettings: () => request('/api/settings/retry', { method: 'DELETE' }),
+
+  // Data Retention Settings
+  getRetentionSettings: () => request('/api/settings/retention'),
+  updateRetentionSettings: (data: Record<string, number | boolean>) =>
+    request('/api/settings/retention', { method: 'PUT', body: JSON.stringify(data) }),
+  resetRetentionSettings: () => request('/api/settings/retention', { method: 'DELETE' }),
+  runRetentionCleanup: (vacuum = false) =>
+    request('/api/settings/retention/run', { method: 'POST', body: JSON.stringify({ vacuum }) }),
 
   // Stats & Health
   getStats: () => request('/api/stats'),

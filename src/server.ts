@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { HookdashConfig } from './types/index.js';
 import { getDatabase, seedFromConfig } from './db/connection.js';
+import { RetentionCleaner } from './db/retention.js';
 import { loadAuthConfig, createAuthHook } from './auth.js';
 import { EndpointRateLimiter } from './delivery/rate-limiter.js';
 
@@ -43,13 +44,16 @@ export async function createServer(config: HookdashConfig) {
   const db = getDatabase(config);
   seedFromConfig(config);
 
-  // Make config, db, and rateLimiter accessible via decorators
+  // Make config, db, rateLimiter, and retentionCleaner accessible via decorators
   const rateLimiter = new EndpointRateLimiter(config.redis);
+  const retentionCleaner = new RetentionCleaner(db, config);
   app.decorate('hookdashConfig', config);
   app.decorate('db', db);
   app.decorate('rateLimiter', rateLimiter);
+  app.decorate('retentionCleaner', retentionCleaner);
 
   app.addHook('onClose', async () => {
+    retentionCleaner.stop();
     await rateLimiter.close();
   });
 
@@ -130,5 +134,6 @@ declare module 'fastify' {
     hookdashConfig: HookdashConfig;
     db: import('better-sqlite3').Database;
     rateLimiter: EndpointRateLimiter;
+    retentionCleaner: RetentionCleaner;
   }
 }

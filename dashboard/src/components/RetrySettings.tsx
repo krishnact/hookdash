@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { api } from '../api/client.ts';
+import { RetentionSettings } from './RetentionSettings.tsx';
 
 interface DeliverySettings {
   poll_interval: number;
@@ -509,6 +510,9 @@ export function RetrySettings() {
           </div>
         )}
       </div>
+
+      {/* Automatic SQLite Data Retention */}
+      <RetentionSettings />
     </div>
   );
 }

@@ -30,6 +30,13 @@ describe('Sources API (/api/sources)', () => {
         circuit_cooldown_ms: 60000,
       },
       redis: { key_prefix: 'hookdash:rl:test' },
+      retention: {
+        enabled: true,
+        retention_days: 30,
+        keep_dead_letter: true,
+        cleanup_interval_minutes: 60,
+        batch_size: 500,
+      },
       sources: [],
     };
     app = await createServer(config);

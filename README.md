@@ -134,6 +134,14 @@ redis:
   url: ${REDIS_URL}
   key_prefix: hookdash:rl
 
+# Automatic SQLite retention cleanup
+retention:
+  enabled: true                  # enable scheduled cleanup
+  retention_days: 30             # prune completed events older than N days
+  keep_dead_letter: true         # keep events with dead-letter deliveries
+  cleanup_interval_minutes: 60   # minutes between scheduled runs
+  batch_size: 500                # rows deleted per batch
+
 sources:
   # Stripe
   - name: stripe
@@ -194,6 +202,8 @@ The dashboard is available at `http://localhost:9090` and provides:
 - **Source Manager** — Create, edit, and manage webhook sources without YAML editing
 - **Endpoint Manager** — Configure and test forwarding destinations
 - **Retry Policy** — Tune exponential backoff, jitter, retry limits, and circuit breaker thresholds live with a schedule preview
+- **Data Retention & Cleanup** — Automatic batched pruning of expired SQLite events (preserving pending/retrying and optionally dead-letter events) plus on-demand cleanup and `VACUUM`
+- **Batched Live Updates** — Dashboard SSE updates are coalesced every 5 seconds with a **Pause/Resume** toggle (closing the stream completely when paused) and manual **Refresh**
 - **Real-time Updates** — Live event stream via SSE
 
 ---
@@ -267,6 +277,10 @@ Deliveries are processed **in parallel** by an **event-driven** bounded worker p
 | `GET` | `/api/settings/retry` | Get effective retry & delivery settings and defaults |
 | `PUT` | `/api/settings/retry` | Update retry & delivery settings (persisted in SQLite) |
 | `DELETE` | `/api/settings/retry` | Reset retry & delivery settings to config defaults |
+| `GET` | `/api/settings/retention` | Get retention settings and SQLite size/cleanup status |
+| `PUT` | `/api/settings/retention` | Update retention settings (persisted in SQLite) |
+| `DELETE` | `/api/settings/retention` | Reset retention settings to config defaults |
+| `POST` | `/api/settings/retention/run` | Trigger immediate cleanup (`{ "vacuum": true }` optional) |
 
 ### Stats & Health
 
