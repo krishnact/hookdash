@@ -67,6 +67,7 @@ export default function App() {
 
   const [sources, setSources] = useState<any[]>([]);
   const [stats, setStats] = useState<any>(null);
+  const [systemStatus, setSystemStatus] = useState<any>(null);
 
   const [events, setEvents] = useState<any[]>([]);
   const [totalEvents, setTotalEvents] = useState(0);
@@ -85,9 +86,14 @@ export default function App() {
 
   const loadSharedData = useCallback(async () => {
     try {
-      const [statsRes, sourcesRes] = await Promise.all([api.getStats(), api.getSources()]);
+      const [statsRes, sourcesRes, sysRes] = await Promise.all([
+        api.getStats(),
+        api.getSources(),
+        api.getSystemStatus().catch(() => null),
+      ]);
       setStats(statsRes);
       setSources(sourcesRes);
+      if (sysRes) setSystemStatus(sysRes);
     } catch (err) {
       console.error('Failed to load dashboard context data:', err);
     }
@@ -234,6 +240,7 @@ export default function App() {
       updatesPaused={updatesPaused}
       onTogglePause={handleTogglePause}
       onManualRefresh={handleManualRefresh}
+      systemStatus={systemStatus}
       pageTitle={meta.title}
       pageSubtitle={meta.subtitle}
     >
@@ -271,7 +278,9 @@ export default function App() {
 
       {!selectedEventId && currentPage === 'cron' && <CronJobs sources={sources} />}
 
-      {!selectedEventId && currentPage === 'diagnostics' && <Diagnostics />}
+      {!selectedEventId && currentPage === 'diagnostics' && (
+        <Diagnostics onSystemStatusChange={setSystemStatus} />
+      )}
 
       {!selectedEventId && currentPage === 'retry' && <RetrySettings />}
 

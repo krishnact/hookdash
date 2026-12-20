@@ -322,12 +322,50 @@ Manage scheduled automations in the **Cron Jobs** tab or via `/api/cron-jobs` (`
 |---|---|---|
 | `GET` | `/api/stats` | Aggregate statistics |
 | `GET` | `/api/stream` | SSE real-time event stream |
-| `GET` | `/api/health` | Health check |
+| `GET` | `/healthz` | Liveness probe (always `200` while process is alive; public) |
+| `GET` | `/readyz` | Readiness probe for Caddy / K8s (`200` when healthy & up, `503` when draining/shutting down/DB down; public) |
+| `GET` | `/api/health` | Detailed readiness health check (`200` when ready, `503` when draining/shutting down/DB down; public) |
+| `GET` | `/api/system/status` | System mode (`up` / `draining` / `shutting_down`), dependency checks, spool & queue counts |
+| `POST` | `/api/system/drain` | Mark instance down (`{ "reason": "maintenance" }`) so health checks & ingestion return `503` |
+| `POST` | `/api/system/resume` | Mark instance back up so health checks return `200` and accept traffic again |
 | `GET` | `/api/diagnostics` | Worker health, in-flight deliveries, and per-endpoint queue blocker breakdown |
 | `POST` | `/api/diagnostics/wake` | Force immediate worker dispatch |
 | `POST` | `/api/diagnostics/endpoints/:id/reset-circuit` | Close an open circuit breaker and wake worker |
 | `POST` | `/api/diagnostics/release-deferred` | Clear scheduled deferral timers on pending rows |
 | `GET` | `/metrics` | Prometheus metrics exposition (`text/plain; version=0.0.4`). Set `HOOKDASH_METRICS_PUBLIC=true` to bypass Basic Auth. |
+
+### Load Balancing with Caddy, Drain Mode & Graceful Shutdown
+
+hookdash exposes public liveness (`/healthz`) and readiness (`/readyz`, `/api/health`) endpoints designed for Caddy active and passive health checks:
+
+```caddyfile
+hooks.example.com {
+    reverse_proxy hookdash-1:9090 hookdash-2:9090 {
+        health_uri /readyz
+        health_interval 5s
+        health_timeout 2s
+        health_status 200
+        fail_duration 15s
+        lb_try_duration 5s
+        lb_try_interval 250ms
+    }
+}
+```
+
+- **Take a node out of rotation**: Use the **Diagnostics → Load Balancer & Traffic Control** panel in the dashboard or call:
+  ```bash
+  curl -X POST http://hookdash-1:9090/api/system/drain \
+    -H "Content-Type: application/json" \
+    -d '{"reason":"rolling deploy"}'
+  ```
+  While draining, `/readyz`, `/api/health`, and `POST /webhook/:source` immediately return HTTP `503` with `Retry-After: 5` (so Caddy routes new traffic elsewhere and retries seamlessly), while `/healthz` continues returning `200` so orchestrators do not restart the container. Call `POST /api/system/resume` (or click **Bring Back Up**) to rejoin the pool.
+- **Graceful shutdown (`SIGINT` / `SIGTERM`)**:
+  1. Flips the instance to `shutting_down` so `/readyz` and `/api/health` immediately return `503`.
+  2. Waits `SHUTDOWN_PRE_STOP_MS` (default `0`, recommended `3000` behind Caddy) before closing HTTP sockets.
+  3. Stops cron/retention schedulers and closes the HTTP listener.
+  4. Drains all pending **durable disk spool** files into PostgreSQL.
+  5. Embedded worker mode drains in-flight requests and due queued deliveries; standalone worker pods stop claiming new rows, drain in-flight deliveries, and release any remaining locks on timeout so sibling pods pick them up immediately (bounded by `SHUTDOWN_DRAIN_TIMEOUT_MS`, default `30000`).
+  6. `docker-compose.yml` sets `stop_grace_period: 60s` so Docker waits for the drain before sending `SIGKILL`.
 
 ---
 

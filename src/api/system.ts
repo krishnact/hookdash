@@ -1,0 +1,175 @@
+import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
+import { systemState, type SystemStateSnapshot } from '../system-state.js';
+
+export interface ReadinessCheckResult {
+  httpStatus: 200 | 503;
+  body: {
+    status: 'ok' | 'draining' | 'shutting_down' | 'unhealthy';
+    ready: boolean;
+    version: string;
+    uptime: number;
+    timestamp: string;
+    system: SystemStateSnapshot;
+    checks: {
+      postgres: {
+        ok: boolean;
+        latency_ms: number | null;
+        error?: string;
+      };
+      redis: {
+        backend: string;
+        redis_configured: boolean;
+        redis_connected: boolean;
+        key_prefix: string;
+      };
+      spool: {
+        ok: boolean;
+        pending_files: number;
+        rejected_files: number;
+        draining: boolean;
+      };
+    };
+    rate_limiter: {
+      backend: string;
+      redis_configured: boolean;
+      redis_connected: boolean;
+      key_prefix: string;
+    };
+  };
+}
+
+export async function evaluateReadiness(fastify: FastifyInstance): Promise<ReadinessCheckResult> {
+  const sys = systemState.getState();
+  const rl = fastify.rateLimiter?.getStatus() ?? {
+    backend: 'memory',
+    redis_configured: false,
+    redis_connected: false,
+    key_prefix: 'hookdash:rl',
+  };
+  const spoolStatus = fastify.webhookSpool?.getStatus();
+
+  let pgOk = false;
+  let pgLatencyMs: number | null = null;
+  let pgError: string | undefined;
+
+  if (fastify.db) {
+    const start = Date.now();
+    try {
+      await fastify.db.query('SELECT 1');
+      pgOk = true;
+      pgLatencyMs = Date.now() - start;
+    } catch (err) {
+      pgOk = false;
+      pgLatencyMs = Date.now() - start;
+      pgError = err instanceof Error ? err.message : String(err);
+    }
+  } else {
+    pgError = 'Database not initialized';
+  }
+
+  const ready = sys.mode === 'up' && pgOk;
+  let status: 'ok' | 'draining' | 'shutting_down' | 'unhealthy';
+  if (sys.mode === 'shutting_down') {
+    status = 'shutting_down';
+  } else if (sys.mode === 'draining') {
+    status = 'draining';
+  } else if (!pgOk) {
+    status = 'unhealthy';
+  } else {
+    status = 'ok';
+  }
+
+  return {
+    httpStatus: ready ? 200 : 503,
+    body: {
+      status,
+      ready,
+      version: '0.2.0',
+      uptime: process.uptime(),
+      timestamp: new Date().toISOString(),
+      system: sys,
+      checks: {
+        postgres: {
+          ok: pgOk,
+          latency_ms: pgLatencyMs,
+          ...(pgError ? { error: pgError } : {}),
+        },
+        redis: rl,
+        spool: {
+          ok: true,
+          pending_files: spoolStatus?.pending_files ?? 0,
+          rejected_files: spoolStatus?.rejected_files ?? 0,
+          draining: spoolStatus?.draining ?? false,
+        },
+      },
+      rate_limiter: rl,
+    },
+  };
+}
+
+async function buildSystemStatus(fastify: FastifyInstance) {
+  const readiness = await evaluateReadiness(fastify);
+  let queuedDeliveries = 0;
+  let dueDeliveries = 0;
+
+  if (readiness.body.checks.postgres.ok && fastify.db) {
+    try {
+      const res = await fastify.db.query<{ total_queued: number; due_now: number }>(
+        `SELECT
+           COUNT(*)::int AS total_queued,
+           COUNT(CASE WHEN next_retry_at IS NULL OR next_retry_at <= NOW() THEN 1 END)::int AS due_now
+         FROM deliveries
+         WHERE status IN ('pending', 'retrying')`,
+      );
+      queuedDeliveries = res.rows[0]?.total_queued ?? 0;
+      dueDeliveries = res.rows[0]?.due_now ?? 0;
+    } catch {
+      // Non-fatal while DB is unhealthy
+    }
+  }
+
+  return {
+    ...readiness.body,
+    queue: {
+      total_queued: queuedDeliveries,
+      due_now: dueDeliveries,
+      in_flight: fastify.getInFlightCount?.() ?? 0,
+    },
+  };
+}
+
+export const systemRoutes: FastifyPluginAsync = async (fastify) => {
+  fastify.get('/status', async () => {
+    return buildSystemStatus(fastify);
+  });
+
+  fastify.post('/drain', async (request, reply) => {
+    const body = (request.body ?? {}) as { reason?: string };
+    const before = systemState.getState();
+    if (before.mode === 'shutting_down') {
+      return reply.status(409).send({
+        error: 'Instance is already shutting down',
+        ...(await buildSystemStatus(fastify)),
+      });
+    }
+    systemState.markDraining(body.reason);
+    fastify.log.warn(
+      { reason: systemState.getState().reason },
+      '[hookdash] System entered draining mode (health checks now return 503)',
+    );
+    return buildSystemStatus(fastify);
+  });
+
+  fastify.post('/resume', async (_request, reply) => {
+    const before = systemState.getState();
+    if (before.mode === 'shutting_down') {
+      return reply.status(409).send({
+        error: 'Cannot resume while instance is shutting down',
+        ...(await buildSystemStatus(fastify)),
+      });
+    }
+    systemState.markUp();
+    fastify.log.info('[hookdash] System resumed accepting traffic (health checks return 200 when healthy)');
+    return buildSystemStatus(fastify);
+  });
+};

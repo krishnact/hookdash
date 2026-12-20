@@ -4,6 +4,13 @@ import { initDatabase, closeDatabase } from './db/connection.js';
 import { DeliveryWorker } from './delivery/worker.js';
 import { EndpointRateLimiter } from './delivery/rate-limiter.js';
 
+function parseEnvMs(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
 export async function runStandaloneWorker(options: {
   configPath?: string;
   dbUrl?: string;
@@ -25,7 +32,9 @@ export async function runStandaloneWorker(options: {
   const worker = new DeliveryWorker(config, rateLimiter, options.workerId);
   await worker.start();
 
-  // Optional lightweight HTTP liveness/diagnostics probe for Docker / Kubernetes
+  let isDraining = false;
+
+  // Optional lightweight HTTP liveness/readiness probe for Docker / Kubernetes / Caddy
   let probeServer: http.Server | null = null;
   const healthPort =
     options.healthPort ??
@@ -33,11 +42,29 @@ export async function runStandaloneWorker(options: {
 
   if (healthPort && !Number.isNaN(healthPort) && healthPort > 0) {
     probeServer = http.createServer((req, res) => {
-      if (req.url === '/health' || req.url === '/ready') {
-        res.writeHead(200, { 'content-type': 'application/json' });
+      if (req.url === '/health' || req.url === '/healthz') {
+        res.writeHead(200, {
+          'content-type': 'application/json',
+          'cache-control': 'no-store',
+        });
         res.end(
           JSON.stringify({
-            status: 'ok',
+            status: isDraining ? 'draining' : 'ok',
+            worker: worker.getDiagnostics(),
+            rate_limiter: rateLimiter.getStatus(),
+          }),
+        );
+        return;
+      }
+      if (req.url === '/ready' || req.url === '/readyz') {
+        res.writeHead(isDraining ? 503 : 200, {
+          'content-type': 'application/json',
+          'cache-control': 'no-store',
+        });
+        res.end(
+          JSON.stringify({
+            status: isDraining ? 'draining' : 'ok',
+            ready: !isDraining,
             worker: worker.getDiagnostics(),
             rate_limiter: rateLimiter.getStatus(),
           }),
@@ -48,14 +75,41 @@ export async function runStandaloneWorker(options: {
       res.end('Not found');
     });
     probeServer.listen(healthPort, '0.0.0.0', () => {
-      console.log(`  🩺 Worker health probe: http://0.0.0.0:${healthPort}/health`);
+      console.log(`  🩺 Worker health probe: http://0.0.0.0:${healthPort}/health (readiness: /ready)`);
     });
   }
 
+  let shuttingDown = false;
   const shutdown = async (signal: string) => {
-    console.log(`\n[hookdash-worker] ${signal} received, draining in-flight deliveries...`);
+    if (shuttingDown) {
+      console.log(`[hookdash-worker] ${signal} received again, shutdown already in progress...`);
+      return;
+    }
+    shuttingDown = true;
+    isDraining = true;
+
+    const preStopMs = parseEnvMs('SHUTDOWN_PRE_STOP_MS', 0);
+    const drainTimeoutMs = parseEnvMs('SHUTDOWN_DRAIN_TIMEOUT_MS', 30_000);
+
+    console.log(`\n[hookdash-worker] ${signal} received, draining in-flight deliveries (timeout: ${drainTimeoutMs}ms)...`);
+
+    if (preStopMs > 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, preStopMs));
+    }
+
+    // Stop claiming new rows so sibling pods handle new traffic while we finish in-flight work
+    await worker.stopScheduling();
+    const drainRes = await worker.drainWithTimeout(drainTimeoutMs);
+    if (drainRes.timed_out) {
+      const released = await worker.releaseOwnedLocks();
+      console.warn(
+        `[hookdash-worker] Drain timed out (remaining_in_flight=${drainRes.remaining_in_flight}, released_locks=${released}).`,
+      );
+    } else {
+      console.log('[hookdash-worker] All in-flight deliveries drained cleanly.');
+    }
+
     await worker.stop();
-    await worker.drain();
     await rateLimiter.close();
     if (probeServer) {
       await new Promise<void>((resolve) => probeServer!.close(() => resolve()));

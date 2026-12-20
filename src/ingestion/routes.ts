@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { normalizeHeaders } from './parser.js';
+import { systemState } from '../system-state.js';
 
 interface WebhookParams {
   source: string;
@@ -16,6 +17,22 @@ export default async function ingestionRoutes(fastify: FastifyInstance): Promise
   fastify.post<{ Params: WebhookParams }>(
     '/webhook/:source',
     async (request: FastifyRequest<{ Params: WebhookParams }>, reply: FastifyReply) => {
+      if (!systemState.isReady()) {
+        const sys = systemState.getState();
+        return reply
+          .header('Retry-After', '5')
+          .header('Cache-Control', 'no-store')
+          .status(503)
+          .send({
+            error:
+              sys.mode === 'shutting_down'
+                ? 'Instance is shutting down; please retry on another node.'
+                : 'Instance is in draining/maintenance mode; please retry on another node.',
+            status: sys.mode,
+            reason: sys.reason,
+          });
+      }
+
       const { source: sourceName } = request.params;
 
       const rawBody = (request as FastifyRequest & { rawBody?: Buffer }).rawBody;

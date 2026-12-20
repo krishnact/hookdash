@@ -7,6 +7,7 @@ import { settingsRoutes } from './settings.js';
 import { playgroundRoutes } from './playground.js';
 import { diagnosticsRoutes } from './diagnostics.js';
 import { cronRoutes } from './cron.js';
+import { systemRoutes, evaluateReadiness } from './system.js';
 import { sseRoutes } from './sse.js';
 
 export const apiRoutes: FastifyPluginAsync = async (fastify) => {
@@ -19,21 +20,15 @@ export const apiRoutes: FastifyPluginAsync = async (fastify) => {
   await fastify.register(playgroundRoutes, { prefix: '/playground' });
   await fastify.register(diagnosticsRoutes, { prefix: '/diagnostics' });
   await fastify.register(cronRoutes, { prefix: '/cron-jobs' });
+  await fastify.register(systemRoutes, { prefix: '/system' });
   await fastify.register(sseRoutes);
 
-  // Health check route
-  fastify.get('/health', async () => {
-    return {
-      status: 'ok',
-      version: '0.1.0',
-      uptime: process.uptime(),
-      timestamp: new Date().toISOString(),
-      rate_limiter: fastify.rateLimiter?.getStatus() ?? {
-        backend: 'memory',
-        redis_configured: false,
-        redis_connected: false,
-        key_prefix: 'hookdash:rl',
-      },
-    };
+  // Readiness-aware health check route (returns 503 when draining/shutting down/DB unhealthy)
+  fastify.get('/health', async (_request, reply) => {
+    const result = await evaluateReadiness(fastify);
+    return reply
+      .header('Cache-Control', 'no-store')
+      .status(result.httpStatus)
+      .send(result.body);
   });
 };

@@ -4,6 +4,14 @@ import { createServer } from './server.js';
 import { DeliveryWorker } from './delivery/worker.js';
 import { closeDatabase } from './db/connection.js';
 import { runStandaloneWorker } from './worker-main.js';
+import { systemState } from './system-state.js';
+
+function parseEnvMs(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
 
 const program = new Command();
 
@@ -57,13 +65,80 @@ program
       await app.retentionCleaner.start();
       app.cronScheduler.start();
 
+      let shuttingDown = false;
       const shutdown = async (signal: string) => {
-        console.log(`\n[hookdash] ${signal} received, shutting down...`);
+        if (shuttingDown) {
+          console.log(`[hookdash] ${signal} received again, shutdown already in progress...`);
+          return;
+        }
+        shuttingDown = true;
+
+        const preStopMs = parseEnvMs('SHUTDOWN_PRE_STOP_MS', 0);
+        const drainTimeoutMs = parseEnvMs('SHUTDOWN_DRAIN_TIMEOUT_MS', 30_000);
+        const deadline = Date.now() + preStopMs + drainTimeoutMs;
+
+        console.log(`\n[hookdash] ${signal} received, starting graceful shutdown (drain timeout: ${drainTimeoutMs}ms)...`);
+
+        // 1. Immediately mark instance shutting_down so /readyz and /api/health return 503
+        systemState.markShuttingDown(`${signal} received`);
+
+        // 2. Optional grace window so Caddy / load balancers observe 503 before sockets close
+        if (preStopMs > 0) {
+          console.log(`[hookdash] Waiting ${preStopMs}ms pre-stop window for load balancer deregistration...`);
+          await new Promise<void>((resolve) => setTimeout(resolve, preStopMs));
+        }
+
+        // 3. Stop background schedulers so no new jobs start
         app.cronScheduler.stop();
+        app.retentionCleaner.stop();
+
+        // 4. Stop accepting new HTTP requests without tearing down DB/spool/rate-limiter yet
+        if (app.server.listening) {
+          await new Promise<void>((resolve) => {
+            app.server.close(() => resolve());
+            (app.server as any).closeIdleConnections?.();
+          });
+          console.log('[hookdash] Stopped accepting new HTTP connections.');
+        }
+
+        // 5. Drain durable disk spool into PostgreSQL before stopping the worker
+        app.webhookSpool.stop();
+        let spoolRemaining = app.webhookSpool.getStatus().pending_files;
+        if (spoolRemaining > 0) {
+          console.log(`[hookdash] Draining ${spoolRemaining} pending disk spool event(s) into PostgreSQL...`);
+        }
+        while (spoolRemaining > 0 && Date.now() < deadline) {
+          const res = await app.webhookSpool.drainOnce();
+          spoolRemaining = res.remaining;
+          if (spoolRemaining === 0) break;
+          if (res.drained === 0 && res.rejected === 0) {
+            await new Promise<void>((resolve) => setTimeout(resolve, Math.min(500, Math.max(0, deadline - Date.now()))));
+          }
+        }
+        if (spoolRemaining > 0) {
+          console.warn(`[hookdash] Spool drain timed out with ${spoolRemaining} file(s) safely remaining on disk.`);
+        } else {
+          console.log('[hookdash] Disk spool drained.');
+        }
+
+        // 6. Drain embedded delivery worker (in-flight + due queued rows) up to remaining timeout
         if (worker) {
+          await worker.stopScheduling();
+          const remainingMs = Math.max(0, deadline - Date.now());
+          console.log(`[hookdash] Draining outgoing delivery queue (up to ${remainingMs}ms)...`);
+          const drainRes = await worker.drainQueueUntilEmpty(remainingMs);
+          if (drainRes.timed_out) {
+            const released = await worker.releaseOwnedLocks();
+            console.warn(
+              `[hookdash] Queue drain timed out (in_flight=${drainRes.remaining_in_flight}, due=${drainRes.remaining_due}, released_locks=${released}).`,
+            );
+          } else {
+            console.log('[hookdash] Outgoing delivery queue drained cleanly.');
+          }
           await worker.stop();
         }
-        app.retentionCleaner.stop();
+
+        // 7. Close Fastify hooks (SSE listener, rate limiter) and PostgreSQL pool
         await app.close();
         await closeDatabase();
         console.log('[hookdash] Goodbye! 👋');

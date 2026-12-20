@@ -48,6 +48,7 @@ services:
     volumes:
       - ${DATA_DIR:-./data}/spool:/app/spool
       - ./hookdash.config.yml:/app/hookdash.config.yml:ro
+    stop_grace_period: 60s
     restart: unless-stopped
 
   worker:
@@ -70,4 +71,5 @@ services:
       - ./hookdash.config.yml:/app/hookdash.config.yml:ro
     deploy:
       replicas: ${WORKER_REPLICAS:-2}
+    stop_grace_period: 60s
     restart: unless-stopped

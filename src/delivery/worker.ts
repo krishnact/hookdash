@@ -323,7 +323,11 @@ export class DeliveryWorker {
     }
   }
 
-  async stop(): Promise<void> {
+  /**
+   * Stop scheduling new queue picks (timers, events, LISTEN/NOTIFY) while keeping
+   * in-flight deliveries, database, rate limiter, and heartbeat alive for draining.
+   */
+  async stopScheduling(): Promise<void> {
     this.isStarted = false;
     deliveryEvents.off('queue:wake', this.onQueueWake);
     settingsEvents.off('settings:updated', this.onSettingsUpdated);
@@ -338,6 +342,152 @@ export class DeliveryWorker {
       this.batchFlushTimerId = null;
       this.batchFlushAtMs = Infinity;
     }
+    if (this.intervalId) {
+      clearInterval(this.intervalId);
+      this.intervalId = null;
+    }
+    if (this.listenClient) {
+      const c = this.listenClient;
+      this.listenClient = null;
+      await c.end().catch(() => {});
+    }
+  }
+
+  /**
+   * Wait for currently in-flight deliveries to finish, bounded by timeoutMs.
+   */
+  async drainWithTimeout(timeoutMs: number): Promise<{
+    drained: boolean;
+    remaining_in_flight: number;
+    timed_out: boolean;
+  }> {
+    const deadline = Date.now() + Math.max(0, timeoutMs);
+    while (this.inFlightPromises.size > 0) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        return {
+          drained: false,
+          remaining_in_flight: this.inFlightIds.size,
+          timed_out: true,
+        };
+      }
+      const batchDone = Promise.allSettled([...this.inFlightPromises]);
+      let timer: NodeJS.Timeout | null = null;
+      const timedOut = await Promise.race([
+        batchDone.then(() => false),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(true), remaining);
+        }),
+      ]);
+      if (timer) clearTimeout(timer);
+      if (timedOut && this.inFlightPromises.size > 0) {
+        return {
+          drained: false,
+          remaining_in_flight: this.inFlightIds.size,
+          timed_out: true,
+        };
+      }
+    }
+    return { drained: true, remaining_in_flight: 0, timed_out: false };
+  }
+
+  /**
+   * For embedded-worker shutdown: actively dispatch and wait until both in-flight
+   * requests AND immediately due queued rows (on active, closed/half-open endpoints)
+   * have drained, or timeoutMs expires.
+   */
+  async drainQueueUntilEmpty(timeoutMs: number): Promise<{
+    drained: boolean;
+    remaining_in_flight: number;
+    remaining_due: number;
+    timed_out: boolean;
+  }> {
+    const deadline = Date.now() + Math.max(0, timeoutMs);
+    const settings = await getDeliverySettings(this.db, this.configDefaults).catch(
+      () => this.getEffectiveSettingsSync(),
+    );
+    this.applySettings(settings);
+
+    const countDueRows = async (): Promise<number> => {
+      const circuitCutoff = new Date(Date.now() - settings.circuit_cooldown_ms).toISOString();
+      try {
+        const res = await this.db.query<{ due: number }>(
+          `SELECT COUNT(*)::int AS due
+           FROM deliveries d
+           JOIN endpoints e ON d.endpoint_id = e.id
+           WHERE e.active = 1
+             AND (
+               (d.status = 'pending' AND (d.next_retry_at IS NULL OR d.next_retry_at <= NOW()))
+               OR (d.status = 'retrying' AND d.next_retry_at <= NOW())
+             )
+             AND (
+               e.circuit_state != 'open'
+               OR e.circuit_last_failure_at IS NULL
+               OR e.circuit_last_failure_at <= $1::timestamptz
+             )`,
+          [circuitCutoff],
+        );
+        return res.rows[0]?.due ?? 0;
+      } catch {
+        return 0;
+      }
+    };
+
+    while (true) {
+      await this.dispatchQueue(settings).catch(() => 0);
+      const due = await countDueRows();
+
+      if (this.inFlightPromises.size === 0 && due === 0) {
+        return { drained: true, remaining_in_flight: 0, remaining_due: 0, timed_out: false };
+      }
+
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        return {
+          drained: false,
+          remaining_in_flight: this.inFlightIds.size,
+          remaining_due: due,
+          timed_out: true,
+        };
+      }
+
+      const waitMs = Math.min(250, remaining);
+      if (this.inFlightPromises.size > 0) {
+        let timer: NodeJS.Timeout | null = null;
+        await Promise.race([
+          Promise.allSettled([...this.inFlightPromises]),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, waitMs);
+          }),
+        ]);
+        if (timer) clearTimeout(timer);
+      } else {
+        await new Promise<void>((resolve) => setTimeout(resolve, waitMs));
+      }
+    }
+  }
+
+  /**
+   * Release any database row locks still owned by this worker so sibling pods
+   * can immediately reclaim them without waiting for the 5m stale-lock timeout.
+   */
+  async releaseOwnedLocks(): Promise<number> {
+    try {
+      const res = await this.db.query(
+        `UPDATE deliveries
+         SET locked_by = NULL, locked_at = NULL
+         WHERE locked_by = $1 AND status IN ('pending', 'retrying')`,
+        [this.workerId],
+      );
+      return res.rowCount ?? 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  async stop(): Promise<void> {
+    const hadInterval = this.intervalId !== null;
+    await this.stopScheduling();
     if (this.heartbeatIntervalId) {
       clearInterval(this.heartbeatIntervalId);
       this.heartbeatIntervalId = null;
@@ -345,15 +495,8 @@ export class DeliveryWorker {
     await this.db
       .query('DELETE FROM worker_heartbeats WHERE worker_id = $1', [this.workerId])
       .catch(() => {});
-    if (this.intervalId) {
-      clearInterval(this.intervalId);
-      this.intervalId = null;
+    if (hadInterval) {
       console.log(`[hookdash-worker:${this.workerId}] Stopped queue worker`);
-    }
-    if (this.listenClient) {
-      const c = this.listenClient;
-      this.listenClient = null;
-      await c.end().catch(() => {});
     }
     if (this.ownsRateLimiter) {
       await this.rateLimiter.close();

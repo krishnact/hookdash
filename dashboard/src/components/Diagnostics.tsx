@@ -1,10 +1,15 @@
 import { useState, useEffect, useCallback } from 'react';
 import { api } from '../api/client.ts';
+import { copyToClipboard } from '../utils/clipboard.ts';
 import { HelpTooltip } from './HelpTooltip.tsx';
 import {
   AlertTriangleIcon,
+  CheckIcon,
+  CopyIcon,
+  PauseIcon,
   PlayIcon,
   RefreshIcon,
+  ShieldCheckIcon,
   XIcon,
 } from './Icons.tsx';
 
@@ -26,26 +31,90 @@ function formatAge(iso: string | null | undefined): string {
   return new Date(iso).toLocaleString();
 }
 
-export function Diagnostics() {
+interface DiagnosticsProps {
+  onSystemStatusChange?: (status: any) => void;
+}
+
+export function Diagnostics({ onSystemStatusChange }: DiagnosticsProps = {}) {
   const [data, setData] = useState<any | null>(null);
+  const [sysStatus, setSysStatus] = useState<any | null>(null);
+  const [drainReason, setDrainReason] = useState('');
+  const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const res = await api.getDiagnostics();
+      const [res, sysRes] = await Promise.all([
+        api.getDiagnostics(),
+        api.getSystemStatus().catch(() => null),
+      ]);
       setData(res);
+      if (sysRes) {
+        setSysStatus(sysRes);
+        onSystemStatusChange?.(sysRes);
+      }
     } catch (err: any) {
       setFeedback({ type: 'error', message: err.message || 'Failed to load diagnostics.' });
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [onSystemStatusChange]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  const handleDrain = async () => {
+    if (!window.confirm('Mark this instance DOWN (HTTP 503 on /readyz, /api/health, and /webhook/:source)? Load balancers like Caddy will stop sending new traffic to it.')) {
+      return;
+    }
+    try {
+      setBusy(true);
+      setFeedback(null);
+      const next = await api.drainSystem(drainReason.trim() || undefined);
+      setSysStatus(next);
+      onSystemStatusChange?.(next);
+      setDrainReason('');
+      setFeedback({
+        type: 'success',
+        message: 'Instance is now draining (returning HTTP 503 to load balancers).',
+      });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err.message || 'Failed to enter drain mode.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResume = async () => {
+    try {
+      setBusy(true);
+      setFeedback(null);
+      const next = await api.resumeSystem();
+      setSysStatus(next);
+      onSystemStatusChange?.(next);
+      setFeedback({
+        type: 'success',
+        message: next.ready
+          ? 'Instance is back UP (returning HTTP 200 on readiness checks).'
+          : 'Drain mode cleared, waiting for dependencies to report healthy.',
+      });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err.message || 'Failed to resume traffic.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCopyHealthUrl = async (path: string) => {
+    const ok = await copyToClipboard(`${window.location.origin}${path}`);
+    if (ok) {
+      setCopiedPath(path);
+      window.setTimeout(() => setCopiedPath((prev) => (prev === path ? null : prev)), 1500);
+    }
+  };
 
   const handleWake = async () => {
     try {
@@ -171,6 +240,122 @@ export function Diagnostics() {
           <button type="button" className="banner-close" onClick={() => setFeedback(null)} aria-label="Dismiss">
             <XIcon size={14} />
           </button>
+        </div>
+      )}
+
+      {/* Load Balancer & Traffic Control (Caddy / Drain Mode) */}
+      {sysStatus && (
+        <div className="card">
+          <div className="card-header">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <h2 className="card-title" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                Load Balancer & Traffic Control
+                <HelpTooltip
+                  label="Drain Mode"
+                  text="Take this instance out of load balancer rotation (Caddy/K8s). While draining, /readyz, /api/health, and POST /webhook/:source return HTTP 503 with Retry-After: 5, while /healthz stays 200 so the container is not restarted."
+                />
+              </h2>
+              <span
+                className={`badge ${
+                  sysStatus.system?.mode === 'shutting_down'
+                    ? 'badge-failed'
+                    : sysStatus.system?.mode === 'draining'
+                      ? 'badge-pending'
+                      : sysStatus.ready
+                        ? 'badge-success'
+                        : 'badge-failed'
+                }`}
+              >
+                <span className="badge-dot" />
+                {sysStatus.system?.mode === 'shutting_down'
+                  ? 'Shutting Down · 503'
+                  : sysStatus.system?.mode === 'draining'
+                    ? 'Draining · 503'
+                    : sysStatus.ready
+                      ? 'Ready · 200'
+                      : 'Unhealthy · 503'}
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              {sysStatus.system?.mode === 'up' && (
+                <>
+                  <input
+                    type="text"
+                    className="input"
+                    style={{ width: '210px', padding: '5px 9px', fontSize: '12px' }}
+                    placeholder="Reason (e.g. maintenance)"
+                    value={drainReason}
+                    onChange={(e) => setDrainReason(e.target.value)}
+                    disabled={busy}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ borderColor: 'var(--error-border)', color: '#fca5a5' }}
+                    onClick={handleDrain}
+                    disabled={busy}
+                  >
+                    <PauseIcon size={12} /> Take Down (Drain)
+                  </button>
+                </>
+              )}
+              {sysStatus.system?.mode === 'draining' && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={handleResume}
+                  disabled={busy}
+                >
+                  <ShieldCheckIcon size={13} /> Bring Back Up
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            {sysStatus.system?.mode !== 'up' && sysStatus.system?.reason && (
+              <div className="banner banner-error">
+                <span>
+                  <strong>Active drain reason:</strong> {sysStatus.system.reason}
+                  {sysStatus.system.updated_at ? ` · since ${formatAge(sysStatus.system.updated_at)}` : ''}
+                </span>
+              </div>
+            )}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+                {['/readyz', '/healthz', '/api/health'].map((path) => (
+                  <button
+                    key={path}
+                    type="button"
+                    className="btn btn-secondary btn-xs mono"
+                    onClick={() => handleCopyHealthUrl(path)}
+                    title={`Copy ${path} URL`}
+                  >
+                    {copiedPath === path ? <CheckIcon size={11} /> : <CopyIcon size={11} />}
+                    {path}
+                  </button>
+                ))}
+              </div>
+              <div style={{ display: 'flex', gap: '14px', fontSize: '12px', color: 'var(--text-secondary)', flexWrap: 'wrap' }}>
+                <span>
+                  PostgreSQL:{' '}
+                  <strong style={{ color: sysStatus.checks?.postgres?.ok ? '#34d399' : '#f87171' }}>
+                    {sysStatus.checks?.postgres?.ok
+                      ? `OK (${sysStatus.checks.postgres.latency_ms ?? 0}ms)`
+                      : 'Down'}
+                  </strong>
+                </span>
+                <span>
+                  Spool pending: <strong className="mono">{sysStatus.checks?.spool?.pending_files ?? 0}</strong>
+                </span>
+                <span>
+                  Queued: <strong className="mono">{sysStatus.queue?.total_queued ?? 0}</strong>
+                </span>
+                <span>
+                  In flight: <strong className="mono">{sysStatus.queue?.in_flight ?? 0}</strong>
+                </span>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

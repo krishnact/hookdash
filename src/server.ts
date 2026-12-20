@@ -15,6 +15,7 @@ import { loadAuthConfig, createAuthHook } from './auth.js';
 import { EndpointRateLimiter } from './delivery/rate-limiter.js';
 import { renderPrometheusMetrics } from './metrics.js';
 import { startSsePgListener, stopSsePgListener } from './api/sse.js';
+import { evaluateReadiness } from './api/system.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -100,6 +101,20 @@ export async function createServer(config: HookdashConfig) {
     console.log(`[hookdash] Web UI authentication enabled (user: ${authConfig.username})`);
   }
 
+  // ─── Health & Readiness Probes (Caddy / K8s) ──────────
+  app.get('/healthz', async (_request, reply) => {
+    return reply.header('Cache-Control', 'no-store').status(200).send({
+      status: 'alive',
+      uptime: process.uptime(),
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  app.get('/readyz', async (_request, reply) => {
+    const result = await evaluateReadiness(app);
+    return reply.header('Cache-Control', 'no-store').status(result.httpStatus).send(result.body);
+  });
+
   // ─── Prometheus Metrics ───────────────────────────────
   app.get('/metrics', async (_request, reply) => {
     const status = await retentionCleaner.getStatus();
@@ -145,7 +160,12 @@ export async function createServer(config: HookdashConfig) {
     });
 
     app.setNotFoundHandler((request, reply) => {
-      if (request.url.startsWith('/api/') || request.url.startsWith('/webhook/')) {
+      if (
+        request.url.startsWith('/api/') ||
+        request.url.startsWith('/webhook/') ||
+        request.url === '/healthz' ||
+        request.url === '/readyz'
+      ) {
         return reply.status(404).send({ error: 'Not found' });
       }
       return reply.sendFile('index.html');

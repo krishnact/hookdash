@@ -81,7 +81,10 @@ export function isPublicRoute(method: string, routeUrl: string | undefined): boo
   if (routeUrl === '/webhook/:source' && method === 'POST') {
     return true;
   }
-  if (routeUrl === '/api/health' && (method === 'GET' || method === 'HEAD')) {
+  if (
+    (routeUrl === '/api/health' || routeUrl === '/healthz' || routeUrl === '/readyz') &&
+    (method === 'GET' || method === 'HEAD')
+  ) {
     return true;
   }
   if (

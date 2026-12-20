@@ -153,6 +153,15 @@ export const api = {
       body: JSON.stringify({ include_retrying: includeRetrying }),
     }),
 
+  // System Traffic Control & Health
+  getSystemStatus: () => request('/api/system/status'),
+  drainSystem: (reason?: string) =>
+    request('/api/system/drain', {
+      method: 'POST',
+      body: JSON.stringify(reason ? { reason } : {}),
+    }),
+  resumeSystem: () => request('/api/system/resume', { method: 'POST' }),
+
   // Stats & Health
   getStats: () => request('/api/stats'),
   getHealth: () => request('/api/health'),

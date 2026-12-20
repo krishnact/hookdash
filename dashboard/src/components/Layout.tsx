@@ -19,6 +19,7 @@ interface LayoutProps {
   updatesPaused: boolean;
   onTogglePause: () => void;
   onManualRefresh: () => void;
+  systemStatus?: { status: string; ready: boolean; system?: { mode: string; reason?: string | null } } | null;
   pageTitle: string;
   pageSubtitle: string;
   children: React.ReactNode;
@@ -42,10 +43,13 @@ export function Layout({
   updatesPaused,
   onTogglePause,
   onManualRefresh,
+  systemStatus,
   pageTitle,
   pageSubtitle,
   children,
 }: LayoutProps) {
+  const sysMode = systemStatus?.system?.mode;
+  const isSystemDown = sysMode === 'draining' || sysMode === 'shutting_down' || systemStatus?.status === 'unhealthy';
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -144,6 +148,22 @@ export function Layout({
             <p className="topbar-subtitle">{pageSubtitle}</p>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            {isSystemDown && (
+              <button
+                type="button"
+                onClick={() => onNavigate('diagnostics')}
+                className="badge badge-failed"
+                style={{ cursor: 'pointer' }}
+                title={systemStatus?.system?.reason || 'Instance returning 503 to load balancers'}
+              >
+                <span className="badge-dot" />
+                {sysMode === 'shutting_down'
+                  ? 'Shutting Down (503)'
+                  : sysMode === 'draining'
+                    ? 'Draining (503)'
+                    : 'Unhealthy (503)'}
+              </button>
+            )}
             <span
               className={`badge ${
                 updatesPaused ? 'badge-pending' : sseConnected ? 'badge-success' : 'badge-neutral'
@@ -155,7 +175,27 @@ export function Layout({
           </div>
         </header>
 
-        <main className="page-content">{children}</main>
+        <main className="page-content">
+          {sysMode === 'draining' && currentPage !== 'diagnostics' && (
+            <div className="banner banner-error">
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                <AlertTriangleIcon size={15} />
+                <span>
+                  <strong>Instance is in draining mode (HTTP 503).</strong> Load balancers will stop routing new webhooks here.
+                  {systemStatus?.system?.reason ? ` Reason: ${systemStatus.system.reason}` : ''}
+                </span>
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-xs"
+                onClick={() => onNavigate('diagnostics')}
+              >
+                Manage
+              </button>
+            </div>
+          )}
+          {children}
+        </main>
       </div>
     </div>
   );
