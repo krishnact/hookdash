@@ -68,11 +68,12 @@ Webhook Providers / Senders (Stripe, GitHub, Twilio, Shopify, Generic)
 - **Zero-Loss Disk Spool (WAL)** — `fsync` + atomic rename + SHA-256 read-back before returning `202 Accepted`
 - **Multi-Provider Signatures & Named Auth Tokens** — HMAC verification for Stripe, GitHub, Twilio, Shopify, Generic **plus** hashed many-to-many Bearer/API auth tokens (multiple tokens per source, shared across sources, expiry, rotation)
 - **PostgreSQL 19 Storage & JSONB Payload Filtering** — Filter events (and bulk select/cancel/retry all matching off-page events) by source, arrival date/time presets (`Yesterday`, `Older than 90m`, etc.), and nested JSON payload fields
-- **Sandboxed Transforms & Filtering** — JS transforms with `getField()`, `matchField()`, and `{ drop: true, reason }` to skip forwarding cleanly
-- **Rate Limiting, Batching & In-Flight Caps** — Redis-backed per-source/per-endpoint rate limits (memory fallback), batched delivery, and per-receiver `max_in_flight` protection
+- **Sandboxed Transforms & Studio IDE** — CodeMirror 6 JS editor with maximize mode, live sample payload picker, drag-and-drop field tree, `getField()`, `matchField()`, and `{ drop: true, reason }` to skip forwarding cleanly
+- **Rate Limiting, Batching, In-Flight Caps & Drain Policy** — Redis-backed per-source/per-endpoint rate limits (memory fallback), batched delivery, per-receiver `max_in_flight` protection, and per-endpoint `FIFO` / `LIFO` / `RANDOM` queue drain policies
+- **Export / Import, Backup & Migration** — Portable JSON export/import for Sources & Endpoints, one-click full configuration backup/restore (optional pending events only; **never** delivered events), and full server migration scripts (`scripts/export-data.*` / `scripts/import-data.*`)
 - **Scalable Workers & Cron Jobs** — `FOR UPDATE SKIP LOCKED` + `LISTEN/NOTIFY` workers, heartbeats, and scheduled `http` / `webhook` / `sql` cron jobs
 - **Caddy Health Checks & Graceful Shutdown** — `/healthz`, `/readyz`, `/api/health`, UI + API drain mode (`503` + `Retry-After: 5`), and queue-draining `SIGTERM` shutdown
-- **Real-Time Dashboard & Observability** — Grouped sidebar, tabbed Diagnostics, 5s batched SSE (with Pause/Resume), Playground, curl export on failed tests, and Prometheus `/metrics`
+- **Real-Time Dashboard & Observability** — Grouped sidebar, full-width tables with on-demand Create/Edit drawers, tabbed Diagnostics, 5s batched SSE (with Pause/Resume), Playground, curl export on failed tests, and Prometheus `/metrics`
 
 ---
 
@@ -87,6 +88,7 @@ git clone https://github.com/krishnact/hookdash.git
 cd hookdash
 
 # 1. Generate .env with random secrets & create ./data/{postgres,redis,spool}
+#    (prompts whether to import sample sources & endpoints into hookdash.config.yml)
 sh scripts/init-env.sh           # Linux / macOS
 # .\scripts\init-env.ps1         # Windows (PowerShell)
 

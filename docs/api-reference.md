@@ -66,6 +66,8 @@ Supported payload field operators (`op`): `eq`, `neq`, `contains`, `exists`, `no
 | `POST` | `/api/sources` | Create source (optional `signing_secret`, `rate_limit_count`, `rate_limit_window_sec`, `active`) |
 | `PUT` | `/api/sources/:id` | Update source (including enable/disable via `{ "active": false }`) |
 | `DELETE` | `/api/sources/:id` | Delete source (returns `409` if recorded events exist) |
+| `GET` | `/api/sources/export` | Download `hookdash-sources-YYYY-MM-DD.json` (`?include_secrets=true` optional) |
+| `POST` | `/api/sources/import` | Idempotently upsert sources by `name` |
 
 ---
 
@@ -89,6 +91,8 @@ Supported payload field operators (`op`): `eq`, `neq`, `contains`, `exists`, `no
 | `POST` | `/api/endpoints` | Create endpoint |
 | `PUT` | `/api/endpoints/:id` | Update endpoint (omitted fields preserved; toggle `{ "active": false }` to pause) |
 | `DELETE` | `/api/endpoints/:id` | Delete endpoint |
+| `GET` | `/api/endpoints/export` | Download `hookdash-endpoints-YYYY-MM-DD.json` (linked by `source_name`) |
+| `POST` | `/api/endpoints/import` | Idempotently upsert endpoints by `(url, source_id)` |
 | `POST` | `/api/endpoints/:id/test` | Send test ping (returns response body + copyable `curl` on failure) |
 | `POST` | `/api/endpoints/transform/preview` | Preview a JS transform/filter (`dropped`, `drop_reason`, `body`, `headers`, `duration_ms`) |
 | `POST` | `/api/playground/send` | Send auto-signed test webhook through live ingestion |
@@ -100,6 +104,7 @@ Supported payload field operators (`op`): `eq`, `neq`, `contains`, `exists`, `no
 | `rate_limit_count` | `number \| null` | `1–100000` (paired with `rate_limit_window_sec`) |
 | `rate_limit_window_sec` | `number \| null` | `1–86400` seconds |
 | `max_in_flight` | `number \| null` | `1–500` concurrent requests per receiver (`null` = global `default_max_in_flight`) |
+| `drain_policy` | `'fifo' \| 'lifo' \| 'random'` | Per-endpoint queue ordering when draining (`'fifo'` default, fair round-robin across endpoints) |
 | `batch_size` | `number \| null` | `2–500` events per POST (paired with `batch_window_ms`) |
 | `batch_window_ms` | `number \| null` | `100–300000` ms max flush wait |
 | `transform_script` | `string \| null` | Sandboxed JS body (50ms VM timeout) |
@@ -140,6 +145,8 @@ See [Cron Jobs & Troubleshooting](./cron-and-troubleshooting.md) for copy-paste 
 | `POST` | `/api/diagnostics/wake` | Force immediate worker dispatch |
 | `POST` | `/api/diagnostics/endpoints/:id/reset-circuit` | Close an open circuit breaker and wake workers |
 | `POST` | `/api/diagnostics/release-deferred` | Clear deferral timers on pending rows |
+| `GET` | `/api/backup/export` | Download `hookdash-backup-YYYY-MM-DD.json` (all config; `?include_pending_events=true` & `?include_secrets=true` optional; never exports delivered events) |
+| `POST` | `/api/backup/import` | Restore config idempotently (`{ backup, import_pending_events }`; strictly ignores any delivered/`success` rows) |
 | `GET` | `/api/stats` | Aggregate metrics & 24h volume |
 | `GET` | `/api/stream` | SSE real-time coalesced updates (5s batch) |
 | `GET` | `/metrics` | Prometheus metrics (`text/plain; version=0.0.4`) |

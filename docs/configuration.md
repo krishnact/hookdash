@@ -68,6 +68,7 @@ sources:
         timeout_ms: 15000
         max_retries: 8
         max_in_flight: 10        # optional per-endpoint override (1-500)
+        drain_policy: fifo       # fifo (default) | lifo | random
         rate_limit:
           count: 5               # max outbound deliveries per window
           window_sec: 60
@@ -167,3 +168,27 @@ tar czf hookdash-portable-$(date +%F).tar.gz data/ .env hookdash.config.yml dock
 ```
 
 Copy the archive to the new host, extract, update `SERVER_BIND_IP` in `.env` if needed, and run `docker compose up -d`.
+
+### Migration Scripts (All Data)
+
+Use the bundled migration scripts to export/import PostgreSQL 19, the durable disk spool, and `hookdash.config.yml` (auto-detects Docker Compose `postgres` or falls back to `DATABASE_URL`):
+
+```bash
+# Linux / macOS
+sh scripts/export-data.sh                          # creates hookdash-migration-YYYYMMDD-HHMMSS.tar.gz
+sh scripts/import-data.sh hookdash-migration-*.tar.gz
+```
+
+```powershell
+# Windows (PowerShell)
+.\scripts\export-data.ps1                          # creates hookdash-migration-YYYYMMDD-HHMMSS.zip
+.\scripts\import-data.ps1 -Archive .\hookdash-migration-*.zip
+```
+
+> Copy your `.env` separately over a secure channel — migration archives intentionally exclude `.env`.
+
+### One-Click Config Backup (UI & API)
+
+In **Operations → Settings → Backup & Restore** (or via `/api/backup/export` & `/api/backup/import`), download a portable `hookdash-backup-YYYY-MM-DD.json` containing all sources, endpoints, hashed auth tokens, settings, and cron jobs.
+- Optionally check **Include pending & retrying events** to carry over queued work.
+- **Delivered (`success`) events are never exported or imported.**
