@@ -262,6 +262,9 @@ All API endpoints are available at `/api/`.
 |---|---|---|
 | `rate_limit_count` | number \| null | Max deliveries per window (`1–100000`). Must be paired with `rate_limit_window_sec`. |
 | `rate_limit_window_sec` | number \| null | Window duration in seconds (`1–86400`). Set both to `null` (or omit) for unlimited. |
+| `batch_size` | number \| null | Max events per batched HTTP POST (`2–500`). Must be paired with `batch_window_ms`. |
+| `batch_window_ms` | number \| null | Max wait time before flushing a partial batch (`100–300000`). Set both to `null` for single-event delivery. |
+| `transform_script` | string \| null | Sandboxed JS body modifying `payload`/`headers` before delivery (50ms timeout). |
 
 ### Rate Limiting
 

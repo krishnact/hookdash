@@ -8,6 +8,11 @@ export const rateLimitSchema = z.object({
   window_sec: z.number().int().min(1).max(86400),
 });
 
+export const batchConfigSchema = z.object({
+  size: z.number().int().min(2).max(500),
+  window_ms: z.number().int().min(100).max(300000),
+});
+
 const endpointConfigSchema = z.object({
   url: z.string().url(),
   events: z.array(z.string()).optional(),
@@ -15,6 +20,7 @@ const endpointConfigSchema = z.object({
   timeout_ms: z.number().int().positive().optional(),
   max_retries: z.number().int().min(0).max(50).optional(),
   rate_limit: rateLimitSchema.optional(),
+  batch: batchConfigSchema.optional(),
   transform: z.string().max(10000).optional(),
 });
 

@@ -34,6 +34,37 @@ function parseRateLimit(
   return { ok: true, count, windowSec };
 }
 
+function parseBatchConfig(
+  rawSize: unknown,
+  rawWindowMs: unknown,
+): { ok: true; size: number | null; windowMs: number | null } | { ok: false; error: string } {
+  const hasSize = rawSize !== undefined && rawSize !== null && rawSize !== '';
+  const hasWindow = rawWindowMs !== undefined && rawWindowMs !== null && rawWindowMs !== '';
+
+  if (!hasSize && !hasWindow) {
+    return { ok: true, size: null, windowMs: null };
+  }
+
+  if (hasSize !== hasWindow) {
+    return {
+      ok: false,
+      error: 'Both batch_size and batch_window_ms must be provided together (or both omitted/null).',
+    };
+  }
+
+  const size = Number(rawSize);
+  const windowMs = Number(rawWindowMs);
+
+  if (!Number.isInteger(size) || size < 2 || size > 500) {
+    return { ok: false, error: 'batch_size must be an integer between 2 and 500.' };
+  }
+  if (!Number.isInteger(windowMs) || windowMs < 100 || windowMs > 300000) {
+    return { ok: false, error: 'batch_window_ms must be an integer between 100 and 300000.' };
+  }
+
+  return { ok: true, size, windowMs };
+}
+
 function serializeEndpoint(ep: any) {
   return {
     ...ep,
@@ -41,6 +72,8 @@ function serializeEndpoint(ep: any) {
     headers: ep.headers ? JSON.parse(ep.headers) : null,
     rate_limit_count: ep.rate_limit_count ?? null,
     rate_limit_window_sec: ep.rate_limit_window_sec ?? null,
+    batch_size: ep.batch_size ?? null,
+    batch_window_ms: ep.batch_window_ms ?? null,
     transform_script: ep.transform_script ?? null,
   };
 }
@@ -118,6 +151,11 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(400).send({ error: rateLimit.error });
     }
 
+    const batch = parseBatchConfig(body.batch_size, body.batch_window_ms);
+    if (!batch.ok) {
+      return reply.status(400).send({ error: batch.error });
+    }
+
     const transformScript =
       typeof body.transform_script === 'string' && body.transform_script.trim().length > 0
         ? body.transform_script
@@ -137,8 +175,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     db.prepare(`
       INSERT INTO endpoints (
         id, url, source_id, event_filter, headers, timeout_ms, max_retries,
-        rate_limit_count, rate_limit_window_sec, transform_script, active
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        rate_limit_count, rate_limit_window_sec, batch_size, batch_window_ms, transform_script, active
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       body.url,
@@ -149,6 +187,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       body.max_retries ?? defaults.default_max_retries,
       rateLimit.count,
       rateLimit.windowSec,
+      batch.size,
+      batch.windowMs,
       transformScript,
       body.active !== undefined ? (body.active ? 1 : 0) : 1
     );
@@ -198,6 +238,17 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
           ? JSON.stringify(body.headers)
           : null
         : existing.headers;
+    let nextBatchSize: number | null = existing.batch_size ?? null;
+    let nextBatchWindowMs: number | null = existing.batch_window_ms ?? null;
+    if ('batch_size' in body || 'batch_window_ms' in body) {
+      const batch = parseBatchConfig(body.batch_size, body.batch_window_ms);
+      if (!batch.ok) {
+        return reply.status(400).send({ error: batch.error });
+      }
+      nextBatchSize = batch.size;
+      nextBatchWindowMs = batch.windowMs;
+    }
+
     let nextTransformScript: string | null = existing.transform_script ?? null;
     if ('transform_script' in body) {
       if (typeof body.transform_script === 'string' && body.transform_script.trim().length > 0) {
@@ -225,6 +276,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
           max_retries = ?,
           rate_limit_count = ?,
           rate_limit_window_sec = ?,
+          batch_size = ?,
+          batch_window_ms = ?,
           transform_script = ?,
           active = ?
       WHERE id = ?
@@ -237,6 +290,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       nextMaxRetries,
       nextRateLimitCount,
       nextRateLimitWindow,
+      nextBatchSize,
+      nextBatchWindowMs,
       nextTransformScript,
       nextActive,
       id

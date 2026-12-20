@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS endpoints (
   max_retries INTEGER DEFAULT 8,
   rate_limit_count INTEGER,
   rate_limit_window_sec INTEGER,
+  batch_size INTEGER,
+  batch_window_ms INTEGER,
   transform_script TEXT,
   active INTEGER DEFAULT 1,
   circuit_state TEXT DEFAULT 'closed',
@@ -84,4 +86,4 @@ CREATE TABLE IF NOT EXISTS schema_version (
 );
 `;
 
-export const CURRENT_SCHEMA_VERSION = 5;
+export const CURRENT_SCHEMA_VERSION = 6;

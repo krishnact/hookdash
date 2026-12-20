@@ -41,6 +41,8 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
   const [maxRetries, setMaxRetries] = useState(8);
   const [rateLimitCountStr, setRateLimitCountStr] = useState('');
   const [rateLimitWindowStr, setRateLimitWindowStr] = useState('');
+  const [batchSizeStr, setBatchSizeStr] = useState('');
+  const [batchWindowMsStr, setBatchWindowMsStr] = useState('');
   const [transformScript, setTransformScript] = useState('');
   const [samplePayloadStr, setSamplePayloadStr] = useState('{\n  "event": "order.created",\n  "data": { "id": 123, "amount": 4900 }\n}');
   const [previewResult, setPreviewResult] = useState<{ ok: boolean; output: string } | null>(null);
@@ -101,6 +103,8 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
     setMaxRetries(nextMaxRetries);
     setRateLimitCountStr('');
     setRateLimitWindowStr('');
+    setBatchSizeStr('');
+    setBatchWindowMsStr('');
     setTransformScript('');
     setPreviewResult(null);
   };
@@ -115,6 +119,8 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
     setMaxRetries(ep.max_retries ?? defaultMaxRetries);
     setRateLimitCountStr(ep.rate_limit_count ? String(ep.rate_limit_count) : '');
     setRateLimitWindowStr(ep.rate_limit_window_sec ? String(ep.rate_limit_window_sec) : '');
+    setBatchSizeStr(ep.batch_size ? String(ep.batch_size) : '');
+    setBatchWindowMsStr(ep.batch_window_ms ? String(ep.batch_window_ms) : '');
     setTransformScript(ep.transform_script || '');
     setPreviewResult(null);
     setFeedback(null);
@@ -198,6 +204,31 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
       }
     }
 
+    const hasBatchSize = batchSizeStr.trim() !== '';
+    const hasBatchWindow = batchWindowMsStr.trim() !== '';
+    if (hasBatchSize !== hasBatchWindow) {
+      setFeedback({
+        type: 'error',
+        message: 'Set both Batch Size and Batch Window (ms), or leave both blank.',
+      });
+      return;
+    }
+
+    let batch_size: number | null = null;
+    let batch_window_ms: number | null = null;
+    if (hasBatchSize && hasBatchWindow) {
+      batch_size = parseInt(batchSizeStr, 10);
+      batch_window_ms = parseInt(batchWindowMsStr, 10);
+      if (Number.isNaN(batch_size) || batch_size < 2 || batch_size > 500) {
+        setFeedback({ type: 'error', message: 'Batch Size must be between 2 and 500.' });
+        return;
+      }
+      if (Number.isNaN(batch_window_ms) || batch_window_ms < 100 || batch_window_ms > 300000) {
+        setFeedback({ type: 'error', message: 'Batch Window (ms) must be between 100 and 300000.' });
+        return;
+      }
+    }
+
     const payload = {
       url,
       source_id: sourceId || null,
@@ -207,6 +238,8 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
       max_retries: maxRetries,
       rate_limit_count,
       rate_limit_window_sec,
+      batch_size,
+      batch_window_ms,
       transform_script: transformScript.trim() ? transformScript : null,
     };
 
@@ -368,6 +401,11 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
                             {ep.transform_script && (
                               <span className="badge badge-retrying" style={{ fontSize: '10px', padding: '0px 6px' }}>
                                 Transform
+                              </span>
+                            )}
+                            {ep.batch_size && ep.batch_window_ms && (
+                              <span className="badge badge-accent mono" style={{ fontSize: '10px', padding: '0px 6px' }}>
+                                Batch {ep.batch_size}/{ep.batch_window_ms >= 1000 ? `${ep.batch_window_ms / 1000}s` : `${ep.batch_window_ms}ms`}
                               </span>
                             )}
                           </div>
@@ -602,6 +640,36 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
             </div>
             <span className="field-hint" style={{ marginTop: '-6px' }}>
               Leave both blank for unlimited. Deferred deliveries don't consume retries.
+            </span>
+
+            <div className="form-grid-2">
+              <div className="field">
+                <label className="field-label">Batch Size</label>
+                <input
+                  type="number"
+                  className="input mono"
+                  placeholder="e.g. 10"
+                  value={batchSizeStr}
+                  onChange={(e) => setBatchSizeStr(e.target.value)}
+                  min={2}
+                  max={500}
+                />
+              </div>
+              <div className="field">
+                <label className="field-label">Batch Window (ms)</label>
+                <input
+                  type="number"
+                  className="input mono"
+                  placeholder="e.g. 5000"
+                  value={batchWindowMsStr}
+                  onChange={(e) => setBatchWindowMsStr(e.target.value)}
+                  min={100}
+                  max={300000}
+                />
+              </div>
+            </div>
+            <span className="field-hint" style={{ marginTop: '-6px' }}>
+              Leave blank to send one event per HTTP POST. Batches send <code className="mono">x-hookdash-batch: true</code>.
             </span>
 
             <div className="field" style={{ borderTop: '1px solid var(--border-color)', paddingTop: '12px' }}>

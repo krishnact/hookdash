@@ -24,6 +24,8 @@ export interface Endpoint {
   max_retries: number;
   rate_limit_count: number | null;
   rate_limit_window_sec: number | null;
+  batch_size: number | null;
+  batch_window_ms: number | null;
   transform_script: string | null;
   active: number;
   circuit_state: CircuitState;
@@ -100,6 +102,11 @@ export interface RateLimitConfig {
   window_sec: number;
 }
 
+export interface BatchConfig {
+  size: number;
+  window_ms: number;
+}
+
 export interface EndpointConfig {
   url: string;
   events?: string[];
@@ -107,6 +114,7 @@ export interface EndpointConfig {
   timeout_ms?: number;
   max_retries?: number;
   rate_limit?: RateLimitConfig;
+  batch?: BatchConfig;
   transform?: string;
 }
 

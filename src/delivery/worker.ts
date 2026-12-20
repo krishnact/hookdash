@@ -11,6 +11,13 @@ import { metrics } from '../metrics.js';
 
 export const deliveryEvents = new EventEmitter();
 
+function parseSqliteUtcMs(ts: string | null | undefined): number {
+  if (!ts) return Date.now();
+  const normalized = ts.includes('T') ? ts : `${ts.replace(' ', 'T')}Z`;
+  const parsed = Date.parse(normalized);
+  return Number.isNaN(parsed) ? Date.now() : parsed;
+}
+
 export class DeliveryWorker {
   private db: Database;
   private configDefaults: DeliveryConfig;
@@ -18,6 +25,8 @@ export class DeliveryWorker {
   private intervalId: NodeJS.Timeout | null = null;
   private immediateScheduled = false;
   private immediateId: NodeJS.Immediate | null = null;
+  private batchFlushTimerId: NodeJS.Timeout | null = null;
+  private batchFlushAtMs = Infinity;
   private isStarted = false;
   private pollInterval: number;
   private circuitBreaker: CircuitBreaker;
@@ -75,9 +84,27 @@ export class DeliveryWorker {
     }
   }
 
+  private scheduleBatchFlush(delayMs: number): void {
+    if (!this.isStarted) return;
+    const clamped = Math.max(10, Math.ceil(delayMs));
+    const targetAt = Date.now() + clamped;
+    if (this.batchFlushTimerId && this.batchFlushAtMs <= targetAt) {
+      return;
+    }
+    if (this.batchFlushTimerId) {
+      clearTimeout(this.batchFlushTimerId);
+    }
+    this.batchFlushAtMs = targetAt;
+    this.batchFlushTimerId = setTimeout(() => {
+      this.batchFlushTimerId = null;
+      this.batchFlushAtMs = Infinity;
+      this.wake();
+    }, clamped);
+    this.batchFlushTimerId.unref?.();
+  }
+
   /**
-   * Wake the worker to dispatch newly queued or freed-slot deliveries immediately
-   * (coalesced onto the next event-loop turn).
+   * Wake the worker to dispatch newly queued or freed-slot deliveries immediately.
    */
   wake(): void {
     if (!this.isStarted || this.immediateScheduled) return;
@@ -124,7 +151,6 @@ export class DeliveryWorker {
       if (this.isScheduling) return;
       this.isScheduling = true;
       try {
-        // Periodic fallback sync picks up retries, rate-limit expirations, and half-open probes
         this.applySettings(getDeliverySettings(this.db, this.configDefaults));
         this.dispatchQueue(this.cachedSettings);
       } catch (err) {
@@ -135,9 +161,6 @@ export class DeliveryWorker {
     }, intervalMs);
   }
 
-  /**
-   * Wait for all currently in-flight deliveries to finish.
-   */
   async drain(): Promise<void> {
     while (this.inFlightPromises.size > 0) {
       await Promise.allSettled([...this.inFlightPromises]);
@@ -153,6 +176,11 @@ export class DeliveryWorker {
       clearImmediate(this.immediateId);
       this.immediateId = null;
       this.immediateScheduled = false;
+    }
+    if (this.batchFlushTimerId) {
+      clearTimeout(this.batchFlushTimerId);
+      this.batchFlushTimerId = null;
+      this.batchFlushAtMs = Infinity;
     }
     if (this.intervalId) {
       clearInterval(this.intervalId);
@@ -171,9 +199,12 @@ export class DeliveryWorker {
                e.max_retries as endpoint_max_retries,
                e.rate_limit_count as endpoint_rate_limit_count,
                e.rate_limit_window_sec as endpoint_rate_limit_window_sec,
+               e.batch_size as endpoint_batch_size,
+               e.batch_window_ms as endpoint_batch_window_ms,
                e.transform_script as endpoint_transform_script,
                ev.body as event_body, ev.headers as event_headers,
                ev.event_type as event_type,
+               ev.received_at as event_received_at,
                ev.content_type as event_content_type,
                s.name as source_name
         FROM deliveries d
@@ -227,7 +258,7 @@ export class DeliveryWorker {
 
   /**
    * Select due deliveries up to available concurrency slots and dispatch them in parallel.
-   * Excludes in-flight delivery IDs and endpoints whose circuit breaker is open in cooldown.
+   * Endpoints with batch_size + batch_window_ms group due deliveries into a single HTTP POST.
    */
   dispatchQueue(settings: DeliveryConfig): number {
     const availableSlots = Math.max(0, settings.concurrency - this.inFlightIds.size);
@@ -236,6 +267,8 @@ export class DeliveryWorker {
     const nowMs = Date.now();
     const now = new Date(nowMs).toISOString();
     const circuitCutoff = new Date(nowMs - settings.circuit_cooldown_ms).toISOString();
+    // Over-fetch slightly so batched endpoints can fill a batch window without starving others
+    const fetchLimit = Math.min(Math.max(availableSlots * 4, 100), 1000);
 
     let dueDeliveries: any[];
     if (this.inFlightIds.size === 0) {
@@ -243,7 +276,7 @@ export class DeliveryWorker {
         now,
         now,
         circuitCutoff,
-        availableSlots,
+        fetchLimit,
       ) as any[];
     } else {
       const activeIds = [...this.inFlightIds];
@@ -253,9 +286,12 @@ export class DeliveryWorker {
                e.max_retries as endpoint_max_retries,
                e.rate_limit_count as endpoint_rate_limit_count,
                e.rate_limit_window_sec as endpoint_rate_limit_window_sec,
+               e.batch_size as endpoint_batch_size,
+               e.batch_window_ms as endpoint_batch_window_ms,
                e.transform_script as endpoint_transform_script,
                ev.body as event_body, ev.headers as event_headers,
                ev.event_type as event_type,
+               ev.received_at as event_received_at,
                ev.content_type as event_content_type,
                s.name as source_name
         FROM deliveries d
@@ -274,15 +310,77 @@ export class DeliveryWorker {
         AND d.id NOT IN (${placeholders})
         ORDER BY COALESCE(d.next_retry_at, d.created_at) ASC, d.created_at ASC
         LIMIT ?
-      `).all(now, now, circuitCutoff, ...activeIds, availableSlots) as any[];
+      `).all(now, now, circuitCutoff, ...activeIds, fetchLimit) as any[];
     }
 
     if (dueDeliveries.length === 0) return 0;
 
-    let dispatched = 0;
+    // Group batched endpoints together; keep non-batched deliveries standalone
+    const batchedByEndpoint = new Map<string, any[]>();
+    const singles: any[] = [];
+
     for (const d of dueDeliveries) {
-      // Reserve slot synchronously so no other wake/tick picks up the same delivery
+      if (d.endpoint_batch_size >= 2 && d.endpoint_batch_window_ms >= 100) {
+        const list = batchedByEndpoint.get(d.endpoint_id);
+        if (list) {
+          list.push(d);
+        } else {
+          batchedByEndpoint.set(d.endpoint_id, [d]);
+        }
+      } else {
+        singles.push(d);
+      }
+    }
+
+    let dispatched = 0;
+    let remainingSlots = availableSlots;
+
+    // 1. Dispatch ready batches
+    for (const group of batchedByEndpoint.values()) {
+      if (remainingSlots <= 0) break;
+      const batchSize = group[0].endpoint_batch_size as number;
+      const batchWindowMs = group[0].endpoint_batch_window_ms as number;
+      const oldestMs = parseSqliteUtcMs(group[0].created_at);
+      const ageMs = nowMs - oldestMs;
+
+      if (group.length < batchSize && ageMs < batchWindowMs) {
+        this.scheduleBatchFlush(batchWindowMs - ageMs);
+        continue;
+      }
+
+      const slice = group.slice(0, batchSize);
+      for (const item of slice) {
+        this.inFlightIds.add(item.id);
+      }
+      remainingSlots--;
+      dispatched += slice.length;
+
+      let shouldRefill = false;
+      const task = this.processBatch(slice, settings)
+        .then((didWork) => {
+          shouldRefill = didWork;
+        })
+        .catch((err) => {
+          console.error(`[hookdash-worker] Batch delivery error for ${slice[0].endpoint_id}:`, err);
+        })
+        .finally(() => {
+          for (const item of slice) {
+            this.inFlightIds.delete(item.id);
+          }
+          this.inFlightPromises.delete(task);
+          if (shouldRefill) {
+            this.wake();
+          }
+        });
+
+      this.inFlightPromises.add(task);
+    }
+
+    // 2. Dispatch individual deliveries up to remaining concurrency slots
+    for (const d of singles) {
+      if (remainingSlots <= 0) break;
       this.inFlightIds.add(d.id);
+      remainingSlots--;
       dispatched++;
 
       let shouldRefill = false;
@@ -296,7 +394,6 @@ export class DeliveryWorker {
         .finally(() => {
           this.inFlightIds.delete(d.id);
           this.inFlightPromises.delete(task);
-          // Immediately refill the freed slot if the delivery completed or was deferred
           if (shouldRefill) {
             this.wake();
           }
@@ -308,13 +405,190 @@ export class DeliveryWorker {
     return dispatched;
   }
 
+  private async processBatch(batch: any[], settings: DeliveryConfig): Promise<boolean> {
+    const first = batch[0];
+    if (!this.circuitBreaker.canDeliver(first.endpoint_id)) {
+      return false;
+    }
+
+    const limitResult = await this.rateLimiter.consume(
+      first.endpoint_id,
+      first.endpoint_rate_limit_count,
+      first.endpoint_rate_limit_window_sec,
+    );
+
+    if (!limitResult.allowed) {
+      metrics.recordDeliveryRateLimited(first.endpoint_id);
+      const nextRetryAt = new Date(Date.now() + limitResult.retryAfterMs).toISOString();
+      const message = `Rate limited (${first.endpoint_rate_limit_count} per ${first.endpoint_rate_limit_window_sec}s); deferred`;
+      const deferStmt = this.getDeferDeliveryStmt();
+      for (const d of batch) {
+        deferStmt.run(nextRetryAt, message, d.id);
+        deliveryEvents.emit('delivery:update', {
+          id: d.id,
+          event_id: d.event_id,
+          endpoint_id: d.endpoint_id,
+          endpoint_url: d.endpoint_url,
+          status: d.status,
+          attempts: d.attempts,
+          next_retry_at: nextRetryAt,
+          last_status_code: d.last_status_code,
+          last_error: message,
+          completed_at: d.completed_at,
+        });
+      }
+      return true;
+    }
+
+    const endpointHeaders = first.endpoint_headers ? JSON.parse(first.endpoint_headers) : {};
+    const eventsEnvelope: unknown[] = [];
+    const deliverableBatch: any[] = [];
+
+    for (const d of batch) {
+      let bodyStr: string = d.event_body;
+      let eventHeaders: Record<string, string> = d.event_headers ? JSON.parse(d.event_headers) : {};
+      delete eventHeaders['connection'];
+      delete eventHeaders['host'];
+      delete eventHeaders['content-length'];
+
+      if (d.endpoint_transform_script && typeof d.endpoint_transform_script === 'string' && d.endpoint_transform_script.trim().length > 0) {
+        try {
+          const transformed = applyTransform(d.endpoint_transform_script, {
+            body: bodyStr,
+            headers: eventHeaders,
+            eventType: d.event_type ?? null,
+            sourceName: d.source_name ?? '',
+          });
+          bodyStr = transformed.body;
+          eventHeaders = transformed.headers;
+        } catch (err) {
+          const errorMsg = `Transform error: ${(err as Error).message}`;
+          const attempts = d.attempts + 1;
+          const completedAt = new Date().toISOString();
+          this.getUpdateDeliveryStmt().run('dead', attempts, null, null, '', errorMsg, completedAt, d.id);
+          metrics.recordDelivery('dead');
+          continue;
+        }
+      }
+
+      let payloadVal: unknown = bodyStr;
+      try {
+        payloadVal = JSON.parse(bodyStr);
+      } catch {
+        payloadVal = bodyStr;
+      }
+
+      eventsEnvelope.push({
+        delivery_id: d.id,
+        event_id: d.event_id,
+        event_type: d.event_type ?? null,
+        source: d.source_name ?? '',
+        received_at: d.event_received_at ?? null,
+        headers: eventHeaders,
+        payload: payloadVal,
+      });
+      deliverableBatch.push(d);
+    }
+
+    if (eventsEnvelope.length === 0) {
+      return true;
+    }
+
+    const timeout = first.endpoint_timeout || settings.default_timeout;
+    const controller = new AbortController();
+    const timerId = setTimeout(() => controller.abort(), timeout);
+
+    let status: Delivery['status'] = 'failed';
+    let statusCode: number | null = null;
+    let responseBody = '';
+    let errorMsg: string | null = null;
+    const deliveryStart = performance.now();
+
+    try {
+      const response = await fetch(first.endpoint_url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...endpointHeaders,
+          'x-hookdash-batch': 'true',
+          'x-hookdash-batch-size': String(eventsEnvelope.length),
+        },
+        body: JSON.stringify({
+          batch: true,
+          count: eventsEnvelope.length,
+          sent_at: new Date().toISOString(),
+          events: eventsEnvelope,
+        }),
+        signal: controller.signal,
+      });
+
+      statusCode = response.status;
+      responseBody = await response.text();
+
+      if (response.ok) {
+        status = 'success';
+        this.circuitBreaker.recordSuccess(first.endpoint_id);
+      } else {
+        status = 'failed';
+        this.circuitBreaker.recordFailure(first.endpoint_id);
+      }
+    } catch (err: any) {
+      this.circuitBreaker.recordFailure(first.endpoint_id);
+      errorMsg = err.name === 'AbortError' ? `Timeout after ${timeout}ms` : err.message || 'Network error';
+    } finally {
+      clearTimeout(timerId);
+    }
+
+    const durationMs = performance.now() - deliveryStart;
+    const completedAt = new Date().toISOString();
+    const cappedBody = responseBody.substring(0, 10000);
+    const updateStmt = this.getUpdateDeliveryStmt();
+
+    for (const d of deliverableBatch) {
+      const attempts = d.attempts + 1;
+      let nextStatus: Delivery['status'] = status;
+      let nextRetryAt: string | null = null;
+
+      if (status === 'failed') {
+        const maxRetries = d.endpoint_max_retries ?? settings.default_max_retries;
+        if (attempts < maxRetries && shouldRetry(statusCode ?? -1)) {
+          nextStatus = 'retrying';
+          const delay = getNextRetryDelay(attempts, {
+            baseDelayMs: settings.retry_base_delay_ms,
+            maxDelayMs: settings.retry_max_delay_ms,
+            jitterFactor: settings.retry_jitter_factor,
+            backoffMultiplier: settings.retry_backoff_multiplier,
+          });
+          nextRetryAt = new Date(Date.now() + delay).toISOString();
+        } else {
+          nextStatus = 'dead';
+        }
+      }
+
+      updateStmt.run(nextStatus, attempts, nextRetryAt, statusCode, cappedBody, errorMsg, completedAt, d.id);
+      metrics.recordDelivery(nextStatus, durationMs);
+      deliveryEvents.emit('delivery:update', {
+        id: d.id,
+        event_id: d.event_id,
+        endpoint_id: d.endpoint_id,
+        endpoint_url: d.endpoint_url,
+        status: nextStatus,
+        attempts,
+        next_retry_at: nextRetryAt,
+        last_status_code: statusCode,
+        last_error: errorMsg,
+        completed_at: completedAt,
+      });
+    }
+
+    return true;
+  }
+
   private async processDelivery(d: any, settings: DeliveryConfig): Promise<boolean> {
-    // 1. Check Circuit Breaker before consuming a rate-limit token
     if (!this.circuitBreaker.canDeliver(d.endpoint_id)) {
       return false;
     }
 
-    // 2. Check per-endpoint rate limit (Redis-backed with in-memory fallback)
     const limitResult = await this.rateLimiter.consume(
       d.endpoint_id,
       d.endpoint_rate_limit_count,
@@ -339,7 +613,6 @@ export class DeliveryWorker {
         last_error: message,
         completed_at: d.completed_at,
       });
-      // Allow refilling this slot immediately with another endpoint's delivery
       return true;
     }
 
@@ -351,7 +624,6 @@ export class DeliveryWorker {
     const endpointHeaders = d.endpoint_headers ? JSON.parse(d.endpoint_headers) : {};
     const eventHeaders = d.event_headers ? JSON.parse(d.event_headers) : {};
 
-    // Build headers to send
     const headers: Record<string, string> = {
       'content-type': d.event_content_type || 'application/json',
       ...eventHeaders,
@@ -392,6 +664,7 @@ export class DeliveryWorker {
         const attempts = d.attempts + 1;
         const completedAt = new Date().toISOString();
         this.getUpdateDeliveryStmt().run('dead', attempts, null, null, '', errorMsg, completedAt, d.id);
+        metrics.recordDelivery('dead');
         deliveryEvents.emit('delivery:update', {
           id: d.id,
           event_id: d.event_id,
@@ -404,6 +677,7 @@ export class DeliveryWorker {
           last_error: errorMsg,
           completed_at: completedAt,
         });
+        clearTimeout(id);
         return;
       }
     }
@@ -428,11 +702,7 @@ export class DeliveryWorker {
       }
     } catch (err: any) {
       this.circuitBreaker.recordFailure(d.endpoint_id);
-      if (err.name === 'AbortError') {
-        errorMsg = `Timeout after ${timeout}ms`;
-      } else {
-        errorMsg = err.message || 'Network error';
-      }
+      errorMsg = err.name === 'AbortError' ? `Timeout after ${timeout}ms` : err.message || 'Network error';
     } finally {
       clearTimeout(id);
     }
@@ -443,9 +713,7 @@ export class DeliveryWorker {
 
     if (status === 'failed') {
       const maxRetries = d.endpoint_max_retries ?? settings.default_max_retries;
-      const shouldRetryRequest = shouldRetry(statusCode ?? -1);
-
-      if (attempts < maxRetries && shouldRetryRequest) {
+      if (attempts < maxRetries && shouldRetry(statusCode ?? -1)) {
         status = 'retrying';
         const delay = getNextRetryDelay(attempts, {
           baseDelayMs: settings.retry_base_delay_ms,
@@ -455,7 +723,7 @@ export class DeliveryWorker {
         });
         nextRetryAt = new Date(Date.now() + delay).toISOString();
       } else {
-        status = 'dead'; // Move to DLQ
+        status = 'dead';
       }
     }
 
