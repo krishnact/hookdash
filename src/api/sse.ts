@@ -1,7 +1,37 @@
 import type { FastifyPluginAsync } from 'fastify';
+import { Client } from 'pg';
 import { deliveryEvents } from '../delivery/worker.js';
 
 const BATCH_INTERVAL_MS = 5000;
+let pgNotifyClient: Client | null = null;
+
+export async function startSsePgListener(dbUrl: string): Promise<void> {
+  if (pgNotifyClient) return;
+  try {
+    const client = new Client({ connectionString: dbUrl });
+    client.on('notification', (msg) => {
+      if (msg.channel === 'hookdash_delivery_update') {
+        if (activeClients.size === 0) return;
+        pendingDeliveryUpdates++;
+        scheduleFlush();
+      }
+    });
+    client.on('error', () => {});
+    await client.connect();
+    await client.query('LISTEN hookdash_delivery_update');
+    pgNotifyClient = client;
+  } catch {
+    // Non-fatal; dashboard still updates via manual refresh or local events
+  }
+}
+
+export async function stopSsePgListener(): Promise<void> {
+  if (pgNotifyClient) {
+    const c = pgNotifyClient;
+    pgNotifyClient = null;
+    await c.end().catch(() => {});
+  }
+}
 
 // Global registry of active SSE connections
 const activeClients = new Set<(event: string, data: any) => void>();

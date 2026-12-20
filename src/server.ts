@@ -7,12 +7,13 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Pool } from 'pg';
 import type { HookdashConfig } from './types/index.js';
-import { initDatabase, seedFromConfig } from './db/connection.js';
+import { initDatabase, resolveDatabaseUrl, seedFromConfig } from './db/connection.js';
 import { RetentionCleaner } from './db/retention.js';
 import { CronScheduler } from './cron/scheduler.js';
 import { loadAuthConfig, createAuthHook } from './auth.js';
 import { EndpointRateLimiter } from './delivery/rate-limiter.js';
 import { renderPrometheusMetrics } from './metrics.js';
+import { startSsePgListener, stopSsePgListener } from './api/sse.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -80,8 +81,11 @@ export async function createServer(config: HookdashConfig) {
   app.addHook('onClose', async () => {
     cronScheduler.stop();
     retentionCleaner.stop();
+    await stopSsePgListener();
     await rateLimiter.close();
   });
+
+  await startSsePgListener(resolveDatabaseUrl(config));
 
   // ─── Web UI Authentication ────────────────────────────
   const authConfig = loadAuthConfig();

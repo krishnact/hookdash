@@ -30,6 +30,7 @@ export class DeliveryWorker {
   private configDefaults: DeliveryConfig;
   private cachedSettings: DeliveryConfig | null = null;
   private intervalId: NodeJS.Timeout | null = null;
+  private heartbeatIntervalId: NodeJS.Timeout | null = null;
   private listenClient: Client | null = null;
   private immediateScheduled = false;
   private immediateId: NodeJS.Immediate | null = null;
@@ -248,6 +249,11 @@ export class DeliveryWorker {
     this.applySettings(initial);
     this.schedulePoll(initial.poll_interval);
     await this.startPgListener();
+    await this.reportHeartbeat();
+    this.heartbeatIntervalId = setInterval(() => {
+      void this.reportHeartbeat();
+    }, 10_000);
+    this.heartbeatIntervalId.unref?.();
     this.wake();
 
     console.log(
@@ -277,6 +283,40 @@ export class DeliveryWorker {
     }, intervalMs);
   }
 
+  private async reportHeartbeat(): Promise<void> {
+    const s = this.getEffectiveSettingsSync();
+    try {
+      await this.db.query(
+        `INSERT INTO worker_heartbeats (
+           worker_id, hostname, pid, concurrency, in_flight_count,
+           total_dispatched, total_completed, total_errors, last_error, started_at, last_seen_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10::timestamptz, NOW()), NOW())
+         ON CONFLICT (worker_id) DO UPDATE SET
+           concurrency = EXCLUDED.concurrency,
+           in_flight_count = EXCLUDED.in_flight_count,
+           total_dispatched = EXCLUDED.total_dispatched,
+           total_completed = EXCLUDED.total_completed,
+           total_errors = EXCLUDED.total_errors,
+           last_error = EXCLUDED.last_error,
+           last_seen_at = NOW()`,
+        [
+          this.workerId,
+          hostname(),
+          process.pid,
+          s.concurrency,
+          this.inFlightIds.size,
+          this.totalDispatched,
+          this.totalCompleted,
+          this.totalErrors,
+          this.lastError,
+          this.startedAt,
+        ],
+      );
+    } catch {
+      // Non-fatal heartbeat failure
+    }
+  }
+
   async drain(): Promise<void> {
     while (this.inFlightPromises.size > 0) {
       await Promise.allSettled([...this.inFlightPromises]);
@@ -298,6 +338,13 @@ export class DeliveryWorker {
       this.batchFlushTimerId = null;
       this.batchFlushAtMs = Infinity;
     }
+    if (this.heartbeatIntervalId) {
+      clearInterval(this.heartbeatIntervalId);
+      this.heartbeatIntervalId = null;
+    }
+    await this.db
+      .query('DELETE FROM worker_heartbeats WHERE worker_id = $1', [this.workerId])
+      .catch(() => {});
     if (this.intervalId) {
       clearInterval(this.intervalId);
       this.intervalId = null;
@@ -707,7 +754,7 @@ export class DeliveryWorker {
         [nextStatus, attempts, nextRetryAt, statusCode, cappedBody, errorMsg, completedAt, d.id],
       );
       metrics.recordDelivery(nextStatus, durationMs);
-      deliveryEvents.emit('delivery:update', {
+      const payload = {
         id: d.id,
         event_id: d.event_id,
         endpoint_id: d.endpoint_id,
@@ -718,7 +765,9 @@ export class DeliveryWorker {
         last_status_code: statusCode,
         last_error: errorMsg,
         completed_at: completedAt,
-      });
+      };
+      deliveryEvents.emit('delivery:update', payload);
+      await this.db.query("SELECT pg_notify('hookdash_delivery_update', $1)", [d.id]).catch(() => {});
     }
 
     return true;
@@ -897,5 +946,6 @@ export class DeliveryWorker {
       last_error: errorMsg,
       completed_at: completedAt,
     });
+    await this.db.query("SELECT pg_notify('hookdash_delivery_update', $1)", [d.id]).catch(() => {});
   }
 }

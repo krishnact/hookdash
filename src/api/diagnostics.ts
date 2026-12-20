@@ -13,6 +13,55 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
 
     const workerDiag = fastify.getWorkerDiagnostics();
 
+    // Live worker pods (embedded + standalone containers) heartbeating in the last 30s
+    const podsRes = await db
+      .query(
+        `SELECT worker_id, hostname, pid, concurrency, in_flight_count,
+                total_dispatched::text, total_completed::text, total_errors::text,
+                last_error, started_at, last_seen_at
+         FROM worker_heartbeats
+         WHERE last_seen_at > NOW() - INTERVAL '30 seconds'
+         ORDER BY last_seen_at DESC`,
+      )
+      .catch(() => ({ rows: [] as any[] }));
+
+    const workerPods = podsRes.rows.map((p: any) => ({
+      worker_id: p.worker_id,
+      hostname: p.hostname,
+      pid: p.pid,
+      concurrency: p.concurrency,
+      in_flight_count: p.in_flight_count,
+      total_dispatched: Number(p.total_dispatched),
+      total_completed: Number(p.total_completed),
+      total_errors: Number(p.total_errors),
+      last_error: p.last_error ?? null,
+      started_at: p.started_at instanceof Date ? p.started_at.toISOString() : p.started_at,
+      last_seen_at: p.last_seen_at instanceof Date ? p.last_seen_at.toISOString() : p.last_seen_at,
+    }));
+
+    const effectiveWorkerDiag =
+      !workerDiag.running && workerPods.length > 0
+        ? {
+            ...workerDiag,
+            running: true,
+            mode: 'external_pods',
+            concurrency: workerPods.reduce((acc, p) => acc + p.concurrency, 0),
+            in_flight_count: workerPods.reduce((acc, p) => acc + p.in_flight_count, 0),
+            available_slots: workerPods.reduce(
+              (acc, p) => acc + Math.max(0, p.concurrency - p.in_flight_count),
+              0,
+            ),
+            total_dispatched: workerPods.reduce((acc, p) => acc + p.total_dispatched, 0),
+            total_completed: workerPods.reduce((acc, p) => acc + p.total_completed, 0),
+            total_errors: workerPods.reduce((acc, p) => acc + p.total_errors, 0),
+            last_tick_at: workerPods[0]?.last_seen_at ?? null,
+            last_error: workerPods.find((p) => p.last_error)?.last_error ?? null,
+          }
+        : {
+            ...workerDiag,
+            mode: workerDiag.running ? 'embedded' : 'stopped',
+          };
+
     const [summaryRes, endpointsRes] = await Promise.all([
       db.query(
         `SELECT
@@ -129,7 +178,8 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
 
     return {
       timestamp: nowIso,
-      worker: workerDiag,
+      worker: effectiveWorkerDiag,
+      worker_pods: workerPods,
       queue_summary: summary,
       rate_limiter: fastify.rateLimiter?.getStatus() ?? null,
       endpoints,

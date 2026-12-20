@@ -357,6 +357,45 @@ export function Diagnostics() {
         </div>
       </div>
 
+      {/* Active Worker Pods */}
+      {data.worker_pods && data.worker_pods.length > 0 && (
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h3 className="card-title">Active Worker Pods</h3>
+              <p className="card-subtitle">Scale horizontally with <code className="mono">docker compose up --scale worker=N</code></p>
+            </div>
+            <span className="badge badge-success mono">{data.worker_pods.length} online</span>
+          </div>
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Worker ID</th>
+                  <th>Host / PID</th>
+                  <th>In Flight</th>
+                  <th>Completed</th>
+                  <th>Errors</th>
+                  <th style={{ textAlign: 'right' }}>Heartbeat</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.worker_pods.map((pod: any) => (
+                  <tr key={pod.worker_id}>
+                    <td className="mono" style={{ fontSize: '12px' }}>{pod.worker_id}</td>
+                    <td className="mono" style={{ fontSize: '11.5px', color: 'var(--text-secondary)' }}>{pod.hostname} · {pod.pid}</td>
+                    <td className="mono">{pod.in_flight_count} / {pod.concurrency}</td>
+                    <td className="mono">{pod.total_completed.toLocaleString()}</td>
+                    <td className="mono" style={{ color: pod.total_errors > 0 ? '#f87171' : 'var(--text-muted)' }}>{pod.total_errors}</td>
+                    <td style={{ textAlign: 'right', fontSize: '12px', color: 'var(--text-muted)' }}>{formatAge(pod.last_seen_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* Currently In-Flight Requests */}
       {worker.in_flight && worker.in_flight.length > 0 && (
         <div className="card">

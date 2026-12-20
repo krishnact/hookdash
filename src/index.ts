@@ -3,6 +3,7 @@ import { loadConfig } from './config/loader.js';
 import { createServer } from './server.js';
 import { DeliveryWorker } from './delivery/worker.js';
 import { closeDatabase } from './db/connection.js';
+import { runStandaloneWorker } from './worker-main.js';
 
 const program = new Command();
 
@@ -13,11 +14,12 @@ program
 
 program
   .command('start')
-  .description('Start the hookdash server')
+  .description('Start the hookdash API/dashboard server')
   .option('-p, --port <port>', 'Server port', parseInt)
   .option('-h, --host <host>', 'Server host')
   .option('-c, --config <path>', 'Path to config file')
   .option('-d, --db <url>', 'PostgreSQL connection URL')
+  .option('--no-worker', 'Disable embedded delivery worker (run separate `hookdash worker` pods)')
   .action(async (options) => {
     try {
       console.log('');
@@ -34,11 +36,23 @@ program
 
       const app = await createServer(config);
 
-      const worker = new DeliveryWorker(config, app.rateLimiter);
-      app.getInFlightCount = () => worker.inFlightCount;
-      app.getWorkerDiagnostics = () => worker.getDiagnostics();
-      app.forceWakeWorker = () => worker.forceWake();
-      await worker.start();
+      const embedWorker =
+        options.worker !== false && process.env.HOOKDASH_EMBED_WORKER !== 'false';
+
+      let worker: DeliveryWorker | null = null;
+      if (embedWorker) {
+        worker = new DeliveryWorker(config, app.rateLimiter);
+        app.getInFlightCount = () => worker!.inFlightCount;
+        app.getWorkerDiagnostics = () => worker!.getDiagnostics();
+        app.forceWakeWorker = () => worker!.forceWake();
+        await worker.start();
+      } else {
+        console.log('[hookdash] Embedded worker disabled (expecting external `hookdash worker` pods)');
+        app.forceWakeWorker = async () => {
+          await app.db.query("SELECT pg_notify('hookdash_queue_wake', 'api-wake')").catch(() => {});
+          return { dispatched: 0, in_flight_count: 0 };
+        };
+      }
 
       await app.retentionCleaner.start();
       app.cronScheduler.start();
@@ -46,7 +60,9 @@ program
       const shutdown = async (signal: string) => {
         console.log(`\n[hookdash] ${signal} received, shutting down...`);
         app.cronScheduler.stop();
-        await worker.stop();
+        if (worker) {
+          await worker.stop();
+        }
         app.retentionCleaner.stop();
         await app.close();
         await closeDatabase();
@@ -75,6 +91,27 @@ program
       }
     } catch (err) {
       console.error('[hookdash] Failed to start:', (err as Error).message);
+      process.exit(1);
+    }
+  });
+
+program
+  .command('worker')
+  .description('Run a standalone scalable outgoing webhook delivery worker pod')
+  .option('-c, --config <path>', 'Path to config file')
+  .option('-d, --db <url>', 'PostgreSQL connection URL')
+  .option('--id <workerId>', 'Custom worker ID')
+  .option('--health-port <port>', 'Optional HTTP health probe port', parseInt)
+  .action(async (options) => {
+    try {
+      await runStandaloneWorker({
+        configPath: options.config,
+        dbUrl: options.db,
+        workerId: options.id,
+        healthPort: options.healthPort,
+      });
+    } catch (err) {
+      console.error('[hookdash-worker] Failed to start:', (err as Error).message);
       process.exit(1);
     }
   });

@@ -123,6 +123,21 @@ CREATE TABLE IF NOT EXISTS cron_runs (
 
 CREATE INDEX IF NOT EXISTS idx_cron_runs_job ON cron_runs(job_id, started_at DESC);
 
+-- Distributed worker pod heartbeats
+CREATE TABLE IF NOT EXISTS worker_heartbeats (
+  worker_id TEXT PRIMARY KEY,
+  hostname TEXT NOT NULL,
+  pid INTEGER NOT NULL,
+  concurrency INTEGER NOT NULL,
+  in_flight_count INTEGER NOT NULL DEFAULT 0,
+  total_dispatched BIGINT NOT NULL DEFAULT 0,
+  total_completed BIGINT NOT NULL DEFAULT 0,
+  total_errors BIGINT NOT NULL DEFAULT 0,
+  last_error TEXT,
+  started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- Schema version tracking
 CREATE TABLE IF NOT EXISTS schema_version (
   version INTEGER PRIMARY KEY,
@@ -130,4 +145,4 @@ CREATE TABLE IF NOT EXISTS schema_version (
 );
 `;
 
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
