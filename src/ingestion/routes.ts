@@ -1,26 +1,23 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { nanoid } from 'nanoid';
-import { getDatabase } from '../db/connection.js';
+import { getPool, withTransaction } from '../db/connection.js';
 import { getProvider } from '../providers/registry.js';
 import { normalizeHeaders, parseBodyEventType, matchesEventFilter } from './parser.js';
-import type { Source, Endpoint, SSEEvent } from '../types/index.js';
-
+import type { Source, Endpoint } from '../types/index.js';
 import { broadcastSSE } from '../api/sse.js';
 import { deliveryEvents } from '../delivery/worker.js';
 import { metrics } from '../metrics.js';
-// ─── Route Params / Types ───────────────────────────────────────
+
 interface WebhookParams {
   source: string;
 }
 
-// ─── Fastify Plugin ─────────────────────────────────────────────
 export default async function ingestionRoutes(fastify: FastifyInstance): Promise<void> {
   fastify.post<{ Params: WebhookParams }>(
     '/webhook/:source',
     async (request: FastifyRequest<{ Params: WebhookParams }>, reply: FastifyReply) => {
       const { source: sourceName } = request.params;
 
-      // ── 1. Get raw body ───────────────────────────────────────
       const rawBody = (request as FastifyRequest & { rawBody?: Buffer }).rawBody;
       if (!rawBody) {
         return reply.status(400).send({
@@ -28,19 +25,18 @@ export default async function ingestionRoutes(fastify: FastifyInstance): Promise
         });
       }
 
-      // ── 2. Look up source by name from DB ─────────────────────
-      const db = getDatabase();
-      const source = db
-        .prepare('SELECT * FROM sources WHERE name = ? AND active = 1')
-        .get(sourceName) as Source | undefined;
-
+      const db = getPool();
+      const sourceRes = await db.query<Source>(
+        'SELECT * FROM sources WHERE name = $1 AND active = 1',
+        [sourceName],
+      );
+      const source = sourceRes.rows[0];
       if (!source) {
         return reply.status(404).send({
           error: `Unknown webhook source "${sourceName}".`,
         });
       }
 
-      // ── 2b. Per-source ingestion rate limit (Redis / memory) ──
       if (source.rate_limit_count && source.rate_limit_window_sec && fastify.rateLimiter) {
         const limitResult = await fastify.rateLimiter.consume(
           `source:${source.id}`,
@@ -58,22 +54,17 @@ export default async function ingestionRoutes(fastify: FastifyInstance): Promise
         }
       }
 
-      // ── 3. Normalize headers ──────────────────────────────────
       const headers = normalizeHeaders(
         request.headers as Record<string, string | string[] | undefined>,
       );
 
-      // ── 4. Parse body and extract event type ──────────────────
       const { parsed: parsedBody } = parseBodyEventType(rawBody);
 
-      // ── 5. Verify signature ───────────────────────────────────
       let signatureValid: boolean | null = null;
-
       if (source.signing_secret) {
         try {
           const provider = getProvider(source.provider);
           signatureValid = provider.verify(source.signing_secret, headers, rawBody);
-
           if (!signatureValid) {
             metrics.recordEventInvalidSignature(sourceName);
             return reply.status(401).send({ error: 'Invalid webhook signature.' });
@@ -84,77 +75,68 @@ export default async function ingestionRoutes(fastify: FastifyInstance): Promise
         }
       }
 
-      // ── 6. Extract event type via provider ────────────────────
       let eventType: string | null = null;
       try {
         const provider = getProvider(source.provider);
         eventType = provider.extractEventType(headers, parsedBody ?? rawBody.toString('utf8'));
       } catch {
-        // Non-fatal — event type is optional
+        // Optional
       }
 
-      // ── 7. Store event ────────────────────────────────────────
       const eventId = nanoid();
       const contentType = headers['content-type'] ?? null;
-
-      db.prepare(
-        `INSERT INTO events (id, source_id, event_type, headers, body, content_type, signature_valid)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      ).run(
-        eventId,
-        source.id,
-        eventType,
-        JSON.stringify(headers),
-        rawBody.toString('utf8'),
-        contentType,
-        signatureValid === null ? null : signatureValid ? 1 : 0,
-      );
-
-      // ── 8. Find matching endpoints and create deliveries ──────
-      const endpoints = db
-        .prepare(
-          'SELECT * FROM endpoints WHERE (source_id = ? OR source_id IS NULL) AND active = 1',
-        )
-        .all(source.id) as Endpoint[];
-
       const deliveryIds: string[] = [];
 
-      const insertDelivery = db.prepare(
-        `INSERT INTO deliveries (id, event_id, endpoint_id, status)
-         VALUES (?, ?, ?, 'pending')`,
-      );
+      await withTransaction(async (client) => {
+        await client.query(
+          `INSERT INTO events (id, source_id, event_type, headers, body, content_type, signature_valid)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [
+            eventId,
+            source.id,
+            eventType,
+            JSON.stringify(headers),
+            rawBody.toString('utf8'),
+            contentType,
+            signatureValid === null ? null : signatureValid ? 1 : 0,
+          ],
+        );
 
-      const createDeliveries = db.transaction(() => {
-        for (const endpoint of endpoints) {
-          // Check event filter
+        const epRes = await client.query<Endpoint>(
+          'SELECT * FROM endpoints WHERE (source_id = $1 OR source_id IS NULL) AND active = 1',
+          [source.id],
+        );
+
+        for (const endpoint of epRes.rows) {
           let filterPatterns: string[] | null = null;
           if (endpoint.event_filter) {
             try {
               filterPatterns = JSON.parse(endpoint.event_filter) as string[];
             } catch {
-              // Invalid filter JSON — skip filtering
+              // Ignore malformed filter JSON
             }
           }
-
-          if (!matchesEventFilter(eventType, filterPatterns)) {
-            continue;
-          }
+          if (!matchesEventFilter(eventType, filterPatterns)) continue;
 
           const deliveryId = nanoid();
-          insertDelivery.run(deliveryId, eventId, endpoint.id);
+          await client.query(
+            `INSERT INTO deliveries (id, event_id, endpoint_id, status)
+             VALUES ($1, $2, $3, 'pending')`,
+            [deliveryId, eventId, endpoint.id],
+          );
           deliveryIds.push(deliveryId);
+        }
+
+        if (deliveryIds.length > 0) {
+          await client.query("SELECT pg_notify('hookdash_queue_wake', $1)", [eventId]);
         }
       });
 
-      createDeliveries();
       metrics.recordEventReceived(sourceName);
-
-      // Wake the delivery worker immediately instead of waiting for poll interval
       if (deliveryIds.length > 0) {
         deliveryEvents.emit('queue:wake');
       }
 
-      // ── 9. Emit SSE event for real-time dashboard ─────────────
       broadcastSSE('event:new', {
         id: eventId,
         source_id: source.id,
@@ -165,7 +147,6 @@ export default async function ingestionRoutes(fastify: FastifyInstance): Promise
         received_at: new Date().toISOString(),
       });
 
-      // ── 10. Return 202 Accepted ───────────────────────────────
       return reply.status(202).send({
         event_id: eventId,
         event_type: eventType,

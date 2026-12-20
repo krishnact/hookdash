@@ -52,6 +52,8 @@ export interface Delivery {
   status: DeliveryStatus;
   attempts: number;
   next_retry_at: string | null;
+  locked_by: string | null;
+  locked_at: string | null;
   last_status_code: number | null;
   last_response_body: string | null;
   last_error: string | null;
@@ -137,7 +139,8 @@ export interface ServerConfig {
 }
 
 export interface DatabaseConfig {
-  path: string;
+  url: string;
+  pool_size: number;
 }
 
 export interface DeliveryConfig {

@@ -8,15 +8,13 @@ import { closeDatabase } from '../src/db/connection.js';
 import { getNextRetryDelay } from '../src/delivery/retry.js';
 import type { HookdashConfig } from '../src/types/index.js';
 
-describe('Retry Strategy & Settings API (/api/settings/retry)', () => {
-  let tmpDir: string;
+describe.skipIf(!process.env.DATABASE_URL)('Retry Strategy & Settings API (/api/settings/retry)', () => {
   let app: FastifyInstance;
 
   beforeEach(async () => {
-    tmpDir = mkdtempSync(join(tmpdir(), 'hookdash-retry-test-'));
     const config: HookdashConfig = {
       server: { port: 0, host: '127.0.0.1' },
-      database: { path: join(tmpDir, 'test.db') },
+      database: { url: process.env.DATABASE_URL!, pool_size: 5 },
       delivery: {
         poll_interval: 1000,
         concurrency: 10,
@@ -46,8 +44,7 @@ describe('Retry Strategy & Settings API (/api/settings/retry)', () => {
     if (app) {
       await app.close();
     }
-    closeDatabase();
-    rmSync(tmpDir, { recursive: true, force: true });
+    await closeDatabase();
   });
 
   it('computes retry delay with custom options', () => {

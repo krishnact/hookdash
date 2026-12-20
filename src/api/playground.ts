@@ -10,9 +10,7 @@ export function buildProviderSignatureHeader(
   switch (provider) {
     case 'stripe': {
       const ts = Math.floor(Date.now() / 1000);
-      const sig = createHmac('sha256', secret)
-        .update(`${ts}.${rawBody}`)
-        .digest('hex');
+      const sig = createHmac('sha256', secret).update(`${ts}.${rawBody}`).digest('hex');
       return { header: 'stripe-signature', value: `t=${ts},v1=${sig}` };
     }
     case 'github': {
@@ -37,7 +35,6 @@ export function buildProviderSignatureHeader(
 export const playgroundRoutes: FastifyPluginAsync = async (fastify) => {
   const { db } = fastify;
 
-  // POST /api/playground/send
   fastify.post('/send', async (request, reply) => {
     const body = (request.body ?? {}) as {
       source?: string;
@@ -51,10 +48,8 @@ export const playgroundRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(400).send({ error: 'source is required' });
     }
 
-    const source = db
-      .prepare('SELECT * FROM sources WHERE name = ?')
-      .get(body.source) as Source | undefined;
-
+    const res = await db.query<Source>('SELECT * FROM sources WHERE name = $1', [body.source]);
+    const source = res.rows[0];
     if (!source) {
       return reply.status(404).send({ error: `Source "${body.source}" not found.` });
     }

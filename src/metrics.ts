@@ -1,8 +1,7 @@
-import type { Database } from 'better-sqlite3';
+import type { Pool } from 'pg';
 
 const DURATION_BUCKETS = [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10];
 
-// In-process counters & histogram
 const eventsReceived = new Map<string, number>();
 const eventsRateLimited = new Map<string, number>();
 const eventsInvalidSig = new Map<string, number>();
@@ -42,7 +41,7 @@ export const metrics = {
           durationBucketCounts[i]++;
         }
       }
-      durationBucketCounts[DURATION_BUCKETS.length]++; // +Inf
+      durationBucketCounts[DURATION_BUCKETS.length]++;
     }
   },
   recordDeliveryRateLimited(endpointId: string): void {
@@ -51,17 +50,13 @@ export const metrics = {
 };
 
 export interface MetricsSnapshotContext {
-  db: Database;
+  db: Pool;
   inFlightCount: number;
   dbSizeBytes: number | null;
   redisConnected: boolean;
 }
 
-/**
- * Render all counters, histograms, and live SQLite gauges in Prometheus
- * text exposition format (version 0.0.4).
- */
-export function renderPrometheusMetrics(ctx: MetricsSnapshotContext): string {
+export async function renderPrometheusMetrics(ctx: MetricsSnapshotContext): Promise<string> {
   const lines: string[] = [];
 
   const emitCounterMap = (name: string, help: string, label: string, map: Map<string, number>) => {
@@ -72,38 +67,12 @@ export function renderPrometheusMetrics(ctx: MetricsSnapshotContext): string {
     }
   };
 
-  emitCounterMap(
-    'hookdash_events_received_total',
-    'Total webhook events accepted by source.',
-    'source',
-    eventsReceived,
-  );
-  emitCounterMap(
-    'hookdash_events_rate_limited_total',
-    'Total incoming webhook requests rejected with HTTP 429 due to source rate limits.',
-    'source',
-    eventsRateLimited,
-  );
-  emitCounterMap(
-    'hookdash_events_invalid_signature_total',
-    'Total incoming webhook requests rejected due to invalid signatures.',
-    'source',
-    eventsInvalidSig,
-  );
-  emitCounterMap(
-    'hookdash_deliveries_total',
-    'Total webhook delivery attempts completed by resulting status.',
-    'status',
-    deliveriesTotal,
-  );
-  emitCounterMap(
-    'hookdash_deliveries_rate_limited_total',
-    'Total webhook deliveries deferred due to endpoint rate limits.',
-    'endpoint_id',
-    deliveriesRateLimited,
-  );
+  emitCounterMap('hookdash_events_received_total', 'Total webhook events accepted by source.', 'source', eventsReceived);
+  emitCounterMap('hookdash_events_rate_limited_total', 'Total incoming webhook requests rejected with HTTP 429 due to source rate limits.', 'source', eventsRateLimited);
+  emitCounterMap('hookdash_events_invalid_signature_total', 'Total incoming webhook requests rejected due to invalid signatures.', 'source', eventsInvalidSig);
+  emitCounterMap('hookdash_deliveries_total', 'Total webhook delivery attempts completed by resulting status.', 'status', deliveriesTotal);
+  emitCounterMap('hookdash_deliveries_rate_limited_total', 'Total webhook deliveries deferred due to endpoint rate limits.', 'endpoint_id', deliveriesRateLimited);
 
-  // Delivery duration histogram
   lines.push('# HELP hookdash_delivery_duration_seconds Outbound webhook delivery HTTP duration in seconds.');
   lines.push('# TYPE hookdash_delivery_duration_seconds histogram');
   for (let i = 0; i < DURATION_BUCKETS.length; i++) {
@@ -113,10 +82,24 @@ export function renderPrometheusMetrics(ctx: MetricsSnapshotContext): string {
   lines.push(`hookdash_delivery_duration_seconds_sum ${durationSum.toFixed(6)}`);
   lines.push(`hookdash_delivery_duration_seconds_count ${durationCount}`);
 
-  // Live SQLite gauges
-  const deliveryRows = ctx.db
-    .prepare('SELECT status, COUNT(id) AS count FROM deliveries GROUP BY status')
-    .all() as { status: string; count: number }[];
+  const [deliveryRes, countsRes] = await Promise.all([
+    ctx.db.query<{ status: string; count: string }>(
+      'SELECT status, COUNT(id)::text AS count FROM deliveries GROUP BY status',
+    ),
+    ctx.db.query<{
+      events_stored: string;
+      active_sources: string;
+      active_endpoints: string;
+      open_circuits: string;
+    }>(`
+      SELECT
+        (SELECT COUNT(id)::text FROM events) AS events_stored,
+        (SELECT COUNT(id)::text FROM sources WHERE active = 1) AS active_sources,
+        (SELECT COUNT(id)::text FROM endpoints WHERE active = 1) AS active_endpoints,
+        (SELECT COUNT(id)::text FROM endpoints WHERE circuit_state = 'open') AS open_circuits
+    `),
+  ]);
+
   const statusCounts = new Map<string, number>([
     ['pending', 0],
     ['retrying', 0],
@@ -124,8 +107,8 @@ export function renderPrometheusMetrics(ctx: MetricsSnapshotContext): string {
     ['failed', 0],
     ['dead', 0],
   ]);
-  for (const row of deliveryRows) {
-    statusCounts.set(row.status, row.count);
+  for (const row of deliveryRes.rows) {
+    statusCounts.set(row.status, Number(row.count));
   }
 
   lines.push('# HELP hookdash_queue_deliveries Current count of delivery rows by status.');
@@ -134,33 +117,29 @@ export function renderPrometheusMetrics(ctx: MetricsSnapshotContext): string {
     lines.push(`hookdash_queue_deliveries{status="${status}"} ${count}`);
   }
 
-  const eventsStored = (ctx.db.prepare('SELECT COUNT(id) AS count FROM events').get() as { count: number })?.count ?? 0;
-  const activeSources = (ctx.db.prepare('SELECT COUNT(id) AS count FROM sources WHERE active = 1').get() as { count: number })?.count ?? 0;
-  const activeEndpoints = (ctx.db.prepare('SELECT COUNT(id) AS count FROM endpoints WHERE active = 1').get() as { count: number })?.count ?? 0;
-  const openCircuits = (ctx.db.prepare("SELECT COUNT(id) AS count FROM endpoints WHERE circuit_state = 'open'").get() as { count: number })?.count ?? 0;
-
-  lines.push('# HELP hookdash_events_stored Total webhook events currently stored in SQLite.');
+  const c = countsRes.rows[0];
+  lines.push('# HELP hookdash_events_stored Total webhook events currently stored in PostgreSQL.');
   lines.push('# TYPE hookdash_events_stored gauge');
-  lines.push(`hookdash_events_stored ${eventsStored}`);
+  lines.push(`hookdash_events_stored ${Number(c?.events_stored ?? 0)}`);
 
   lines.push('# HELP hookdash_sources_active Number of active webhook sources.');
   lines.push('# TYPE hookdash_sources_active gauge');
-  lines.push(`hookdash_sources_active ${activeSources}`);
+  lines.push(`hookdash_sources_active ${Number(c?.active_sources ?? 0)}`);
 
   lines.push('# HELP hookdash_endpoints_active Number of active forwarding endpoints.');
   lines.push('# TYPE hookdash_endpoints_active gauge');
-  lines.push(`hookdash_endpoints_active ${activeEndpoints}`);
+  lines.push(`hookdash_endpoints_active ${Number(c?.active_endpoints ?? 0)}`);
 
   lines.push('# HELP hookdash_endpoints_circuit_open Number of endpoints with open circuit breakers.');
   lines.push('# TYPE hookdash_endpoints_circuit_open gauge');
-  lines.push(`hookdash_endpoints_circuit_open ${openCircuits}`);
+  lines.push(`hookdash_endpoints_circuit_open ${Number(c?.open_circuits ?? 0)}`);
 
   lines.push('# HELP hookdash_worker_in_flight Number of outbound deliveries currently in flight.');
   lines.push('# TYPE hookdash_worker_in_flight gauge');
   lines.push(`hookdash_worker_in_flight ${ctx.inFlightCount}`);
 
   if (ctx.dbSizeBytes !== null) {
-    lines.push('# HELP hookdash_db_size_bytes SQLite database and WAL size on disk in bytes.');
+    lines.push('# HELP hookdash_db_size_bytes PostgreSQL database size on disk in bytes.');
     lines.push('# TYPE hookdash_db_size_bytes gauge');
     lines.push(`hookdash_db_size_bytes ${ctx.dbSizeBytes}`);
   }

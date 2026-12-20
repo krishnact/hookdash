@@ -21,12 +21,10 @@ const partialRetentionSettingsSchema = retentionSettingsBaseSchema.partial();
 export const settingsRoutes: FastifyPluginAsync = async (fastify) => {
   const { db } = fastify;
 
-  // GET /api/settings/retry
   fastify.get('/retry', async () => {
     return getDeliverySettingsState(db, fastify.hookdashConfig?.delivery);
   });
 
-  // PUT /api/settings/retry
   fastify.put('/retry', async (request, reply) => {
     const partialParsed = partialDeliverySettingsSchema.safeParse(request.body);
     if (!partialParsed.success) {
@@ -36,7 +34,7 @@ export const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(400).send({ error: message });
     }
 
-    const current = getDeliverySettings(db, fastify.hookdashConfig?.delivery);
+    const current = await getDeliverySettings(db, fastify.hookdashConfig?.delivery);
     const merged = { ...current, ...partialParsed.data };
     const fullParsed = deliverySettingsSchema.safeParse(merged);
     if (!fullParsed.success) {
@@ -49,17 +47,14 @@ export const settingsRoutes: FastifyPluginAsync = async (fastify) => {
     return saveDeliverySettings(db, fullParsed.data, fastify.hookdashConfig?.delivery);
   });
 
-  // DELETE /api/settings/retry — revert to YAML config / built-in defaults
   fastify.delete('/retry', async () => {
     return resetDeliverySettings(db, fastify.hookdashConfig?.delivery);
   });
 
-  // GET /api/settings/retention
   fastify.get('/retention', async () => {
     return fastify.retentionCleaner.getState();
   });
 
-  // PUT /api/settings/retention
   fastify.put('/retention', async (request, reply) => {
     const partialParsed = partialRetentionSettingsSchema.safeParse(request.body);
     if (!partialParsed.success) {
@@ -69,27 +64,25 @@ export const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(400).send({ error: message });
     }
 
-    const record = saveRetentionSettings(
+    const record = await saveRetentionSettings(
       db,
       partialParsed.data,
       fastify.hookdashConfig?.retention,
     );
     return {
       ...record,
-      status: fastify.retentionCleaner.getStatus(),
+      status: await fastify.retentionCleaner.getStatus(),
     };
   });
 
-  // DELETE /api/settings/retention — revert to YAML config / built-in defaults
   fastify.delete('/retention', async () => {
-    const record = resetRetentionSettings(db, fastify.hookdashConfig?.retention);
+    const record = await resetRetentionSettings(db, fastify.hookdashConfig?.retention);
     return {
       ...record,
-      status: fastify.retentionCleaner.getStatus(),
+      status: await fastify.retentionCleaner.getStatus(),
     };
   });
 
-  // POST /api/settings/retention/run — trigger immediate cleanup (and optional VACUUM)
   fastify.post('/retention/run', async (request, reply) => {
     const body = (request.body ?? {}) as { vacuum?: boolean };
     try {
@@ -99,7 +92,7 @@ export const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       });
       return {
         ...result,
-        state: fastify.retentionCleaner.getState(),
+        state: await fastify.retentionCleaner.getState(),
       };
     } catch (err) {
       return reply.status(409).send({ error: (err as Error).message });

@@ -8,15 +8,13 @@ import { createServer } from '../src/server.js';
 import { closeDatabase } from '../src/db/connection.js';
 import type { HookdashConfig } from '../src/types/index.js';
 
-describe('Sources API (/api/sources)', () => {
-  let tmpDir: string;
+describe.skipIf(!process.env.DATABASE_URL)('Sources API (/api/sources)', () => {
   let app: FastifyInstance;
 
   beforeEach(async () => {
-    tmpDir = mkdtempSync(join(tmpdir(), 'hookdash-sources-test-'));
     const config: HookdashConfig = {
       server: { port: 0, host: '127.0.0.1' },
-      database: { path: join(tmpDir, 'test.db') },
+      database: { url: process.env.DATABASE_URL!, pool_size: 5 },
       delivery: {
         poll_interval: 1000,
         concurrency: 10,
@@ -46,8 +44,7 @@ describe('Sources API (/api/sources)', () => {
     if (app) {
       await app.close();
     }
-    closeDatabase();
-    rmSync(tmpDir, { recursive: true, force: true });
+    await closeDatabase();
   });
 
   it('creates, lists, and fetches a source without exposing signing_secret', async () => {

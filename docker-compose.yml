@@ -1,4 +1,19 @@
 services:
+  postgres:
+    image: postgres:19
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-hookdash}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hookdash}
+      POSTGRES_DB: ${POSTGRES_DB:-hookdash}
+    volumes:
+      - pg19-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-hookdash} -d $${POSTGRES_DB:-hookdash}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes"]
@@ -18,18 +33,20 @@ services:
     env_file:
       - .env
     environment:
+      DATABASE_URL: ${DATABASE_URL:-postgres://hookdash:hookdash@postgres:5432/hookdash}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
     depends_on:
+      postgres:
+        condition: service_healthy
       redis:
         condition: service_healthy
     ports:
       - "127.0.0.1:${HOOKDASH_PORT:-9090}:9090"
       - "${SERVER_BIND_IP:?Set SERVER_BIND_IP in .env}:${HOOKDASH_PORT:-9090}:9090"
     volumes:
-      - hookdash-data:/app/data
       - ./hookdash.config.yml:/app/hookdash.config.yml:ro
     restart: unless-stopped
 
 volumes:
-  hookdash-data:
+  pg19-data:
   redis-data:

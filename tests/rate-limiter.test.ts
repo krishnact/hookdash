@@ -8,15 +8,13 @@ import { closeDatabase } from '../src/db/connection.js';
 import { EndpointRateLimiter } from '../src/delivery/rate-limiter.js';
 import type { HookdashConfig } from '../src/types/index.js';
 
-describe('Endpoint Rate Limiting', () => {
-  let tmpDir: string;
+describe.skipIf(!process.env.DATABASE_URL)('Endpoint Rate Limiting', () => {
   let app: FastifyInstance;
 
   beforeEach(async () => {
-    tmpDir = mkdtempSync(join(tmpdir(), 'hookdash-ratelimit-test-'));
     const config: HookdashConfig = {
       server: { port: 0, host: '127.0.0.1' },
-      database: { path: join(tmpDir, 'test.db') },
+      database: { url: process.env.DATABASE_URL!, pool_size: 5 },
       delivery: {
         poll_interval: 1000,
         concurrency: 10,
@@ -46,8 +44,7 @@ describe('Endpoint Rate Limiting', () => {
     if (app) {
       await app.close();
     }
-    closeDatabase();
-    rmSync(tmpDir, { recursive: true, force: true });
+    await closeDatabase();
   });
 
   it('enforces count per window and isolates endpoints and updated policies', async () => {

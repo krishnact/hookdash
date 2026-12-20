@@ -43,9 +43,9 @@ interface SourceRow {
   rate_limit_count: number | null;
   rate_limit_window_sec: number | null;
   active: number;
-  created_at: string;
-  endpoint_count: number;
-  event_count: number;
+  created_at: Date | string;
+  endpoint_count: string | number;
+  event_count: string | number;
 }
 
 const SOURCE_SELECT_SQL = `
@@ -58,8 +58,8 @@ const SOURCE_SELECT_SQL = `
     s.rate_limit_window_sec,
     s.active,
     s.created_at,
-    (SELECT COUNT(ep.id) FROM endpoints ep WHERE ep.source_id = s.id) AS endpoint_count,
-    (SELECT COUNT(ev.id) FROM events ev WHERE ev.source_id = s.id) AS event_count
+    (SELECT COUNT(ep.id)::text FROM endpoints ep WHERE ep.source_id = s.id) AS endpoint_count,
+    (SELECT COUNT(ev.id)::text FROM events ev WHERE ev.source_id = s.id) AS event_count
   FROM sources s
 `;
 
@@ -68,24 +68,20 @@ function serializeSource(row: SourceRow) {
     id: row.id,
     name: row.name,
     provider: row.provider,
-    has_signing_secret: row.has_signing_secret === 1,
+    has_signing_secret: Number(row.has_signing_secret) === 1,
     rate_limit_count: row.rate_limit_count ?? null,
     rate_limit_window_sec: row.rate_limit_window_sec ?? null,
-    active: row.active,
-    created_at: row.created_at,
-    endpoint_count: row.endpoint_count,
-    event_count: row.event_count,
+    active: Number(row.active),
+    created_at: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+    endpoint_count: Number(row.endpoint_count),
+    event_count: Number(row.event_count),
     webhook_path: `/webhook/${row.name}`,
   };
 }
 
 function isUniqueConstraintError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
-  const e = err as { code?: string; message?: string };
-  return (
-    e.code === 'SQLITE_CONSTRAINT_UNIQUE' ||
-    (typeof e.message === 'string' && e.message.includes('UNIQUE constraint failed'))
-  );
+  return (err as { code?: string }).code === '23505';
 }
 
 export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
@@ -93,25 +89,20 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
 
   // GET /api/sources
   fastify.get('/', async () => {
-    const rows = db
-      .prepare(`${SOURCE_SELECT_SQL} ORDER BY s.created_at DESC, s.name ASC`)
-      .all() as SourceRow[];
-
-    return rows.map(serializeSource);
+    const res = await db.query<SourceRow>(
+      `${SOURCE_SELECT_SQL} ORDER BY s.created_at DESC, s.name ASC`,
+    );
+    return res.rows.map(serializeSource);
   });
 
   // GET /api/sources/:id
   fastify.get('/:id', async (request, reply) => {
     const { id } = request.params as { id: string };
-    const row = db
-      .prepare(`${SOURCE_SELECT_SQL} WHERE s.id = ?`)
-      .get(id) as SourceRow | undefined;
-
-    if (!row) {
+    const res = await db.query<SourceRow>(`${SOURCE_SELECT_SQL} WHERE s.id = $1`, [id]);
+    if (!res.rows[0]) {
       return reply.status(404).send({ error: 'Source not found' });
     }
-
-    return serializeSource(row);
+    return serializeSource(res.rows[0]);
   });
 
   // POST /api/sources
@@ -124,57 +115,43 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
 
     const { name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active } = parsed.data;
     const id = `src_${nanoid(12)}`;
-    const normalizedSecret =
-      signing_secret && signing_secret.length > 0 ? signing_secret : null;
+    const normalizedSecret = signing_secret && signing_secret.length > 0 ? signing_secret : null;
     const activeInt = active !== undefined ? (active ? 1 : 0) : 1;
 
     try {
-      db.prepare(
+      await db.query(
         `INSERT INTO sources (id, name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      ).run(
-        id,
-        name,
-        provider,
-        normalizedSecret,
-        rate_limit_count ?? null,
-        rate_limit_window_sec ?? null,
-        activeInt,
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          id,
+          name,
+          provider,
+          normalizedSecret,
+          rate_limit_count ?? null,
+          rate_limit_window_sec ?? null,
+          activeInt,
+        ],
       );
     } catch (err) {
       if (isUniqueConstraintError(err)) {
-        return reply
-          .status(409)
-          .send({ error: `A source named "${name}" already exists` });
+        return reply.status(409).send({ error: `A source named "${name}" already exists` });
       }
       throw err;
     }
 
-    const created = db
-      .prepare(`${SOURCE_SELECT_SQL} WHERE s.id = ?`)
-      .get(id) as SourceRow;
-
-    return reply.status(201).send(serializeSource(created));
+    const created = await db.query<SourceRow>(`${SOURCE_SELECT_SQL} WHERE s.id = $1`, [id]);
+    return reply.status(201).send(serializeSource(created.rows[0]));
   });
 
   // PUT /api/sources/:id
   fastify.put('/:id', async (request, reply) => {
     const { id } = request.params as { id: string };
 
-    const existing = db
-      .prepare('SELECT id, name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active FROM sources WHERE id = ?')
-      .get(id) as
-      | {
-          id: string;
-          name: string;
-          provider: string;
-          signing_secret: string | null;
-          rate_limit_count: number | null;
-          rate_limit_window_sec: number | null;
-          active: number;
-        }
-      | undefined;
-
+    const existingRes = await db.query(
+      'SELECT id, name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active FROM sources WHERE id = $1',
+      [id],
+    );
+    const existing = existingRes.rows[0];
     if (!existing) {
       return reply.status(404).send({ error: 'Source not found' });
     }
@@ -210,59 +187,54 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     try {
-      db.prepare(
+      await db.query(
         `UPDATE sources
-         SET name = ?, provider = ?, signing_secret = ?, rate_limit_count = ?, rate_limit_window_sec = ?, active = ?
-         WHERE id = ?`,
-      ).run(nextName, nextProvider, nextSecret, nextRateLimitCount, nextRateLimitWindow, nextActive, id);
+         SET name = $1, provider = $2, signing_secret = $3, rate_limit_count = $4, rate_limit_window_sec = $5, active = $6
+         WHERE id = $7`,
+        [nextName, nextProvider, nextSecret, nextRateLimitCount, nextRateLimitWindow, nextActive, id],
+      );
     } catch (err) {
       if (isUniqueConstraintError(err)) {
-        return reply
-          .status(409)
-          .send({ error: `A source named "${nextName}" already exists` });
+        return reply.status(409).send({ error: `A source named "${nextName}" already exists` });
       }
       throw err;
     }
 
-    const updated = db
-      .prepare(`${SOURCE_SELECT_SQL} WHERE s.id = ?`)
-      .get(id) as SourceRow;
-
-    return serializeSource(updated);
+    const updated = await db.query<SourceRow>(`${SOURCE_SELECT_SQL} WHERE s.id = $1`, [id]);
+    return serializeSource(updated.rows[0]);
   });
 
   // DELETE /api/sources/:id
   fastify.delete('/:id', async (request, reply) => {
     const { id } = request.params as { id: string };
 
-    const existing = db
-      .prepare('SELECT id, name FROM sources WHERE id = ?')
-      .get(id) as { id: string; name: string } | undefined;
-
+    const existingRes = await db.query('SELECT id, name FROM sources WHERE id = $1', [id]);
+    const existing = existingRes.rows[0];
     if (!existing) {
       return reply.status(404).send({ error: 'Source not found' });
     }
 
-    const eventCountRow = db
-      .prepare('SELECT COUNT(id) AS count FROM events WHERE source_id = ?')
-      .get(id) as { count: number };
-
-    if (eventCountRow.count > 0) {
+    const eventCountRes = await db.query<{ count: string }>(
+      'SELECT COUNT(id)::text AS count FROM events WHERE source_id = $1',
+      [id],
+    );
+    const eventCount = Number(eventCountRes.rows[0]?.count ?? 0);
+    if (eventCount > 0) {
       return reply.status(409).send({
-        error: `Cannot delete source "${existing.name}" because it has ${eventCountRow.count} recorded event(s). Disable the source or delete its events first.`,
-        event_count: eventCountRow.count,
+        error: `Cannot delete source "${existing.name}" because it has ${eventCount} recorded event(s). Disable the source or delete its events first.`,
+        event_count: eventCount,
       });
     }
 
-    const endpointCountRow = db
-      .prepare('SELECT COUNT(id) AS count FROM endpoints WHERE source_id = ?')
-      .get(id) as { count: number };
+    const epCountRes = await db.query<{ count: string }>(
+      'SELECT COUNT(id)::text AS count FROM endpoints WHERE source_id = $1',
+      [id],
+    );
 
-    db.prepare('DELETE FROM sources WHERE id = ?').run(id);
-
+    await db.query('DELETE FROM sources WHERE id = $1', [id]);
     return {
       success: true,
-      detached_endpoints: endpointCountRow.count,
+      detached_endpoints: Number(epCountRes.rows[0]?.count ?? 0),
     };
   });
 };

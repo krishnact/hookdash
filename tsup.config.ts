@@ -3,7 +3,7 @@ import { defineConfig } from 'tsup';
 export default defineConfig({
   entry: ['src/index.ts'],
   format: ['esm'],
-  target: 'node18',
+  target: 'node20',
   outDir: 'dist',
   clean: true,
   splitting: false,
@@ -12,6 +12,6 @@ export default defineConfig({
   banner: {
     js: '#!/usr/bin/env node',
   },
-  external: ['better-sqlite3'],
+  external: ['pg-native'],
   noExternal: [],
 });

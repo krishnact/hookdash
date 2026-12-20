@@ -1,7 +1,9 @@
 import { EventEmitter } from 'node:events';
-import type { Database, Statement } from 'better-sqlite3';
+import { hostname } from 'node:os';
+import { nanoid } from 'nanoid';
+import { Client, type Pool } from 'pg';
 import type { HookdashConfig, Delivery, DeliveryConfig } from '../types/index.js';
-import { getDatabase } from '../db/connection.js';
+import { getPool, resolveDatabaseUrl, withTransaction } from '../db/connection.js';
 import { CircuitBreaker } from './circuit-breaker.js';
 import { getNextRetryDelay, shouldRetry } from './retry.js';
 import { getDeliverySettings, settingsEvents } from './settings.js';
@@ -11,18 +13,24 @@ import { metrics } from '../metrics.js';
 
 export const deliveryEvents = new EventEmitter();
 
-function parseSqliteUtcMs(ts: string | null | undefined): number {
+const STALE_LOCK_MS = 5 * 60 * 1000; // Reclaim locks older than 5 minutes after a crashed worker
+
+function toMs(ts: Date | string | null | undefined): number {
   if (!ts) return Date.now();
+  if (ts instanceof Date) return ts.getTime();
   const normalized = ts.includes('T') ? ts : `${ts.replace(' ', 'T')}Z`;
   const parsed = Date.parse(normalized);
   return Number.isNaN(parsed) ? Date.now() : parsed;
 }
 
 export class DeliveryWorker {
-  private db: Database;
+  readonly workerId: string;
+  private db: Pool;
+  private dbUrl: string;
   private configDefaults: DeliveryConfig;
-  private cachedSettings: DeliveryConfig;
+  private cachedSettings: DeliveryConfig | null = null;
   private intervalId: NodeJS.Timeout | null = null;
+  private listenClient: Client | null = null;
   private immediateScheduled = false;
   private immediateId: NodeJS.Immediate | null = null;
   private batchFlushTimerId: NodeJS.Timeout | null = null;
@@ -33,21 +41,27 @@ export class DeliveryWorker {
   private rateLimiter: EndpointRateLimiter;
   private ownsRateLimiter: boolean;
   private inFlightIds = new Set<string>();
-  private inFlightDetails = new Map<string, {
-    id: string;
-    endpoint_id: string;
-    endpoint_url: string;
-    started_at: string;
-    is_batch: boolean;
-    batch_size: number;
-  }>();
-  private waitingBatches = new Map<string, {
-    endpoint_id: string;
-    endpoint_url: string;
-    queued: number;
-    batch_size: number;
-    flush_at: string;
-  }>();
+  private inFlightDetails = new Map<
+    string,
+    {
+      id: string;
+      endpoint_id: string;
+      endpoint_url: string;
+      started_at: string;
+      is_batch: boolean;
+      batch_size: number;
+    }
+  >();
+  private waitingBatches = new Map<
+    string,
+    {
+      endpoint_id: string;
+      endpoint_url: string;
+      queued: number;
+      batch_size: number;
+      flush_at: string;
+    }
+  >();
   private inFlightPromises = new Set<Promise<void>>();
   private isScheduling = false;
 
@@ -63,11 +77,6 @@ export class DeliveryWorker {
   private totalCompleted = 0;
   private totalErrors = 0;
 
-  // Lazily pre-compiled SQLite statements
-  private selectDueEmptyStmt: Statement | null = null;
-  private updateDeliveryStmt: Statement | null = null;
-  private deferDeliveryStmt: Statement | null = null;
-
   private readonly onQueueWake = (): void => {
     this.wake();
   };
@@ -77,14 +86,15 @@ export class DeliveryWorker {
     this.wake();
   };
 
-  constructor(config: HookdashConfig, rateLimiter?: EndpointRateLimiter) {
-    this.db = getDatabase(config);
+  constructor(config: HookdashConfig, rateLimiter?: EndpointRateLimiter, workerId?: string) {
+    this.db = getPool();
+    this.dbUrl = resolveDatabaseUrl(config);
+    this.workerId = workerId || `${hostname()}-${process.pid}-${nanoid(6)}`;
     this.configDefaults = config.delivery;
-    this.cachedSettings = getDeliverySettings(this.db, this.configDefaults);
-    this.pollInterval = this.cachedSettings.poll_interval;
+    this.pollInterval = config.delivery.poll_interval;
     this.circuitBreaker = new CircuitBreaker(this.db, {
-      failureThreshold: this.cachedSettings.circuit_failure_threshold,
-      cooldownMs: this.cachedSettings.circuit_cooldown_ms,
+      failureThreshold: config.delivery.circuit_failure_threshold,
+      cooldownMs: config.delivery.circuit_cooldown_ms,
     });
     if (rateLimiter) {
       this.rateLimiter = rateLimiter;
@@ -99,15 +109,21 @@ export class DeliveryWorker {
     return this.inFlightIds.size;
   }
 
+  private getEffectiveSettingsSync(): DeliveryConfig {
+    return this.cachedSettings ?? this.configDefaults;
+  }
+
   getDiagnostics() {
     const now = Date.now();
+    const s = this.getEffectiveSettingsSync();
     return {
+      worker_id: this.workerId,
       running: this.isStarted,
       started_at: this.startedAt,
       poll_interval_ms: this.pollInterval,
-      concurrency: this.cachedSettings.concurrency,
+      concurrency: s.concurrency,
       in_flight_count: this.inFlightIds.size,
-      available_slots: Math.max(0, this.cachedSettings.concurrency - this.inFlightIds.size),
+      available_slots: Math.max(0, s.concurrency - this.inFlightIds.size),
       last_tick_at: this.lastTickAt,
       last_dispatch_at: this.lastDispatchAt,
       last_dispatch_count: this.lastDispatchCount,
@@ -128,9 +144,11 @@ export class DeliveryWorker {
     };
   }
 
-  forceWake(): { dispatched: number; in_flight_count: number } {
+  async forceWake(): Promise<{ dispatched: number; in_flight_count: number }> {
     this.lastTickAt = new Date().toISOString();
-    const dispatched = this.dispatchQueue(this.cachedSettings);
+    const settings = await getDeliverySettings(this.db, this.configDefaults);
+    this.applySettings(settings);
+    const dispatched = await this.dispatchQueue(settings);
     return { dispatched, in_flight_count: this.inFlightIds.size };
   }
 
@@ -156,12 +174,8 @@ export class DeliveryWorker {
     if (!this.isStarted) return;
     const clamped = Math.max(10, Math.ceil(delayMs));
     const targetAt = Date.now() + clamped;
-    if (this.batchFlushTimerId && this.batchFlushAtMs <= targetAt) {
-      return;
-    }
-    if (this.batchFlushTimerId) {
-      clearTimeout(this.batchFlushTimerId);
-    }
+    if (this.batchFlushTimerId && this.batchFlushAtMs <= targetAt) return;
+    if (this.batchFlushTimerId) clearTimeout(this.batchFlushTimerId);
     this.batchFlushAtMs = targetAt;
     this.batchFlushTimerId = setTimeout(() => {
       this.batchFlushTimerId = null;
@@ -171,12 +185,10 @@ export class DeliveryWorker {
     this.batchFlushTimerId.unref?.();
   }
 
-  /**
-   * Wake the worker to dispatch newly queued or freed-slot deliveries immediately.
-   */
   wake(): void {
     if (!this.isStarted || this.immediateScheduled) return;
-    if (this.inFlightIds.size >= this.cachedSettings.concurrency) return;
+    const s = this.getEffectiveSettingsSync();
+    if (this.inFlightIds.size >= s.concurrency) return;
 
     this.immediateScheduled = true;
     this.immediateId = setImmediate(() => {
@@ -184,19 +196,47 @@ export class DeliveryWorker {
       this.immediateId = null;
       if (!this.isStarted || this.isScheduling) return;
       this.isScheduling = true;
-      try {
-        this.lastTickAt = new Date().toISOString();
-        this.dispatchQueue(this.cachedSettings);
-      } catch (err) {
-        this.recordError(err);
-        console.error('[hookdash-worker] Error processing queue:', err);
-      } finally {
-        this.isScheduling = false;
-      }
+      this.lastTickAt = new Date().toISOString();
+      void this.dispatchQueue(this.getEffectiveSettingsSync())
+        .catch((err) => {
+          this.recordError(err);
+          console.error('[hookdash-worker] Error processing queue:', err);
+        })
+        .finally(() => {
+          this.isScheduling = false;
+        });
     });
   }
 
-  start(): void {
+  private async startPgListener(): Promise<void> {
+    if (!this.isStarted) return;
+    try {
+      const client = new Client({ connectionString: this.dbUrl });
+      client.on('notification', (msg) => {
+        if (msg.channel === 'hookdash_queue_wake') {
+          this.wake();
+        } else if (msg.channel === 'hookdash_settings_updated') {
+          void getDeliverySettings(this.db, this.configDefaults)
+            .then((next) => {
+              this.applySettings(next);
+              this.wake();
+            })
+            .catch(() => {});
+        }
+      });
+      client.on('error', (err) => {
+        console.warn(`[hookdash-worker:${this.workerId}] PG listener error: ${err.message}`);
+      });
+      await client.connect();
+      await client.query('LISTEN hookdash_queue_wake');
+      await client.query('LISTEN hookdash_settings_updated');
+      this.listenClient = client;
+    } catch (err) {
+      console.warn(`[hookdash-worker:${this.workerId}] Could not establish LISTEN/NOTIFY; falling back to polling: ${(err as Error).message}`);
+    }
+  }
+
+  async start(): Promise<void> {
     if (this.isStarted) return;
     this.isStarted = true;
     this.startedAt = new Date().toISOString();
@@ -204,33 +244,36 @@ export class DeliveryWorker {
     deliveryEvents.on('queue:wake', this.onQueueWake);
     settingsEvents.on('settings:updated', this.onSettingsUpdated);
 
-    this.applySettings(getDeliverySettings(this.db, this.configDefaults));
-    this.schedulePoll(this.cachedSettings.poll_interval);
+    const initial = await getDeliverySettings(this.db, this.configDefaults);
+    this.applySettings(initial);
+    this.schedulePoll(initial.poll_interval);
+    await this.startPgListener();
     this.wake();
 
     console.log(
-      `[hookdash-worker] Started event-driven parallel worker (poll fallback: ${this.pollInterval}ms, concurrency: ${this.cachedSettings.concurrency})`,
+      `[hookdash-worker:${this.workerId}] Started PostgreSQL worker (poll fallback: ${this.pollInterval}ms, concurrency: ${initial.concurrency})`,
     );
   }
 
   private schedulePoll(intervalMs: number): void {
-    if (this.intervalId) {
-      clearInterval(this.intervalId);
-    }
+    if (this.intervalId) clearInterval(this.intervalId);
     this.pollInterval = intervalMs;
     this.intervalId = setInterval(() => {
       if (this.isScheduling) return;
       this.isScheduling = true;
-      try {
-        this.lastTickAt = new Date().toISOString();
-        this.applySettings(getDeliverySettings(this.db, this.configDefaults));
-        this.dispatchQueue(this.cachedSettings);
-      } catch (err) {
-        this.recordError(err);
-        console.error('[hookdash-worker] Error processing queue:', err);
-      } finally {
-        this.isScheduling = false;
-      }
+      this.lastTickAt = new Date().toISOString();
+      void (async () => {
+        const settings = await getDeliverySettings(this.db, this.configDefaults);
+        this.applySettings(settings);
+        await this.dispatchQueue(settings);
+      })()
+        .catch((err) => {
+          this.recordError(err);
+          console.error('[hookdash-worker] Error processing queue:', err);
+        })
+        .finally(() => {
+          this.isScheduling = false;
+        });
     }, intervalMs);
   }
 
@@ -240,7 +283,7 @@ export class DeliveryWorker {
     }
   }
 
-  stop(): void {
+  async stop(): Promise<void> {
     this.isStarted = false;
     deliveryEvents.off('queue:wake', this.onQueueWake);
     settingsEvents.off('settings:updated', this.onSettingsUpdated);
@@ -258,142 +301,88 @@ export class DeliveryWorker {
     if (this.intervalId) {
       clearInterval(this.intervalId);
       this.intervalId = null;
-      console.log('[hookdash-worker] Stopped queue worker');
+      console.log(`[hookdash-worker:${this.workerId}] Stopped queue worker`);
+    }
+    if (this.listenClient) {
+      const c = this.listenClient;
+      this.listenClient = null;
+      await c.end().catch(() => {});
     }
     if (this.ownsRateLimiter) {
-      void this.rateLimiter.close();
+      await this.rateLimiter.close();
     }
-  }
-
-  private getSelectDueEmptyStmt(): Statement {
-    if (!this.selectDueEmptyStmt) {
-      this.selectDueEmptyStmt = this.db.prepare(`
-        SELECT d.*, e.url as endpoint_url, e.headers as endpoint_headers, e.timeout_ms as endpoint_timeout,
-               e.max_retries as endpoint_max_retries,
-               e.rate_limit_count as endpoint_rate_limit_count,
-               e.rate_limit_window_sec as endpoint_rate_limit_window_sec,
-               e.batch_size as endpoint_batch_size,
-               e.batch_window_ms as endpoint_batch_window_ms,
-               e.transform_script as endpoint_transform_script,
-               ev.body as event_body, ev.headers as event_headers,
-               ev.event_type as event_type,
-               ev.received_at as event_received_at,
-               ev.content_type as event_content_type,
-               s.name as source_name
-        FROM deliveries d
-        JOIN endpoints e ON d.endpoint_id = e.id
-        JOIN events ev ON d.event_id = ev.id
-        JOIN sources s ON ev.source_id = s.id
-        WHERE e.active = 1
-          AND (
-            (d.status = 'pending' AND (d.next_retry_at IS NULL OR d.next_retry_at <= ?))
-            OR (d.status = 'retrying' AND d.next_retry_at <= ?)
-          )
-          AND (
-            e.circuit_state != 'open'
-            OR e.circuit_last_failure_at IS NULL
-            OR e.circuit_last_failure_at <= ?
-          )
-        ORDER BY COALESCE(d.next_retry_at, d.created_at) ASC, d.created_at ASC
-        LIMIT ?
-      `);
-    }
-    return this.selectDueEmptyStmt;
-  }
-
-  private getUpdateDeliveryStmt(): Statement {
-    if (!this.updateDeliveryStmt) {
-      this.updateDeliveryStmt = this.db.prepare(`
-        UPDATE deliveries
-        SET status = ?,
-            attempts = ?,
-            next_retry_at = ?,
-            last_status_code = ?,
-            last_response_body = ?,
-            last_error = ?,
-            completed_at = ?
-        WHERE id = ?
-      `);
-    }
-    return this.updateDeliveryStmt;
-  }
-
-  private getDeferDeliveryStmt(): Statement {
-    if (!this.deferDeliveryStmt) {
-      this.deferDeliveryStmt = this.db.prepare(`
-        UPDATE deliveries
-        SET next_retry_at = ?,
-            last_error = ?
-        WHERE id = ?
-      `);
-    }
-    return this.deferDeliveryStmt;
   }
 
   /**
-   * Select due deliveries up to available concurrency slots and dispatch them in parallel.
-   * Endpoints with batch_size + batch_window_ms group due deliveries into a single HTTP POST.
+   * Claim due deliveries safely across multiple worker pods using PostgreSQL
+   * FOR UPDATE SKIP LOCKED, releasing locks only on completion/deferral/crash timeout.
    */
-  dispatchQueue(settings: DeliveryConfig): number {
+  async dispatchQueue(settings: DeliveryConfig): Promise<number> {
     const availableSlots = Math.max(0, settings.concurrency - this.inFlightIds.size);
     if (availableSlots === 0) return 0;
 
     const nowMs = Date.now();
-    const now = new Date(nowMs).toISOString();
+    const nowIso = new Date(nowMs).toISOString();
     const circuitCutoff = new Date(nowMs - settings.circuit_cooldown_ms).toISOString();
-    // Over-fetch so batched endpoints waiting on their window don't starve others
+    const staleLockCutoff = new Date(nowMs - STALE_LOCK_MS).toISOString();
     const fetchLimit = Math.min(Math.max(availableSlots * 10, 200), 1000);
 
-    let dueDeliveries: any[];
-    if (this.inFlightIds.size === 0) {
-      dueDeliveries = this.getSelectDueEmptyStmt().all(
-        now,
-        now,
-        circuitCutoff,
-        fetchLimit,
-      ) as any[];
-    } else {
-      const activeIds = [...this.inFlightIds];
-      const placeholders = activeIds.map(() => '?').join(', ');
-      dueDeliveries = this.db.prepare(`
-        SELECT d.*, e.url as endpoint_url, e.headers as endpoint_headers, e.timeout_ms as endpoint_timeout,
-               e.max_retries as endpoint_max_retries,
-               e.rate_limit_count as endpoint_rate_limit_count,
-               e.rate_limit_window_sec as endpoint_rate_limit_window_sec,
-               e.batch_size as endpoint_batch_size,
-               e.batch_window_ms as endpoint_batch_window_ms,
-               e.transform_script as endpoint_transform_script,
-               ev.body as event_body, ev.headers as event_headers,
-               ev.event_type as event_type,
-               ev.received_at as event_received_at,
-               ev.content_type as event_content_type,
-               s.name as source_name
-        FROM deliveries d
-        JOIN endpoints e ON d.endpoint_id = e.id
-        JOIN events ev ON d.event_id = ev.id
-        JOIN sources s ON ev.source_id = s.id
-        WHERE e.active = 1
-          AND (
-            (d.status = 'pending' AND (d.next_retry_at IS NULL OR d.next_retry_at <= ?))
-            OR (d.status = 'retrying' AND d.next_retry_at <= ?)
-          )
-          AND (
-            e.circuit_state != 'open'
-            OR e.circuit_last_failure_at IS NULL
-            OR e.circuit_last_failure_at <= ?
-          )
-          AND d.id NOT IN (${placeholders})
-        ORDER BY COALESCE(d.next_retry_at, d.created_at) ASC, d.created_at ASC
-        LIMIT ?
-      `).all(now, now, circuitCutoff, ...activeIds, fetchLimit) as any[];
-    }
+    // Fetch candidate due rows (with stale lock reclamation) using SKIP LOCKED inside a transaction
+    const dueDeliveries = await withTransaction(async (client) => {
+      const res = await client.query(
+        `WITH candidates AS (
+           SELECT d.id
+           FROM deliveries d
+           JOIN endpoints e ON d.endpoint_id = e.id
+           WHERE e.active = 1
+             AND (
+               (d.status = 'pending' AND (d.next_retry_at IS NULL OR d.next_retry_at <= $1::timestamptz))
+               OR (d.status = 'retrying' AND d.next_retry_at <= $1::timestamptz)
+             )
+             AND (
+               e.circuit_state != 'open'
+               OR e.circuit_last_failure_at IS NULL
+               OR e.circuit_last_failure_at <= $2::timestamptz
+             )
+             AND (d.locked_at IS NULL OR d.locked_at < $3::timestamptz)
+           ORDER BY COALESCE(d.next_retry_at, d.created_at) ASC, d.created_at ASC
+           LIMIT $4
+           FOR UPDATE OF d SKIP LOCKED
+         ),
+         claimed AS (
+           UPDATE deliveries d
+           SET locked_by = $5, locked_at = NOW()
+           FROM candidates c
+           WHERE d.id = c.id
+           RETURNING d.*
+         )
+         SELECT c.*, e.url AS endpoint_url, e.headers AS endpoint_headers, e.timeout_ms AS endpoint_timeout,
+                e.max_retries AS endpoint_max_retries,
+                e.rate_limit_count AS endpoint_rate_limit_count,
+                e.rate_limit_window_sec AS endpoint_rate_limit_window_sec,
+                e.batch_size AS endpoint_batch_size,
+                e.batch_window_ms AS endpoint_batch_window_ms,
+                e.transform_script AS endpoint_transform_script,
+                ev.body AS event_body, ev.headers AS event_headers,
+                ev.event_type AS event_type,
+                ev.received_at AS event_received_at,
+                ev.content_type AS event_content_type,
+                s.name AS source_name
+         FROM claimed c
+         JOIN endpoints e ON c.endpoint_id = e.id
+         JOIN events ev ON c.event_id = ev.id
+         JOIN sources s ON ev.source_id = s.id
+         ORDER BY COALESCE(c.next_retry_at, c.created_at) ASC, c.created_at ASC`,
+        [nowIso, circuitCutoff, staleLockCutoff, fetchLimit, this.workerId],
+      );
+      return res.rows;
+    });
 
     if (dueDeliveries.length === 0) {
       this.waitingBatches.clear();
       return 0;
     }
 
-    // Group batched endpoints together; keep non-batched deliveries standalone
     const batchedByEndpoint = new Map<string, any[]>();
     const singles: any[] = [];
     this.waitingBatches.clear();
@@ -401,26 +390,28 @@ export class DeliveryWorker {
     for (const d of dueDeliveries) {
       if (d.endpoint_batch_size >= 2 && d.endpoint_batch_window_ms >= 100) {
         const list = batchedByEndpoint.get(d.endpoint_id);
-        if (list) {
-          list.push(d);
-        } else {
-          batchedByEndpoint.set(d.endpoint_id, [d]);
-        }
+        if (list) list.push(d);
+        else batchedByEndpoint.set(d.endpoint_id, [d]);
       } else {
         singles.push(d);
       }
     }
 
+    const releaseIds: string[] = [];
     let dispatched = 0;
     let remainingSlots = availableSlots;
 
     // 1. Dispatch ready batches
     for (const group of batchedByEndpoint.values()) {
-      if (remainingSlots <= 0) break;
       const batchSize = group[0].endpoint_batch_size as number;
       const batchWindowMs = group[0].endpoint_batch_window_ms as number;
-      const oldestMs = parseSqliteUtcMs(group[0].created_at);
+      const oldestMs = toMs(group[0].created_at);
       const ageMs = nowMs - oldestMs;
+
+      if (remainingSlots <= 0) {
+        for (const item of group) releaseIds.push(item.id);
+        continue;
+      }
 
       if (group.length < batchSize && ageMs < batchWindowMs) {
         const remaining = batchWindowMs - ageMs;
@@ -432,14 +423,16 @@ export class DeliveryWorker {
           flush_at: new Date(nowMs + remaining).toISOString(),
         });
         this.scheduleBatchFlush(remaining);
+        for (const item of group) releaseIds.push(item.id);
         continue;
       }
 
       const slice = group.slice(0, batchSize);
+      const overflow = group.slice(batchSize);
+      for (const item of overflow) releaseIds.push(item.id);
+
       const batchKey = `batch:${slice[0].id}`;
-      for (const item of slice) {
-        this.inFlightIds.add(item.id);
-      }
+      for (const item of slice) this.inFlightIds.add(item.id);
       this.inFlightDetails.set(batchKey, {
         id: batchKey,
         endpoint_id: slice[0].endpoint_id,
@@ -465,15 +458,11 @@ export class DeliveryWorker {
           this.recordError(err);
           console.error(`[hookdash-worker] Batch delivery error for ${slice[0].endpoint_id}:`, err);
         })
-        .finally(() => {
-          for (const item of slice) {
-            this.inFlightIds.delete(item.id);
-          }
+        .finally(async () => {
+          for (const item of slice) this.inFlightIds.delete(item.id);
           this.inFlightDetails.delete(batchKey);
           this.inFlightPromises.delete(task);
-          if (shouldRefill) {
-            this.wake();
-          }
+          if (shouldRefill) this.wake();
         });
 
       this.inFlightPromises.add(task);
@@ -481,7 +470,10 @@ export class DeliveryWorker {
 
     // 2. Dispatch individual deliveries up to remaining concurrency slots
     for (const d of singles) {
-      if (remainingSlots <= 0) break;
+      if (remainingSlots <= 0) {
+        releaseIds.push(d.id);
+        continue;
+      }
       this.inFlightIds.add(d.id);
       this.inFlightDetails.set(d.id, {
         id: d.id,
@@ -512,12 +504,18 @@ export class DeliveryWorker {
           this.inFlightIds.delete(d.id);
           this.inFlightDetails.delete(d.id);
           this.inFlightPromises.delete(task);
-          if (shouldRefill) {
-            this.wake();
-          }
+          if (shouldRefill) this.wake();
         });
 
       this.inFlightPromises.add(task);
+    }
+
+    // Release unclaimed overflow or waiting-batch rows so other workers / future flushes can grab them
+    if (releaseIds.length > 0) {
+      await this.db.query(
+        'UPDATE deliveries SET locked_by = NULL, locked_at = NULL WHERE id = ANY($1::text[])',
+        [releaseIds],
+      );
     }
 
     if (dispatched > 0) {
@@ -528,9 +526,18 @@ export class DeliveryWorker {
     return dispatched;
   }
 
+  private async releaseLocks(ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
+    await this.db.query(
+      'UPDATE deliveries SET locked_by = NULL, locked_at = NULL WHERE id = ANY($1::text[])',
+      [ids],
+    );
+  }
+
   private async processBatch(batch: any[], settings: DeliveryConfig): Promise<boolean> {
     const first = batch[0];
-    if (!this.circuitBreaker.canDeliver(first.endpoint_id)) {
+    if (!(await this.circuitBreaker.canDeliver(first.endpoint_id))) {
+      await this.releaseLocks(batch.map((d) => d.id));
       return false;
     }
 
@@ -544,9 +551,11 @@ export class DeliveryWorker {
       metrics.recordDeliveryRateLimited(first.endpoint_id);
       const nextRetryAt = new Date(Date.now() + limitResult.retryAfterMs).toISOString();
       const message = `Rate limited (${first.endpoint_rate_limit_count} per ${first.endpoint_rate_limit_window_sec}s); deferred`;
-      const deferStmt = this.getDeferDeliveryStmt();
       for (const d of batch) {
-        deferStmt.run(nextRetryAt, message, d.id);
+        await this.db.query(
+          'UPDATE deliveries SET next_retry_at = $1, last_error = $2, locked_by = NULL, locked_at = NULL WHERE id = $3',
+          [nextRetryAt, message, d.id],
+        );
         deliveryEvents.emit('delivery:update', {
           id: d.id,
           event_id: d.event_id,
@@ -574,7 +583,7 @@ export class DeliveryWorker {
       delete eventHeaders['host'];
       delete eventHeaders['content-length'];
 
-      if (d.endpoint_transform_script && typeof d.endpoint_transform_script === 'string' && d.endpoint_transform_script.trim().length > 0) {
+      if (d.endpoint_transform_script && d.endpoint_transform_script.trim().length > 0) {
         try {
           const transformed = applyTransform(d.endpoint_transform_script, {
             body: bodyStr,
@@ -588,7 +597,11 @@ export class DeliveryWorker {
           const errorMsg = `Transform error: ${(err as Error).message}`;
           const attempts = d.attempts + 1;
           const completedAt = new Date().toISOString();
-          this.getUpdateDeliveryStmt().run('dead', attempts, null, null, '', errorMsg, completedAt, d.id);
+          await this.db.query(
+            `UPDATE deliveries SET status = 'dead', attempts = $1, next_retry_at = NULL, last_status_code = NULL,
+             last_response_body = '', last_error = $2, completed_at = $3, locked_by = NULL, locked_at = NULL WHERE id = $4`,
+            [attempts, errorMsg, completedAt, d.id],
+          );
           metrics.recordDelivery('dead');
           continue;
         }
@@ -606,16 +619,14 @@ export class DeliveryWorker {
         event_id: d.event_id,
         event_type: d.event_type ?? null,
         source: d.source_name ?? '',
-        received_at: d.event_received_at ?? null,
+        received_at: d.event_received_at instanceof Date ? d.event_received_at.toISOString() : d.event_received_at,
         headers: eventHeaders,
         payload: payloadVal,
       });
       deliverableBatch.push(d);
     }
 
-    if (eventsEnvelope.length === 0) {
-      return true;
-    }
+    if (eventsEnvelope.length === 0) return true;
 
     const timeout = first.endpoint_timeout || settings.default_timeout;
     const controller = new AbortController();
@@ -650,13 +661,13 @@ export class DeliveryWorker {
 
       if (response.ok) {
         status = 'success';
-        this.circuitBreaker.recordSuccess(first.endpoint_id);
+        await this.circuitBreaker.recordSuccess(first.endpoint_id);
       } else {
         status = 'failed';
-        this.circuitBreaker.recordFailure(first.endpoint_id);
+        await this.circuitBreaker.recordFailure(first.endpoint_id);
       }
     } catch (err: any) {
-      this.circuitBreaker.recordFailure(first.endpoint_id);
+      await this.circuitBreaker.recordFailure(first.endpoint_id);
       errorMsg = err.name === 'AbortError' ? `Timeout after ${timeout}ms` : err.message || 'Network error';
     } finally {
       clearTimeout(timerId);
@@ -665,7 +676,6 @@ export class DeliveryWorker {
     const durationMs = performance.now() - deliveryStart;
     const completedAt = new Date().toISOString();
     const cappedBody = responseBody.substring(0, 10000);
-    const updateStmt = this.getUpdateDeliveryStmt();
 
     for (const d of deliverableBatch) {
       const attempts = d.attempts + 1;
@@ -688,7 +698,14 @@ export class DeliveryWorker {
         }
       }
 
-      updateStmt.run(nextStatus, attempts, nextRetryAt, statusCode, cappedBody, errorMsg, completedAt, d.id);
+      await this.db.query(
+        `UPDATE deliveries
+         SET status = $1, attempts = $2, next_retry_at = $3, last_status_code = $4,
+             last_response_body = $5, last_error = $6, completed_at = $7,
+             locked_by = NULL, locked_at = NULL
+         WHERE id = $8`,
+        [nextStatus, attempts, nextRetryAt, statusCode, cappedBody, errorMsg, completedAt, d.id],
+      );
       metrics.recordDelivery(nextStatus, durationMs);
       deliveryEvents.emit('delivery:update', {
         id: d.id,
@@ -708,7 +725,8 @@ export class DeliveryWorker {
   }
 
   private async processDelivery(d: any, settings: DeliveryConfig): Promise<boolean> {
-    if (!this.circuitBreaker.canDeliver(d.endpoint_id)) {
+    if (!(await this.circuitBreaker.canDeliver(d.endpoint_id))) {
+      await this.releaseLocks([d.id]);
       return false;
     }
 
@@ -722,7 +740,10 @@ export class DeliveryWorker {
       metrics.recordDeliveryRateLimited(d.endpoint_id);
       const nextRetryAt = new Date(Date.now() + limitResult.retryAfterMs).toISOString();
       const message = `Rate limited (${d.endpoint_rate_limit_count} per ${d.endpoint_rate_limit_window_sec}s); deferred`;
-      this.getDeferDeliveryStmt().run(nextRetryAt, message, d.id);
+      await this.db.query(
+        'UPDATE deliveries SET next_retry_at = $1, last_error = $2, locked_by = NULL, locked_at = NULL WHERE id = $3',
+        [nextRetryAt, message, d.id],
+      );
 
       deliveryEvents.emit('delivery:update', {
         id: d.id,
@@ -762,7 +783,7 @@ export class DeliveryWorker {
 
     const timeout = d.endpoint_timeout || settings.default_timeout;
     const controller = new AbortController();
-    const id = setTimeout(() => controller.abort(), timeout);
+    const timerId = setTimeout(() => controller.abort(), timeout);
 
     let outgoingBody: string = d.event_body;
     let outgoingHeaders: Record<string, string> = headers;
@@ -772,7 +793,7 @@ export class DeliveryWorker {
     let errorMsg: string | null = null;
     const deliveryStart = performance.now();
 
-    if (d.endpoint_transform_script && typeof d.endpoint_transform_script === 'string' && d.endpoint_transform_script.trim().length > 0) {
+    if (d.endpoint_transform_script && d.endpoint_transform_script.trim().length > 0) {
       try {
         const transformed = applyTransform(d.endpoint_transform_script, {
           body: outgoingBody,
@@ -786,7 +807,11 @@ export class DeliveryWorker {
         errorMsg = `Transform error: ${(err as Error).message}`;
         const attempts = d.attempts + 1;
         const completedAt = new Date().toISOString();
-        this.getUpdateDeliveryStmt().run('dead', attempts, null, null, '', errorMsg, completedAt, d.id);
+        await this.db.query(
+          `UPDATE deliveries SET status = 'dead', attempts = $1, next_retry_at = NULL, last_status_code = NULL,
+           last_response_body = '', last_error = $2, completed_at = $3, locked_by = NULL, locked_at = NULL WHERE id = $4`,
+          [attempts, errorMsg, completedAt, d.id],
+        );
         metrics.recordDelivery('dead');
         deliveryEvents.emit('delivery:update', {
           id: d.id,
@@ -800,7 +825,7 @@ export class DeliveryWorker {
           last_error: errorMsg,
           completed_at: completedAt,
         });
-        clearTimeout(id);
+        clearTimeout(timerId);
         return;
       }
     }
@@ -818,16 +843,16 @@ export class DeliveryWorker {
 
       if (response.ok) {
         status = 'success';
-        this.circuitBreaker.recordSuccess(d.endpoint_id);
+        await this.circuitBreaker.recordSuccess(d.endpoint_id);
       } else {
         status = 'failed';
-        this.circuitBreaker.recordFailure(d.endpoint_id);
+        await this.circuitBreaker.recordFailure(d.endpoint_id);
       }
     } catch (err: any) {
-      this.circuitBreaker.recordFailure(d.endpoint_id);
+      await this.circuitBreaker.recordFailure(d.endpoint_id);
       errorMsg = err.name === 'AbortError' ? `Timeout after ${timeout}ms` : err.message || 'Network error';
     } finally {
-      clearTimeout(id);
+      clearTimeout(timerId);
     }
 
     const attempts = d.attempts + 1;
@@ -850,15 +875,13 @@ export class DeliveryWorker {
       }
     }
 
-    this.getUpdateDeliveryStmt().run(
-      status,
-      attempts,
-      nextRetryAt,
-      statusCode,
-      responseBody.substring(0, 10000),
-      errorMsg,
-      completedAt,
-      d.id,
+    await this.db.query(
+      `UPDATE deliveries
+       SET status = $1, attempts = $2, next_retry_at = $3, last_status_code = $4,
+           last_response_body = $5, last_error = $6, completed_at = $7,
+           locked_by = NULL, locked_at = NULL
+       WHERE id = $8`,
+      [status, attempts, nextRetryAt, statusCode, responseBody.substring(0, 10000), errorMsg, completedAt, d.id],
     );
     metrics.recordDelivery(status, performance.now() - deliveryStart);
 

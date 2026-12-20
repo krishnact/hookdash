@@ -1,7 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { statSync } from 'node:fs';
-import { resolve } from 'node:path';
-import type { Database } from 'better-sqlite3';
+import type { Pool } from 'pg';
 import { retentionSettingsBaseSchema } from '../config/schema.js';
 import type { HookdashConfig, RetentionConfig } from '../types/index.js';
 
@@ -42,13 +40,6 @@ export interface RetentionRunResult {
   total_events: number;
 }
 
-/**
- * Format a Date in SQLite's datetime('now') UTC format: "YYYY-MM-DD HH:MM:SS".
- */
-export function toSqliteUtcTimestamp(date: Date): string {
-  return date.toISOString().replace('T', ' ').slice(0, 19);
-}
-
 function mergeBaseDefaults(base?: Partial<RetentionConfig>): RetentionConfig {
   return {
     ...DEFAULT_RETENTION_SETTINGS,
@@ -56,22 +47,19 @@ function mergeBaseDefaults(base?: Partial<RetentionConfig>): RetentionConfig {
   };
 }
 
-export function getRetentionSettingsRecord(
-  db: Database,
+export async function getRetentionSettingsRecord(
+  db: Pool,
   configDefaults?: Partial<RetentionConfig>,
-): Omit<RetentionSettingsState, 'status'> {
+): Promise<Omit<RetentionSettingsState, 'status'>> {
   const defaults = mergeBaseDefaults(configDefaults);
-  const row = db
-    .prepare('SELECT value, updated_at FROM settings WHERE key = ?')
-    .get(RETENTION_SETTINGS_KEY) as { value: string; updated_at: string } | undefined;
+  const res = await db.query<{ value: string; updated_at: Date | string }>(
+    'SELECT value, updated_at FROM settings WHERE key = $1',
+    [RETENTION_SETTINGS_KEY],
+  );
+  const row = res.rows[0];
 
   if (!row) {
-    return {
-      settings: defaults,
-      defaults,
-      is_customized: false,
-      updated_at: null,
-    };
+    return { settings: defaults, defaults, is_customized: false, updated_at: null };
   }
 
   try {
@@ -82,84 +70,61 @@ export function getRetentionSettingsRecord(
         settings: validated.data,
         defaults,
         is_customized: true,
-        updated_at: row.updated_at,
+        updated_at: row.updated_at instanceof Date ? row.updated_at.toISOString() : String(row.updated_at),
       };
     }
   } catch {
-    // Malformed JSON falls back to defaults
+    // Fall back to defaults
   }
 
-  return {
-    settings: defaults,
-    defaults,
-    is_customized: false,
-    updated_at: null,
-  };
+  return { settings: defaults, defaults, is_customized: false, updated_at: null };
 }
 
-export function getRetentionSettings(
-  db: Database,
+export async function getRetentionSettings(
+  db: Pool,
   configDefaults?: Partial<RetentionConfig>,
-): RetentionConfig {
-  return getRetentionSettingsRecord(db, configDefaults).settings;
+): Promise<RetentionConfig> {
+  return (await getRetentionSettingsRecord(db, configDefaults)).settings;
 }
 
-export function saveRetentionSettings(
-  db: Database,
+export async function saveRetentionSettings(
+  db: Pool,
   partial: Partial<RetentionConfig>,
   configDefaults?: Partial<RetentionConfig>,
-): Omit<RetentionSettingsState, 'status'> {
-  const current = getRetentionSettings(db, configDefaults);
+): Promise<Omit<RetentionSettingsState, 'status'>> {
+  const current = await getRetentionSettings(db, configDefaults);
   const parsed = retentionSettingsBaseSchema.parse({ ...current, ...partial });
 
-  db.prepare(`
-    INSERT INTO settings (key, value, updated_at)
-    VALUES (?, ?, datetime('now'))
-    ON CONFLICT(key) DO UPDATE SET
-      value = excluded.value,
-      updated_at = excluded.updated_at
-  `).run(RETENTION_SETTINGS_KEY, JSON.stringify(parsed));
+  await db.query(
+    `INSERT INTO settings (key, value, updated_at)
+     VALUES ($1, $2, NOW())
+     ON CONFLICT (key) DO UPDATE SET
+       value = EXCLUDED.value,
+       updated_at = EXCLUDED.updated_at`,
+    [RETENTION_SETTINGS_KEY, JSON.stringify(parsed)],
+  );
 
-  const record = getRetentionSettingsRecord(db, configDefaults);
+  const record = await getRetentionSettingsRecord(db, configDefaults);
   retentionEvents.emit('retention:updated', record.settings);
   return record;
 }
 
-export function resetRetentionSettings(
-  db: Database,
+export async function resetRetentionSettings(
+  db: Pool,
   configDefaults?: Partial<RetentionConfig>,
-): Omit<RetentionSettingsState, 'status'> {
-  db.prepare('DELETE FROM settings WHERE key = ?').run(RETENTION_SETTINGS_KEY);
-  const record = getRetentionSettingsRecord(db, configDefaults);
+): Promise<Omit<RetentionSettingsState, 'status'>> {
+  await db.query('DELETE FROM settings WHERE key = $1', [RETENTION_SETTINGS_KEY]);
+  const record = await getRetentionSettingsRecord(db, configDefaults);
   retentionEvents.emit('retention:updated', record.settings);
   return record;
-}
-
-function getDbFileSizeBytes(dbPath?: string): number | null {
-  if (!dbPath || dbPath === ':memory:') return null;
-  try {
-    const resolved = resolve(dbPath);
-    let total = statSync(resolved).size;
-    // Include WAL file if present
-    try {
-      total += statSync(`${resolved}-wal`).size;
-    } catch {
-      // No WAL file
-    }
-    return total;
-  } catch {
-    return null;
-  }
 }
 
 /**
- * Background cleaner that deletes expired webhook events in small batches,
- * cascading to their deliveries while protecting pending/retrying (and optionally
- * dead-letter) events.
+ * Background retention cleaner for PostgreSQL 19.
+ * Uses REPACK (CONCURRENTLY) when available, falling back to VACUUM ANALYZE.
  */
 export class RetentionCleaner {
-  private db: Database;
-  private dbPath: string;
+  private db: Pool;
   private configDefaults: RetentionConfig;
   private intervalId: NodeJS.Timeout | null = null;
   private currentIntervalMs = 0;
@@ -174,53 +139,57 @@ export class RetentionCleaner {
     }
   };
 
-  constructor(db: Database, config: HookdashConfig) {
+  constructor(db: Pool, config: HookdashConfig) {
     this.db = db;
-    this.dbPath = config.database.path;
     this.configDefaults = config.retention;
   }
 
-  getStatus(): RetentionRunStatus {
-    const countRow = this.db.prepare('SELECT COUNT(id) AS count FROM events').get() as
-      | { count: number }
-      | undefined;
+  async getStatus(): Promise<RetentionRunStatus> {
+    const [countRes, sizeRes] = await Promise.all([
+      this.db.query<{ count: string }>('SELECT COUNT(id)::text AS count FROM events'),
+      this.db
+        .query<{ size: string }>('SELECT pg_database_size(current_database())::text AS size')
+        .catch(() => ({ rows: [{ size: '' }] })),
+    ]);
 
+    const sizeRaw = sizeRes.rows[0]?.size;
     return {
       last_run_at: this.lastRunAt,
       last_deleted_events: this.lastDeletedEvents,
       last_vacuumed_at: this.lastVacuumedAt,
-      db_size_bytes: getDbFileSizeBytes(this.dbPath),
-      total_events: countRow?.count ?? 0,
+      db_size_bytes: sizeRaw ? Number(sizeRaw) : null,
+      total_events: Number(countRes.rows[0]?.count ?? 0),
     };
   }
 
-  getState(): RetentionSettingsState {
-    return {
-      ...getRetentionSettingsRecord(this.db, this.configDefaults),
-      status: this.getStatus(),
-    };
+  async getState(): Promise<RetentionSettingsState> {
+    const [record, status] = await Promise.all([
+      getRetentionSettingsRecord(this.db, this.configDefaults),
+      this.getStatus(),
+    ]);
+    return { ...record, status };
   }
 
-  start(): void {
+  async start(): Promise<void> {
     if (this.intervalId) return;
     retentionEvents.on('retention:updated', this.onSettingsUpdated);
-    const settings = getRetentionSettings(this.db, this.configDefaults);
+    const settings = await getRetentionSettings(this.db, this.configDefaults);
     this.schedule(settings.cleanup_interval_minutes * 60_000);
     console.log(
-      `[hookdash-retention] Started cleanup scheduler (enabled: ${settings.enabled}, keep: ${settings.retention_days}d, every: ${settings.cleanup_interval_minutes}m)`,
+      `[hookdash-retention] Started PostgreSQL cleanup scheduler (enabled: ${settings.enabled}, keep: ${settings.retention_days}d, every: ${settings.cleanup_interval_minutes}m)`,
     );
   }
 
   private schedule(intervalMs: number): void {
     if (this.intervalId && this.currentIntervalMs === intervalMs) return;
-    if (this.intervalId) {
-      clearInterval(this.intervalId);
-    }
+    if (this.intervalId) clearInterval(this.intervalId);
     this.currentIntervalMs = intervalMs;
     this.intervalId = setInterval(() => {
-      const settings = getRetentionSettings(this.db, this.configDefaults);
-      if (!settings.enabled) return;
-      void this.runCleanup({ vacuum: false, force: false }).catch((err) => {
+      void (async () => {
+        const settings = await getRetentionSettings(this.db, this.configDefaults);
+        if (!settings.enabled) return;
+        await this.runCleanup({ vacuum: false, force: false });
+      })().catch((err) => {
         console.error('[hookdash-retention] Cleanup error:', err);
       });
     }, intervalMs);
@@ -242,14 +211,16 @@ export class RetentionCleaner {
       throw new Error('Cleanup is already running');
     }
 
-    const settings = getRetentionSettings(this.db, this.configDefaults);
+    const settings = await getRetentionSettings(this.db, this.configDefaults);
+    const cutoffIso = new Date(Date.now() - settings.retention_days * 86_400_000).toISOString();
+
     if (!settings.enabled && !options.force) {
-      const status = this.getStatus();
+      const status = await this.getStatus();
       return {
         deleted_events: 0,
         batches: 0,
         vacuumed: false,
-        cutoff_utc: toSqliteUtcTimestamp(new Date(Date.now() - settings.retention_days * 86_400_000)),
+        cutoff_utc: cutoffIso,
         ran_at: new Date().toISOString(),
         db_size_bytes: status.db_size_bytes,
         total_events: status.total_events,
@@ -258,74 +229,70 @@ export class RetentionCleaner {
 
     this.isRunning = true;
     try {
-      const cutoffUtc = toSqliteUtcTimestamp(
-        new Date(Date.now() - settings.retention_days * 86_400_000),
-      );
-      const keepDeadInt = settings.keep_dead_letter ? 1 : 0;
+      const keepDead = settings.keep_dead_letter;
       const batchSize = settings.batch_size;
-      const maxBatches = 100; // Safety cap per run
-
-      const deleteBatchStmt = this.db.prepare(`
-        DELETE FROM events
-        WHERE id IN (
-          SELECT e.id FROM events e
-          WHERE e.received_at < ?
-            AND NOT EXISTS (
-              SELECT 1 FROM deliveries d
-              WHERE d.event_id = e.id AND d.status IN ('pending', 'retrying')
-            )
-            AND (? = 0 OR NOT EXISTS (
-              SELECT 1 FROM deliveries d
-              WHERE d.event_id = e.id AND d.status = 'dead'
-            ))
-          ORDER BY e.received_at ASC
-          LIMIT ?
-        )
-      `);
+      const maxBatches = 100;
 
       let totalDeleted = 0;
       let batches = 0;
 
       while (batches < maxBatches) {
-        const res = deleteBatchStmt.run(cutoffUtc, keepDeadInt, batchSize);
-        const changes = Number(res.changes ?? 0);
+        const res = await this.db.query(
+          `DELETE FROM events
+           WHERE id IN (
+             SELECT e.id FROM events e
+             WHERE e.received_at < $1::timestamptz
+               AND NOT EXISTS (
+                 SELECT 1 FROM deliveries d
+                 WHERE d.event_id = e.id AND d.status IN ('pending', 'retrying')
+               )
+               AND ($2::boolean = FALSE OR NOT EXISTS (
+                 SELECT 1 FROM deliveries d
+                 WHERE d.event_id = e.id AND d.status = 'dead'
+               ))
+             ORDER BY e.received_at ASC
+             LIMIT $3
+           )`,
+          [cutoffIso, keepDead, batchSize],
+        );
+
+        const changes = res.rowCount ?? 0;
         totalDeleted += changes;
         batches++;
-
         if (changes < batchSize) break;
-        // Yield to the event loop between batches so webhook ingestion/delivery stay responsive
         await new Promise<void>((resolveYield) => setImmediate(resolveYield));
       }
 
       if (totalDeleted > 0) {
-        try {
-          this.db.pragma('wal_checkpoint(PASSIVE)');
-        } catch {
-          // Non-fatal
-        }
         console.log(
-          `[hookdash-retention] Pruned ${totalDeleted} event(s) older than ${cutoffUtc} UTC (${batches} batch${batches === 1 ? '' : 'es'})`,
+          `[hookdash-retention] Pruned ${totalDeleted} event(s) older than ${cutoffIso} (${batches} batch${batches === 1 ? '' : 'es'})`,
         );
       }
 
       let vacuumed = false;
       if (options.vacuum) {
-        this.db.exec('VACUUM');
+        try {
+          await this.db.query('REPACK (CONCURRENTLY) events');
+          await this.db.query('REPACK (CONCURRENTLY) deliveries');
+        } catch {
+          await this.db.query('VACUUM ANALYZE events');
+          await this.db.query('VACUUM ANALYZE deliveries');
+        }
         this.lastVacuumedAt = new Date().toISOString();
         vacuumed = true;
-        console.log('[hookdash-retention] Compacted SQLite database (VACUUM)');
+        console.log('[hookdash-retention] Compacted PostgreSQL tables');
       }
 
       const ranAt = new Date().toISOString();
       this.lastRunAt = ranAt;
       this.lastDeletedEvents = totalDeleted;
 
-      const status = this.getStatus();
+      const status = await this.getStatus();
       return {
         deleted_events: totalDeleted,
         batches,
         vacuumed,
-        cutoff_utc: cutoffUtc,
+        cutoff_utc: cutoffIso,
         ran_at: ranAt,
         db_size_bytes: status.db_size_bytes,
         total_events: status.total_events,

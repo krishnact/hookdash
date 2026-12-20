@@ -91,8 +91,14 @@ export function loadConfig(options: {
   if (options.host) {
     rawConfig.server = { ...(rawConfig.server as object || {}), host: options.host };
   }
+  // Environment fallback for DATABASE_URL when not set in YAML
+  const dbObj = (rawConfig.database as Record<string, unknown> | undefined) ?? {};
+  if (!dbObj.url && process.env.DATABASE_URL && process.env.DATABASE_URL.trim().length > 0) {
+    rawConfig.database = { ...dbObj, url: process.env.DATABASE_URL.trim() };
+  }
+
   if (options.dbPath) {
-    rawConfig.database = { ...(rawConfig.database as object || {}), path: options.dbPath };
+    rawConfig.database = { ...(rawConfig.database as object || {}), url: options.dbPath };
   }
 
   // Environment fallback for REDIS_URL when not set in YAML

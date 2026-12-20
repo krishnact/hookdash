@@ -68,7 +68,8 @@ export const configSchema = z.object({
   }).default({}),
 
   database: z.object({
-    path: z.string().default('./hookdash.db'),
+    url: z.string().min(1).default('postgres://hookdash:hookdash@localhost:5432/hookdash'),
+    pool_size: z.number().int().min(1).max(200).default(20),
   }).default({}),
 
   delivery: deliverySettingsBaseSchema.default({}).pipe(deliverySettingsSchema),

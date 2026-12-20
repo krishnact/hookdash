@@ -1,202 +1,201 @@
-import Database from 'better-sqlite3';
-import { resolve } from 'node:path';
-import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from 'pg';
+import { randomBytes } from 'node:crypto';
 import { SCHEMA_SQL, CURRENT_SCHEMA_VERSION } from './schema.js';
 import type { HookdashConfig } from '../types/index.js';
 
-let db: Database.Database | null = null;
+let pool: Pool | null = null;
+let lastConnectionUrl: string | null = null;
 
-/**
- * Get or create the SQLite database connection.
- * Applies WAL mode and creates schema if needed.
- */
-export function getDatabase(config?: HookdashConfig): Database.Database {
-  if (db) return db;
+function generateId(prefix = ''): string {
+  return `${prefix}${randomBytes(8).toString('hex')}`;
+}
 
-  const dbPath = config?.database.path
-    ? resolve(config.database.path)
-    : resolve('./hookdash.db');
-
-  // Ensure directory exists
-  mkdirSync(dirname(dbPath), { recursive: true });
-
-  db = new Database(dbPath);
-
-  // Performance pragmas
-  db.pragma('journal_mode = WAL');
-  db.pragma('synchronous = NORMAL');
-  db.pragma('foreign_keys = ON');
-  db.pragma('busy_timeout = 5000');
-  db.pragma('cache_size = -20000'); // 20MB
-
-  // Apply schema
-  applySchema(db);
-
-  console.log(`[hookdash] Database ready at ${dbPath}`);
-  return db;
+export function resolveDatabaseUrl(config?: HookdashConfig): string {
+  const fromConfig = config?.database?.url?.trim();
+  if (fromConfig) return fromConfig;
+  const fromEnv = process.env.DATABASE_URL?.trim();
+  if (fromEnv) return fromEnv;
+  return 'postgres://hookdash:hookdash@localhost:5432/hookdash';
 }
 
 /**
- * Apply schema and run migrations.
+ * Get the active PostgreSQL connection pool.
  */
-function applySchema(database: Database.Database): void {
-  database.exec(SCHEMA_SQL);
+export function getPool(): Pool {
+  if (!pool) {
+    throw new Error('PostgreSQL pool has not been initialized. Call initDatabase(config) first.');
+  }
+  return pool;
+}
 
-  // Check current version
-  const row = database.prepare(
-    'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
-  ).get() as { version: number } | undefined;
+/**
+ * Convenience helper for parameterized queries on the shared pool.
+ */
+export async function query<T extends QueryResultRow = any>(
+  text: string,
+  params?: unknown[],
+): Promise<QueryResult<T>> {
+  return getPool().query<T>(text, params);
+}
 
-  const currentVersion = row?.version ?? 0;
+/**
+ * Run a callback inside a PostgreSQL transaction with automatic commit/rollback.
+ */
+export async function withTransaction<T>(
+  fn: (client: PoolClient) => Promise<T>,
+): Promise<T> {
+  const client = await getPool().connect();
+  try {
+    await client.query('BEGIN');
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Initialize the PostgreSQL pool, wait for connectivity, and apply schema/migrations.
+ */
+export async function initDatabase(config?: HookdashConfig): Promise<Pool> {
+  const url = resolveDatabaseUrl(config);
+  if (pool && lastConnectionUrl === url) {
+    return pool;
+  }
+
+  if (pool) {
+    await pool.end().catch(() => {});
+    pool = null;
+  }
+
+  const maxPool = config?.database?.pool_size ?? 20;
+  pool = new Pool({
+    connectionString: url,
+    max: maxPool,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 5_000,
+  });
+  lastConnectionUrl = url;
+
+  pool.on('error', (err) => {
+    console.error('[hookdash-db] Unexpected PostgreSQL pool error:', err.message);
+  });
+
+  // Apply schema idempotently
+  await applySchema(pool);
+
+  const safeDisplay = url.replace(/:\/\/([^:]+):[^@]+@/, '://$1:***@');
+  console.log(`[hookdash] PostgreSQL ready (${safeDisplay}, pool max: ${maxPool})`);
+  return pool;
+}
+
+/**
+ * Apply schema DDL and run incremental migrations.
+ */
+async function applySchema(pgPool: Pool): Promise<void> {
+  await pgPool.query(SCHEMA_SQL);
+
+  const res = await pgPool.query<{ version: number }>(
+    'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1',
+  );
+  const currentVersion = res.rows[0]?.version ?? 0;
 
   if (currentVersion < CURRENT_SCHEMA_VERSION) {
-    // Run migrations for each version
-    runMigrations(database, currentVersion, CURRENT_SCHEMA_VERSION);
-
-    // Update version
-    database.prepare(
-      'INSERT OR REPLACE INTO schema_version (version) VALUES (?)'
-    ).run(CURRENT_SCHEMA_VERSION);
-  }
-}
-
-/**
- * Run incremental migrations between versions.
- */
-function runMigrations(
-  database: Database.Database,
-  fromVersion: number,
-  _toVersion: number
-): void {
-  if (fromVersion < 2) {
-    const columns = database
-      .prepare('PRAGMA table_info(endpoints)')
-      .all() as { name: string }[];
-    const columnNames = new Set(columns.map((c) => c.name));
-
-    if (!columnNames.has('rate_limit_count')) {
-      database.exec('ALTER TABLE endpoints ADD COLUMN rate_limit_count INTEGER');
-    }
-    if (!columnNames.has('rate_limit_window_sec')) {
-      database.exec('ALTER TABLE endpoints ADD COLUMN rate_limit_window_sec INTEGER');
-    }
-  }
-
-  if (fromVersion < 3) {
-    database.exec(
-      'CREATE INDEX IF NOT EXISTS idx_deliveries_due ON deliveries(status, next_retry_at, created_at)',
+    await runMigrations(pgPool, currentVersion, CURRENT_SCHEMA_VERSION);
+    await pgPool.query(
+      'INSERT INTO schema_version (version) VALUES ($1) ON CONFLICT (version) DO NOTHING',
+      [CURRENT_SCHEMA_VERSION],
     );
   }
+}
 
-  if (fromVersion < 4) {
-    const columns = database
-      .prepare('PRAGMA table_info(endpoints)')
-      .all() as { name: string }[];
-    const columnNames = new Set(columns.map((c) => c.name));
-    if (!columnNames.has('transform_script')) {
-      database.exec('ALTER TABLE endpoints ADD COLUMN transform_script TEXT');
-    }
-  }
+async function runMigrations(
+  _pgPool: Pool,
+  _fromVersion: number,
+  _toVersion: number,
+): Promise<void> {
+  // Future PostgreSQL schema migrations go here.
+}
 
-  if (fromVersion < 5) {
-    const columns = database
-      .prepare('PRAGMA table_info(sources)')
-      .all() as { name: string }[];
-    const columnNames = new Set(columns.map((c) => c.name));
-    if (!columnNames.has('rate_limit_count')) {
-      database.exec('ALTER TABLE sources ADD COLUMN rate_limit_count INTEGER');
-    }
-    if (!columnNames.has('rate_limit_window_sec')) {
-      database.exec('ALTER TABLE sources ADD COLUMN rate_limit_window_sec INTEGER');
-    }
-  }
-
-  if (fromVersion < 6) {
-    const columns = database
-      .prepare('PRAGMA table_info(endpoints)')
-      .all() as { name: string }[];
-    const columnNames = new Set(columns.map((c) => c.name));
-    if (!columnNames.has('batch_size')) {
-      database.exec('ALTER TABLE endpoints ADD COLUMN batch_size INTEGER');
-    }
-    if (!columnNames.has('batch_window_ms')) {
-      database.exec('ALTER TABLE endpoints ADD COLUMN batch_window_ms INTEGER');
-    }
+/**
+ * Close the PostgreSQL connection pool gracefully.
+ */
+export async function closeDatabase(): Promise<void> {
+  if (pool) {
+    const active = pool;
+    pool = null;
+    lastConnectionUrl = null;
+    await active.end();
   }
 }
 
 /**
- * Close the database connection.
+ * Seed sources and endpoints defined in YAML config into PostgreSQL.
  */
-export function closeDatabase(): void {
-  if (db) {
-    db.close();
-    db = null;
+export async function seedFromConfig(config: HookdashConfig): Promise<void> {
+  if (config.sources.length === 0) {
+    console.log('[hookdash] Seeded 0 source(s) from config');
+    return;
   }
-}
 
-/**
- * Seed the database with sources and endpoints from config.
- */
-export function seedFromConfig(config: HookdashConfig): void {
-  const database = getDatabase(config);
-
-  const upsertSource = database.prepare(`
-    INSERT INTO sources (id, name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active)
-    VALUES (lower(hex(randomblob(8))), ?, ?, ?, ?, ?, 1)
-    ON CONFLICT(name) DO UPDATE SET
-      provider = excluded.provider,
-      signing_secret = excluded.signing_secret,
-      rate_limit_count = excluded.rate_limit_count,
-      rate_limit_window_sec = excluded.rate_limit_window_sec,
-      active = 1
-  `);
-
-  const getSource = database.prepare('SELECT id FROM sources WHERE name = ?');
-
-  const upsertEndpoint = database.prepare(`
-    INSERT INTO endpoints (id, url, source_id, event_filter, headers, timeout_ms, max_retries, rate_limit_count, rate_limit_window_sec, batch_size, batch_window_ms, transform_script)
-    VALUES (lower(hex(randomblob(8))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT DO NOTHING
-  `);
-
-  const checkEndpoint = database.prepare(
-    'SELECT id FROM endpoints WHERE url = ? AND source_id = ?'
-  );
-
-  const seedTransaction = database.transaction(() => {
+  await withTransaction(async (client) => {
     for (const source of config.sources) {
-      upsertSource.run(
-        source.name,
-        source.provider,
-        source.signing_secret ?? null,
-        source.rate_limit?.count ?? null,
-        source.rate_limit?.window_sec ?? null,
+      const sourceRes = await client.query<{ id: string }>(
+        `INSERT INTO sources (id, name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active)
+         VALUES ($1, $2, $3, $4, $5, $6, 1)
+         ON CONFLICT (name) DO UPDATE SET
+           provider = EXCLUDED.provider,
+           signing_secret = EXCLUDED.signing_secret,
+           rate_limit_count = EXCLUDED.rate_limit_count,
+           rate_limit_window_sec = EXCLUDED.rate_limit_window_sec,
+           active = 1
+         RETURNING id`,
+        [
+          generateId('src_'),
+          source.name,
+          source.provider,
+          source.signing_secret ?? null,
+          source.rate_limit?.count ?? null,
+          source.rate_limit?.window_sec ?? null,
+        ],
       );
-      const sourceRow = getSource.get(source.name) as { id: string };
+
+      const sourceId = sourceRes.rows[0].id;
 
       for (const endpoint of source.endpoints) {
-        const existing = checkEndpoint.get(endpoint.url, sourceRow.id);
-        if (!existing) {
-          upsertEndpoint.run(
-            endpoint.url,
-            sourceRow.id,
-            endpoint.events ? JSON.stringify(endpoint.events) : null,
-            endpoint.headers ? JSON.stringify(endpoint.headers) : null,
-            endpoint.timeout_ms ?? config.delivery.default_timeout,
-            endpoint.max_retries ?? config.delivery.default_max_retries,
-            endpoint.rate_limit?.count ?? null,
-            endpoint.rate_limit?.window_sec ?? null,
-            endpoint.batch?.size ?? null,
-            endpoint.batch?.window_ms ?? null,
-            endpoint.transform ?? null,
+        const existing = await client.query(
+          'SELECT id FROM endpoints WHERE url = $1 AND source_id = $2',
+          [endpoint.url, sourceId],
+        );
+        if (existing.rowCount === 0) {
+          await client.query(
+            `INSERT INTO endpoints (
+               id, url, source_id, event_filter, headers, timeout_ms, max_retries,
+               rate_limit_count, rate_limit_window_sec, batch_size, batch_window_ms, transform_script
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+            [
+              generateId('ep_'),
+              endpoint.url,
+              sourceId,
+              endpoint.events ? JSON.stringify(endpoint.events) : null,
+              endpoint.headers ? JSON.stringify(endpoint.headers) : null,
+              endpoint.timeout_ms ?? config.delivery.default_timeout,
+              endpoint.max_retries ?? config.delivery.default_max_retries,
+              endpoint.rate_limit?.count ?? null,
+              endpoint.rate_limit?.window_sec ?? null,
+              endpoint.batch?.size ?? null,
+              endpoint.batch?.window_ms ?? null,
+              endpoint.transform ?? null,
+            ],
           );
         }
       }
     }
   });
 
-  seedTransaction();
   console.log(`[hookdash] Seeded ${config.sources.length} source(s) from config`);
 }

@@ -10,27 +10,19 @@ function parseRateLimit(
   const hasCount = rawCount !== undefined && rawCount !== null && rawCount !== '';
   const hasWindow = rawWindow !== undefined && rawWindow !== null && rawWindow !== '';
 
-  if (!hasCount && !hasWindow) {
-    return { ok: true, count: null, windowSec: null };
-  }
-
+  if (!hasCount && !hasWindow) return { ok: true, count: null, windowSec: null };
   if (hasCount !== hasWindow) {
-    return {
-      ok: false,
-      error: 'Both rate_limit_count and rate_limit_window_sec must be provided together (or both omitted/null).',
-    };
+    return { ok: false, error: 'Both rate_limit_count and rate_limit_window_sec must be provided together (or both omitted/null).' };
   }
 
   const count = Number(rawCount);
   const windowSec = Number(rawWindow);
-
   if (!Number.isInteger(count) || count < 1 || count > 100000) {
     return { ok: false, error: 'rate_limit_count must be an integer between 1 and 100000.' };
   }
   if (!Number.isInteger(windowSec) || windowSec < 1 || windowSec > 86400) {
     return { ok: false, error: 'rate_limit_window_sec must be an integer between 1 and 86400.' };
   }
-
   return { ok: true, count, windowSec };
 }
 
@@ -41,27 +33,19 @@ function parseBatchConfig(
   const hasSize = rawSize !== undefined && rawSize !== null && rawSize !== '';
   const hasWindow = rawWindowMs !== undefined && rawWindowMs !== null && rawWindowMs !== '';
 
-  if (!hasSize && !hasWindow) {
-    return { ok: true, size: null, windowMs: null };
-  }
-
+  if (!hasSize && !hasWindow) return { ok: true, size: null, windowMs: null };
   if (hasSize !== hasWindow) {
-    return {
-      ok: false,
-      error: 'Both batch_size and batch_window_ms must be provided together (or both omitted/null).',
-    };
+    return { ok: false, error: 'Both batch_size and batch_window_ms must be provided together (or both omitted/null).' };
   }
 
   const size = Number(rawSize);
   const windowMs = Number(rawWindowMs);
-
   if (!Number.isInteger(size) || size < 2 || size > 500) {
     return { ok: false, error: 'batch_size must be an integer between 2 and 500.' };
   }
   if (!Number.isInteger(windowMs) || windowMs < 100 || windowMs > 300000) {
     return { ok: false, error: 'batch_window_ms must be an integer between 100 and 300000.' };
   }
-
   return { ok: true, size, windowMs };
 }
 
@@ -75,6 +59,11 @@ function serializeEndpoint(ep: any) {
     batch_size: ep.batch_size ?? null,
     batch_window_ms: ep.batch_window_ms ?? null,
     transform_script: ep.transform_script ?? null,
+    created_at: ep.created_at instanceof Date ? ep.created_at.toISOString() : ep.created_at,
+    circuit_last_failure_at:
+      ep.circuit_last_failure_at instanceof Date
+        ? ep.circuit_last_failure_at.toISOString()
+        : ep.circuit_last_failure_at,
   };
 }
 
@@ -82,15 +71,14 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
   const { db } = fastify;
 
   // GET /api/endpoints
-  fastify.get('/', async (request, reply) => {
-    const endpoints = db.prepare(`
-      SELECT e.*, s.name as source_name, s.provider as source_provider
+  fastify.get('/', async () => {
+    const res = await db.query(`
+      SELECT e.*, s.name AS source_name, s.provider AS source_provider
       FROM endpoints e
       LEFT JOIN sources s ON e.source_id = s.id
       ORDER BY e.created_at DESC
-    `).all();
-
-    return endpoints.map(serializeEndpoint);
+    `);
+    return res.rows.map(serializeEndpoint);
   });
 
   // POST /api/endpoints/transform/preview
@@ -124,37 +112,24 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         eventType: body.event_type ?? 'test.event',
         sourceName: body.source_name ?? 'sample',
       });
-      return {
-        success: true,
-        body: result.body,
-        headers: result.headers,
-        duration_ms: result.durationMs,
-      };
+      return { success: true, body: result.body, headers: result.headers, duration_ms: result.durationMs };
     } catch (err) {
-      return reply.status(400).send({
-        success: false,
-        error: (err as Error).message,
-      });
+      return reply.status(400).send({ success: false, error: (err as Error).message });
     }
   });
 
   // POST /api/endpoints
   fastify.post('/', async (request, reply) => {
     const body = (request.body ?? {}) as any;
-
     if (!body.url) {
       return reply.status(400).send({ error: 'url is required' });
     }
 
     const rateLimit = parseRateLimit(body.rate_limit_count, body.rate_limit_window_sec);
-    if (!rateLimit.ok) {
-      return reply.status(400).send({ error: rateLimit.error });
-    }
+    if (!rateLimit.ok) return reply.status(400).send({ error: rateLimit.error });
 
     const batch = parseBatchConfig(body.batch_size, body.batch_window_ms);
-    if (!batch.ok) {
-      return reply.status(400).send({ error: batch.error });
-    }
+    if (!batch.ok) return reply.status(400).send({ error: batch.error });
 
     const transformScript =
       typeof body.transform_script === 'string' && body.transform_script.trim().length > 0
@@ -162,44 +137,42 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         : null;
     if (transformScript) {
       const syntaxError = validateTransformScript(transformScript);
-      if (syntaxError) {
-        return reply.status(400).send({ error: syntaxError });
-      }
+      if (syntaxError) return reply.status(400).send({ error: syntaxError });
     }
 
     const id = `ep_${nanoid(12)}`;
     const eventFilter = body.event_filter ? JSON.stringify(body.event_filter) : null;
     const customHeaders = body.headers ? JSON.stringify(body.headers) : null;
-    const defaults = getDeliverySettings(db, fastify.hookdashConfig?.delivery);
+    const defaults = await getDeliverySettings(db, fastify.hookdashConfig?.delivery);
 
-    db.prepare(`
-      INSERT INTO endpoints (
-        id, url, source_id, event_filter, headers, timeout_ms, max_retries,
-        rate_limit_count, rate_limit_window_sec, batch_size, batch_window_ms, transform_script, active
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      id,
-      body.url,
-      body.source_id || null,
-      eventFilter,
-      customHeaders,
-      body.timeout_ms ?? defaults.default_timeout,
-      body.max_retries ?? defaults.default_max_retries,
-      rateLimit.count,
-      rateLimit.windowSec,
-      batch.size,
-      batch.windowMs,
-      transformScript,
-      body.active !== undefined ? (body.active ? 1 : 0) : 1
+    await db.query(
+      `INSERT INTO endpoints (
+         id, url, source_id, event_filter, headers, timeout_ms, max_retries,
+         rate_limit_count, rate_limit_window_sec, batch_size, batch_window_ms, transform_script, active
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+      [
+        id,
+        body.url,
+        body.source_id || null,
+        eventFilter,
+        customHeaders,
+        body.timeout_ms ?? defaults.default_timeout,
+        body.max_retries ?? defaults.default_max_retries,
+        rateLimit.count,
+        rateLimit.windowSec,
+        batch.size,
+        batch.windowMs,
+        transformScript,
+        body.active !== undefined ? (body.active ? 1 : 0) : 1,
+      ],
     );
 
-    const created = db.prepare(`
-      SELECT e.*, s.name as source_name, s.provider as source_provider
-      FROM endpoints e
-      LEFT JOIN sources s ON e.source_id = s.id
-      WHERE e.id = ?
-    `).get(id) as any;
-    return serializeEndpoint(created);
+    const created = await db.query(
+      `SELECT e.*, s.name AS source_name, s.provider AS source_provider
+       FROM endpoints e LEFT JOIN sources s ON e.source_id = s.id WHERE e.id = $1`,
+      [id],
+    );
+    return serializeEndpoint(created.rows[0]);
   });
 
   // PUT /api/endpoints/:id
@@ -207,44 +180,26 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     const { id } = request.params as { id: string };
     const body = (request.body ?? {}) as any;
 
-    const existing = db.prepare('SELECT * FROM endpoints WHERE id = ?').get(id) as any;
+    const existingRes = await db.query('SELECT * FROM endpoints WHERE id = $1', [id]);
+    const existing = existingRes.rows[0];
     if (!existing) {
       return reply.status(404).send({ error: 'Endpoint not found' });
     }
 
     let nextRateLimitCount: number | null = existing.rate_limit_count ?? null;
     let nextRateLimitWindow: number | null = existing.rate_limit_window_sec ?? null;
-
     if ('rate_limit_count' in body || 'rate_limit_window_sec' in body) {
       const rateLimit = parseRateLimit(body.rate_limit_count, body.rate_limit_window_sec);
-      if (!rateLimit.ok) {
-        return reply.status(400).send({ error: rateLimit.error });
-      }
+      if (!rateLimit.ok) return reply.status(400).send({ error: rateLimit.error });
       nextRateLimitCount = rateLimit.count;
       nextRateLimitWindow = rateLimit.windowSec;
     }
 
-    const nextUrl = body.url !== undefined ? body.url : existing.url;
-    const nextSourceId = 'source_id' in body ? (body.source_id || null) : existing.source_id;
-    const nextEventFilter =
-      'event_filter' in body
-        ? body.event_filter
-          ? JSON.stringify(body.event_filter)
-          : null
-        : existing.event_filter;
-    const nextHeaders =
-      'headers' in body
-        ? body.headers
-          ? JSON.stringify(body.headers)
-          : null
-        : existing.headers;
     let nextBatchSize: number | null = existing.batch_size ?? null;
     let nextBatchWindowMs: number | null = existing.batch_window_ms ?? null;
     if ('batch_size' in body || 'batch_window_ms' in body) {
       const batch = parseBatchConfig(body.batch_size, body.batch_window_ms);
-      if (!batch.ok) {
-        return reply.status(400).send({ error: batch.error });
-      }
+      if (!batch.ok) return reply.status(400).send({ error: batch.error });
       nextBatchSize = batch.size;
       nextBatchWindowMs = batch.windowMs;
     }
@@ -253,77 +208,61 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     if ('transform_script' in body) {
       if (typeof body.transform_script === 'string' && body.transform_script.trim().length > 0) {
         const syntaxError = validateTransformScript(body.transform_script);
-        if (syntaxError) {
-          return reply.status(400).send({ error: syntaxError });
-        }
+        if (syntaxError) return reply.status(400).send({ error: syntaxError });
         nextTransformScript = body.transform_script;
       } else {
         nextTransformScript = null;
       }
     }
 
+    const nextUrl = body.url !== undefined ? body.url : existing.url;
+    const nextSourceId = 'source_id' in body ? (body.source_id || null) : existing.source_id;
+    const nextEventFilter =
+      'event_filter' in body ? (body.event_filter ? JSON.stringify(body.event_filter) : null) : existing.event_filter;
+    const nextHeaders =
+      'headers' in body ? (body.headers ? JSON.stringify(body.headers) : null) : existing.headers;
     const nextTimeout = body.timeout_ms !== undefined ? body.timeout_ms : existing.timeout_ms;
     const nextMaxRetries = body.max_retries !== undefined ? body.max_retries : existing.max_retries;
     const nextActive = body.active !== undefined ? (body.active ? 1 : 0) : existing.active;
 
-    db.prepare(`
-      UPDATE endpoints
-      SET url = ?,
-          source_id = ?,
-          event_filter = ?,
-          headers = ?,
-          timeout_ms = ?,
-          max_retries = ?,
-          rate_limit_count = ?,
-          rate_limit_window_sec = ?,
-          batch_size = ?,
-          batch_window_ms = ?,
-          transform_script = ?,
-          active = ?
-      WHERE id = ?
-    `).run(
-      nextUrl,
-      nextSourceId,
-      nextEventFilter,
-      nextHeaders,
-      nextTimeout,
-      nextMaxRetries,
-      nextRateLimitCount,
-      nextRateLimitWindow,
-      nextBatchSize,
-      nextBatchWindowMs,
-      nextTransformScript,
-      nextActive,
-      id
+    await db.query(
+      `UPDATE endpoints
+       SET url = $1, source_id = $2, event_filter = $3, headers = $4,
+           timeout_ms = $5, max_retries = $6, rate_limit_count = $7,
+           rate_limit_window_sec = $8, batch_size = $9, batch_window_ms = $10,
+           transform_script = $11, active = $12
+       WHERE id = $13`,
+      [
+        nextUrl, nextSourceId, nextEventFilter, nextHeaders,
+        nextTimeout, nextMaxRetries, nextRateLimitCount,
+        nextRateLimitWindow, nextBatchSize, nextBatchWindowMs,
+        nextTransformScript, nextActive, id,
+      ],
     );
 
-    const updated = db.prepare(`
-      SELECT e.*, s.name as source_name, s.provider as source_provider
-      FROM endpoints e
-      LEFT JOIN sources s ON e.source_id = s.id
-      WHERE e.id = ?
-    `).get(id) as any;
-    return serializeEndpoint(updated);
+    const updated = await db.query(
+      `SELECT e.*, s.name AS source_name, s.provider AS source_provider
+       FROM endpoints e LEFT JOIN sources s ON e.source_id = s.id WHERE e.id = $1`,
+      [id],
+    );
+    return serializeEndpoint(updated.rows[0]);
   });
 
   // DELETE /api/endpoints/:id
   fastify.delete('/:id', async (request, reply) => {
     const { id } = request.params as { id: string };
-
-    const result = db.prepare('DELETE FROM endpoints WHERE id = ?').run(id);
-
-    if (result.changes === 0) {
+    const result = await db.query('DELETE FROM endpoints WHERE id = $1', [id]);
+    if ((result.rowCount ?? 0) === 0) {
       return reply.status(404).send({ error: 'Endpoint not found' });
     }
-
     return { success: true };
   });
 
   // POST /api/endpoints/:id/test
   fastify.post('/:id/test', async (request, reply) => {
     const { id } = request.params as { id: string };
-
-    const ep = db.prepare('SELECT url, headers, timeout_ms FROM endpoints WHERE id = ?').get(id) as any;
+    const res = await db.query('SELECT url, headers, timeout_ms FROM endpoints WHERE id = $1', [id]);
+    const ep = res.rows[0];
     if (!ep) {
       return reply.status(404).send({ error: 'Endpoint not found' });
     }
@@ -361,9 +300,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         body: bodyStr,
         signal: controller.signal,
       });
-
       const responseText = await response.text();
-
       return {
         success: response.ok,
         status_code: response.status,

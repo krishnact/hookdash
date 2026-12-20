@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import type { Database } from 'better-sqlite3';
+import type { Pool } from 'pg';
 import { deliverySettingsSchema } from '../config/schema.js';
 import type { DeliveryConfig } from '../types/index.js';
 
@@ -33,22 +33,31 @@ function mergeBaseDefaults(base?: Partial<DeliveryConfig>): DeliveryConfig {
   };
 }
 
-function readOverrideRow(db: Database): { value: string; updated_at: string } | undefined {
-  return db
-    .prepare('SELECT value, updated_at FROM settings WHERE key = ?')
-    .get(DELIVERY_SETTINGS_KEY) as { value: string; updated_at: string } | undefined;
+async function readOverrideRow(
+  db: Pool,
+): Promise<{ value: string; updated_at: string | Date } | undefined> {
+  const res = await db.query<{ value: string; updated_at: string | Date }>(
+    'SELECT value, updated_at FROM settings WHERE key = $1',
+    [DELIVERY_SETTINGS_KEY],
+  );
+  return res.rows[0];
+}
+
+function formatUpdatedAt(val: string | Date | undefined): string | null {
+  if (!val) return null;
+  return val instanceof Date ? val.toISOString() : String(val);
 }
 
 /**
  * Resolve effective delivery & retry settings.
- * Priority: SQLite UI override → YAML config defaults → built-in defaults.
+ * Priority: PostgreSQL UI override → YAML config defaults → built-in defaults.
  */
-export function getDeliverySettingsState(
-  db: Database,
+export async function getDeliverySettingsState(
+  db: Pool,
   configDefaults?: Partial<DeliveryConfig>,
-): DeliverySettingsState {
+): Promise<DeliverySettingsState> {
   const defaults = mergeBaseDefaults(configDefaults);
-  const row = readOverrideRow(db);
+  const row = await readOverrideRow(db);
 
   if (!row) {
     return {
@@ -68,7 +77,7 @@ export function getDeliverySettingsState(
         settings: validated.data,
         defaults,
         is_customized: true,
-        updated_at: row.updated_at,
+        updated_at: formatUpdatedAt(row.updated_at),
       };
     }
   } catch {
@@ -83,41 +92,44 @@ export function getDeliverySettingsState(
   };
 }
 
-export function getDeliverySettings(
-  db: Database,
+export async function getDeliverySettings(
+  db: Pool,
   configDefaults?: Partial<DeliveryConfig>,
-): DeliveryConfig {
-  return getDeliverySettingsState(db, configDefaults).settings;
+): Promise<DeliveryConfig> {
+  return (await getDeliverySettingsState(db, configDefaults)).settings;
 }
 
-export function saveDeliverySettings(
-  db: Database,
+export async function saveDeliverySettings(
+  db: Pool,
   partial: Partial<DeliveryConfig>,
   configDefaults?: Partial<DeliveryConfig>,
-): DeliverySettingsState {
-  const current = getDeliverySettings(db, configDefaults);
+): Promise<DeliverySettingsState> {
+  const current = await getDeliverySettings(db, configDefaults);
   const merged = { ...current, ...partial };
   const parsed = deliverySettingsSchema.parse(merged);
 
-  db.prepare(`
-    INSERT INTO settings (key, value, updated_at)
-    VALUES (?, ?, datetime('now'))
-    ON CONFLICT(key) DO UPDATE SET
-      value = excluded.value,
-      updated_at = excluded.updated_at
-  `).run(DELIVERY_SETTINGS_KEY, JSON.stringify(parsed));
+  await db.query(
+    `INSERT INTO settings (key, value, updated_at)
+     VALUES ($1, $2, NOW())
+     ON CONFLICT (key) DO UPDATE SET
+       value = EXCLUDED.value,
+       updated_at = EXCLUDED.updated_at`,
+    [DELIVERY_SETTINGS_KEY, JSON.stringify(parsed)],
+  );
 
-  const state = getDeliverySettingsState(db, configDefaults);
+  const state = await getDeliverySettingsState(db, configDefaults);
   settingsEvents.emit('settings:updated', state.settings);
+  await db.query("SELECT pg_notify('hookdash_settings_updated', 'delivery')").catch(() => {});
   return state;
 }
 
-export function resetDeliverySettings(
-  db: Database,
+export async function resetDeliverySettings(
+  db: Pool,
   configDefaults?: Partial<DeliveryConfig>,
-): DeliverySettingsState {
-  db.prepare('DELETE FROM settings WHERE key = ?').run(DELIVERY_SETTINGS_KEY);
-  const state = getDeliverySettingsState(db, configDefaults);
+): Promise<DeliverySettingsState> {
+  await db.query('DELETE FROM settings WHERE key = $1', [DELIVERY_SETTINGS_KEY]);
+  const state = await getDeliverySettingsState(db, configDefaults);
   settingsEvents.emit('settings:updated', state.settings);
+  await db.query("SELECT pg_notify('hookdash_settings_updated', 'delivery')").catch(() => {});
   return state;
 }

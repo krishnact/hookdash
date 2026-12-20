@@ -5,28 +5,48 @@ export const statsRoutes: FastifyPluginAsync = async (fastify) => {
   const { db } = fastify;
 
   // GET /api/stats
-  fastify.get('/', async (request, reply) => {
-    const todayStr = new Date().toISOString().split('T')[0] + 'T00:00:00.000Z';
+  fastify.get('/', async () => {
+    const todayStr = `${new Date().toISOString().split('T')[0]}T00:00:00.000Z`;
+    const last24h = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
 
-    // 1. Total & Today event count
-    const eventCounts = db.prepare(`
-      SELECT
-        COUNT(id) as total,
-        SUM(CASE WHEN received_at >= ? THEN 1 ELSE 0 END) as today
-      FROM events
-    `).get(todayStr) as { total: number; today: number | null };
+    const [eventCountsRes, deliveryRes, hoursRes, topSourcesRes, topTypesRes] = await Promise.all([
+      db.query<{ total: string; today: string }>(
+        `SELECT COUNT(id)::text AS total,
+                COUNT(CASE WHEN received_at >= $1::timestamptz THEN 1 END)::text AS today
+         FROM events`,
+        [todayStr],
+      ),
+      db.query<{ status: string; count: string }>(
+        'SELECT status, COUNT(id)::text AS count FROM deliveries GROUP BY status',
+      ),
+      db.query<{ hour_bucket: string; count: string }>(
+        `SELECT to_char(date_trunc('hour', received_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD HH24:00') AS hour_bucket,
+                COUNT(id)::text AS count
+         FROM events
+         WHERE received_at >= $1::timestamptz
+         GROUP BY hour_bucket
+         ORDER BY hour_bucket ASC`,
+        [last24h],
+      ),
+      db.query<{ name: string; count: string }>(
+        `SELECT s.name, COUNT(e.id)::text AS count
+         FROM events e JOIN sources s ON e.source_id = s.id
+         GROUP BY s.name
+         ORDER BY COUNT(e.id) DESC
+         LIMIT 5`,
+      ),
+      db.query<{ type: string; count: string }>(
+        `SELECT event_type AS type, COUNT(id)::text AS count
+         FROM events
+         WHERE event_type IS NOT NULL
+         GROUP BY event_type
+         ORDER BY COUNT(id) DESC
+         LIMIT 10`,
+      ),
+    ]);
 
-    const totalEvents = eventCounts?.total || 0;
-    const eventsToday = eventCounts?.today || 0;
-
-    // 2. Deliveries by status
-    const deliveryStats = db.prepare(`
-      SELECT
-        status,
-        COUNT(id) as count
-      FROM deliveries
-      GROUP BY status
-    `).all() as { status: string; count: number }[];
+    const totalEvents = Number(eventCountsRes.rows[0]?.total ?? 0);
+    const eventsToday = Number(eventCountsRes.rows[0]?.today ?? 0);
 
     let totalDeliveries = 0;
     let successfulDeliveries = 0;
@@ -34,70 +54,30 @@ export const statsRoutes: FastifyPluginAsync = async (fastify) => {
     let deadDeliveries = 0;
     let pendingDeliveries = 0;
 
-    for (const row of deliveryStats) {
-      totalDeliveries += row.count;
-      if (row.status === 'success') {
-        successfulDeliveries = row.count;
-      } else if (row.status === 'failed' || row.status === 'retrying') {
-        failedDeliveries += row.count;
-      } else if (row.status === 'dead') {
-        deadDeliveries = row.count;
-      } else if (row.status === 'pending') {
-        pendingDeliveries = row.count;
-      }
+    for (const row of deliveryRes.rows) {
+      const c = Number(row.count);
+      totalDeliveries += c;
+      if (row.status === 'success') successfulDeliveries = c;
+      else if (row.status === 'failed' || row.status === 'retrying') failedDeliveries += c;
+      else if (row.status === 'dead') deadDeliveries = c;
+      else if (row.status === 'pending') pendingDeliveries = c;
     }
 
-    const successRate = totalDeliveries > 0
-      ? Math.round((successfulDeliveries / (successfulDeliveries + deadDeliveries + failedDeliveries || 1)) * 1000) / 10
-      : 100.0;
+    const denom = successfulDeliveries + deadDeliveries + failedDeliveries;
+    const successRate =
+      denom > 0 ? Math.round((successfulDeliveries / denom) * 1000) / 10 : 100.0;
 
-    // 3. Events per hour (last 24 hours)
     const activeHours: { hour: string; count: number }[] = [];
     for (let i = 23; i >= 0; i--) {
       const d = new Date(Date.now() - i * 3600 * 1000);
-      d.setMinutes(0, 0, 0);
-      const isoStr = d.toISOString();
-      // Format to YYYY-MM-DD HH:00
-      const formatted = isoStr.replace('T', ' ').substring(0, 16);
-      activeHours.push({ hour: formatted, count: 0 });
+      d.setUTCMinutes(0, 0, 0);
+      activeHours.push({ hour: d.toISOString().replace('T', ' ').substring(0, 16), count: 0 });
     }
 
-    // Query events in last 24 hours
-    const last24h = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
-    const dbHours = db.prepare(`
-      SELECT strftime('%Y-%m-%d %H:00', received_at) as hour_bucket, COUNT(id) as count
-      FROM events
-      WHERE received_at >= ?
-      GROUP BY hour_bucket
-      ORDER BY hour_bucket ASC
-    `).all(last24h) as { hour_bucket: string; count: number }[];
-
-    for (const dbHour of dbHours) {
-      const match = activeHours.find(h => h.hour === dbHour.hour_bucket);
-      if (match) {
-        match.count = dbHour.count;
-      }
+    for (const dbHour of hoursRes.rows) {
+      const match = activeHours.find((h) => h.hour === dbHour.hour_bucket);
+      if (match) match.count = Number(dbHour.count);
     }
-
-    // 4. Top sources
-    const topSources = db.prepare(`
-      SELECT s.name, COUNT(e.id) as count
-      FROM events e
-      JOIN sources s ON e.source_id = s.id
-      GROUP BY s.name
-      ORDER BY count DESC
-      LIMIT 5
-    `).all() as { name: string; count: number }[];
-
-    // 5. Top event types
-    const topEventTypes = db.prepare(`
-      SELECT event_type as type, COUNT(id) as count
-      FROM events
-      WHERE event_type IS NOT NULL
-      GROUP BY event_type
-      ORDER BY count DESC
-      LIMIT 10
-    `).all() as { type: string; count: number }[];
 
     const stats: Stats = {
       total_events: totalEvents,
@@ -109,8 +89,8 @@ export const statsRoutes: FastifyPluginAsync = async (fastify) => {
       pending_deliveries: pendingDeliveries,
       success_rate: successRate,
       events_per_hour: activeHours,
-      top_sources: topSources,
-      top_event_types: topEventTypes,
+      top_sources: topSourcesRes.rows.map((r) => ({ name: r.name, count: Number(r.count) })),
+      top_event_types: topTypesRes.rows.map((r) => ({ type: r.type, count: Number(r.count) })),
     };
 
     return stats;

@@ -5,8 +5,9 @@ import fastifyRawBody from 'fastify-raw-body';
 import { resolve, dirname } from 'node:path';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import type { Pool } from 'pg';
 import type { HookdashConfig } from './types/index.js';
-import { getDatabase, seedFromConfig } from './db/connection.js';
+import { initDatabase, seedFromConfig } from './db/connection.js';
 import { RetentionCleaner } from './db/retention.js';
 import { loadAuthConfig, createAuthHook } from './auth.js';
 import { EndpointRateLimiter } from './delivery/rate-limiter.js';
@@ -25,10 +26,9 @@ export async function createServer(config: HookdashConfig) {
         },
       },
     },
-    bodyLimit: 10 * 1024 * 1024, // 10MB max webhook payload
+    bodyLimit: 10 * 1024 * 1024,
   });
 
-  // ─── Plugins ──────────────────────────────────────────
   await app.register(fastifyCors, {
     origin: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE'],
@@ -37,17 +37,17 @@ export async function createServer(config: HookdashConfig) {
   await app.register(fastifyRawBody, {
     field: 'rawBody',
     global: true,
-    encoding: false, // Return Buffer
+    encoding: false,
     runFirst: true,
   });
 
-  // ─── Database ─────────────────────────────────────────
-  const db = getDatabase(config);
-  seedFromConfig(config);
+  // ─── PostgreSQL ───────────────────────────────────────
+  const db = await initDatabase(config);
+  await seedFromConfig(config);
 
-  // Make config, db, rateLimiter, and retentionCleaner accessible via decorators
   const rateLimiter = new EndpointRateLimiter(config.redis);
   const retentionCleaner = new RetentionCleaner(db, config);
+
   app.decorate('hookdashConfig', config);
   app.decorate('db', db);
   app.decorate('rateLimiter', rateLimiter);
@@ -72,7 +72,7 @@ export async function createServer(config: HookdashConfig) {
     in_flight: [] as any[],
     waiting_batches: [] as any[],
   }));
-  app.decorate('forceWakeWorker', () => ({ dispatched: 0, in_flight_count: 0 }));
+  app.decorate('forceWakeWorker', async () => ({ dispatched: 0, in_flight_count: 0 }));
 
   app.addHook('onClose', async () => {
     retentionCleaner.stop();
@@ -88,17 +88,17 @@ export async function createServer(config: HookdashConfig) {
 
   // ─── Prometheus Metrics ───────────────────────────────
   app.get('/metrics', async (_request, reply) => {
-    const body = renderPrometheusMetrics({
+    const status = await retentionCleaner.getStatus();
+    const body = await renderPrometheusMetrics({
       db,
       inFlightCount: app.getInFlightCount(),
-      dbSizeBytes: retentionCleaner.getStatus().db_size_bytes,
+      dbSizeBytes: status.db_size_bytes,
       redisConnected: rateLimiter.getStatus().redis_connected,
     });
     return reply.header('Content-Type', 'text/plain; version=0.0.4; charset=utf-8').send(body);
   });
 
-  // ─── API Routes ───────────────────────────────────────
-  // These are registered as Fastify plugins
+  // ─── API & Ingestion Routes ───────────────────────────
   const ingestionRoutes = (await import('./ingestion/routes.js')).default;
   await app.register(ingestionRoutes);
 
@@ -106,11 +106,10 @@ export async function createServer(config: HookdashConfig) {
   await app.register(apiRoutes, { prefix: '/api' });
 
   // ─── Dashboard Static Files ───────────────────────────
-  // Try multiple possible dashboard locations
   const dashboardPaths = [
-    resolve(__dirname, '../dashboard/dist'),       // Dev: source tree
-    resolve(__dirname, '../../dashboard/dist'),     // Built: dist/
-    resolve(dirname(__dirname), 'dashboard/dist'),  // npm package
+    resolve(__dirname, '../dashboard/dist'),
+    resolve(__dirname, '../../dashboard/dist'),
+    resolve(dirname(__dirname), 'dashboard/dist'),
   ];
 
   let dashboardPath: string | null = null;
@@ -128,7 +127,6 @@ export async function createServer(config: HookdashConfig) {
       wildcard: true,
     });
 
-    // SPA fallback: serve index.html for all non-API, non-webhook routes
     app.setNotFoundHandler((request, reply) => {
       if (request.url.startsWith('/api/') || request.url.startsWith('/webhook/')) {
         return reply.status(404).send({ error: 'Not found' });
@@ -139,8 +137,6 @@ export async function createServer(config: HookdashConfig) {
     console.log(`[hookdash] Dashboard serving from ${dashboardPath}`);
   } else {
     console.log('[hookdash] Dashboard not found (run `npm run build:dashboard` to enable)');
-
-    // Basic fallback page
     app.get('/', async (_request, reply) => {
       return reply.type('text/html').send(`
         <!DOCTYPE html>
@@ -161,15 +157,14 @@ export async function createServer(config: HookdashConfig) {
   return app;
 }
 
-// ─── Fastify Type Augmentation ──────────────────────────
 declare module 'fastify' {
   interface FastifyInstance {
     hookdashConfig: HookdashConfig;
-    db: import('better-sqlite3').Database;
+    db: Pool;
     rateLimiter: EndpointRateLimiter;
     retentionCleaner: RetentionCleaner;
     getInFlightCount: () => number;
     getWorkerDiagnostics: () => Record<string, any>;
-    forceWakeWorker: () => { dispatched: number; in_flight_count: number };
+    forceWakeWorker: () => Promise<{ dispatched: number; in_flight_count: number }>;
   }
 }

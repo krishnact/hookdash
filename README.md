@@ -114,7 +114,8 @@ server:
   host: 0.0.0.0
 
 database:
-  path: ./hookdash.db
+  url: ${DATABASE_URL}       # PostgreSQL 19 connection URL
+  pool_size: 20              # pg connection pool max size
 
 delivery:
   poll_interval: 1000            # fallback poll interval (ms) for retries/probes
