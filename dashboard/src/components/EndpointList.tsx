@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { api } from '../api/client.ts';
 import { copyToClipboard } from '../utils/clipboard.ts';
 import { downloadJsonFile, todayDateTag } from '../utils/download.ts';
+import { SideDrawer } from './SideDrawer.tsx';
 import { CodeEditor } from './CodeEditor.tsx';
 import { TransformEditor } from './TransformEditor.tsx';
 import {
@@ -40,7 +41,8 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
     response?: string;
   } | null>(null);
 
-  // Form State
+  // Form State (shared between Create and Edit inside SideDrawer)
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingEndpoint, setEditingEndpoint] = useState<any | null>(null);
   const [url, setUrl] = useState('');
   const [sourceId, setSourceId] = useState('');
@@ -149,6 +151,13 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
     setBatchSizeStr('');
     setBatchWindowMsStr('');
     setTransformScript('');
+    setDrawerOpen(false);
+  };
+
+  const openNew = () => {
+    resetForm();
+    setDrawerOpen(true);
+    setFeedback(null);
   };
 
   const startEdit = (ep: any) => {
@@ -166,6 +175,7 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
     setBatchSizeStr(ep.batch_size ? String(ep.batch_size) : '');
     setBatchWindowMsStr(ep.batch_window_ms ? String(ep.batch_window_ms) : '');
     setTransformScript(ep.transform_script || '');
+    setDrawerOpen(true);
     setFeedback(null);
   };
 
@@ -390,57 +400,59 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
         </div>
       )}
 
-      <div className="split-layout">
-        {/* Left: Endpoints Table */}
-        <div className="card">
-          <div className="card-header">
-            <div>
-              <h2 className="card-title">Forwarding Endpoints</h2>
-              <p className="card-subtitle">Destinations receiving verified webhook deliveries</p>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <input
-                ref={importInputRef}
-                type="file"
-                accept="application/json,.json"
-                style={{ display: 'none' }}
-                onChange={handleImportEndpointsFile}
-              />
-              <button
-                type="button"
-                className="btn btn-secondary btn-xs"
-                onClick={handleExportEndpoints}
-              >
-                Export
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-xs"
-                onClick={() => importInputRef.current?.click()}
-              >
-                Import
-              </button>
-              {rateLimiterStatus && (
-                <span
-                  className={`badge ${
-                    rateLimiterStatus.backend === 'redis'
-                      ? 'badge-success'
-                      : rateLimiterStatus.redis_configured
-                        ? 'badge-pending'
-                        : 'badge-neutral'
-                  }`}
-                >
-                  <span className="badge-dot" />
-                  {rateLimiterStatus.backend === 'redis'
-                    ? 'Redis RL'
-                    : rateLimiterStatus.redis_configured
-                      ? 'Redis offline · Memory'
-                      : 'Memory RL'}
-                </span>
-              )}
-              <span className="badge badge-neutral mono">{endpoints.length}</span>
-            </div>
+      {/* Full-width Endpoints Table */}
+      <div className="card">
+        <div className="card-header">
+          <div>
+            <h2 className="card-title">Forwarding Endpoints</h2>
+            <p className="card-subtitle">Destinations receiving verified webhook deliveries</p>
           </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <input
+              ref={importInputRef}
+              type="file"
+              accept="application/json,.json"
+              style={{ display: 'none' }}
+              onChange={handleImportEndpointsFile}
+            />
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              onClick={handleExportEndpoints}
+            >
+              Export
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              onClick={() => importInputRef.current?.click()}
+            >
+              Import
+            </button>
+            {rateLimiterStatus && (
+              <span
+                className={`badge ${
+                  rateLimiterStatus.backend === 'redis'
+                    ? 'badge-success'
+                    : rateLimiterStatus.redis_configured
+                      ? 'badge-pending'
+                      : 'badge-neutral'
+                }`}
+              >
+                <span className="badge-dot" />
+                {rateLimiterStatus.backend === 'redis'
+                  ? 'Redis RL'
+                  : rateLimiterStatus.redis_configured
+                    ? 'Redis offline · Memory'
+                    : 'Memory RL'}
+              </span>
+            )}
+            <span className="badge badge-neutral mono">{endpoints.length}</span>
+            <button type="button" className="btn btn-primary btn-xs" onClick={openNew}>
+              + New Endpoint
+            </button>
+          </div>
+        </div>
 
           {error && (
             <div style={{ padding: '12px 18px', color: '#f87171', fontSize: '12px' }}>{error}</div>
@@ -608,23 +620,15 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
           </div>
         </div>
 
-        {/* Right: Sticky Create / Edit Form */}
-        <div className="card sticky-panel">
-          <div className="card-header">
-            <div>
-              <h3 className="card-title">{editingEndpoint ? 'Edit Endpoint' : 'New Endpoint'}</h3>
-              <p className="card-subtitle">
-                {editingEndpoint ? editingEndpoint.url : 'Route webhooks to an HTTP target'}
-              </p>
-            </div>
-            {editingEndpoint && (
-              <button type="button" className="btn btn-ghost btn-xs" onClick={() => resetForm()}>
-                <XIcon size={12} /> Cancel
-              </button>
-            )}
-          </div>
-
-          <form onSubmit={handleSubmit} className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        {/* On-Demand Create / Edit Drawer */}
+        <SideDrawer
+          open={drawerOpen}
+          onClose={() => resetForm()}
+          title={editingEndpoint ? 'Edit Endpoint' : 'New Endpoint'}
+          subtitle={editingEndpoint ? editingEndpoint.url : 'Route webhooks to an HTTP target'}
+          width="700px"
+        >
+          <form onSubmit={handleSubmit} className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '20px 22px' }}>
             <div className="field">
               <label className="field-label">Target URL</label>
               <input
@@ -818,7 +822,7 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
               sourceName={sources.find((s) => s.id === sourceId)?.name}
             />
 
-            <div style={{ display: 'flex', gap: '8px', paddingTop: '4px' }}>
+            <div style={{ display: 'flex', gap: '8px', paddingTop: '8px' }}>
               <button type="submit" className="btn btn-primary" style={{ flex: 1 }} disabled={isSubmitting}>
                 {isSubmitting
                   ? editingEndpoint
@@ -828,15 +832,12 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
                     ? 'Save Changes'
                     : 'Add Endpoint'}
               </button>
-              {editingEndpoint && (
-                <button type="button" className="btn btn-secondary" onClick={() => resetForm()} disabled={isSubmitting}>
-                  Cancel
-                </button>
-              )}
+              <button type="button" className="btn btn-secondary" onClick={() => resetForm()} disabled={isSubmitting}>
+                Cancel
+              </button>
             </div>
           </form>
-        </div>
-      </div>
+        </SideDrawer>
     </div>
   );
 }

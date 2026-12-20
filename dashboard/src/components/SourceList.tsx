@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { api } from '../api/client.ts';
 import { copyToClipboard } from '../utils/clipboard.ts';
 import { downloadJsonFile, todayDateTag } from '../utils/download.ts';
+import { SideDrawer } from './SideDrawer.tsx';
 import {
   CheckIcon,
   CopyIcon,
@@ -110,7 +111,8 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
     }
   };
 
-  // Form State (shared between Create and Edit)
+  // Form State (shared between Create and Edit inside SideDrawer)
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingSource, setEditingSource] = useState<SourceItem | null>(null);
   const [name, setName] = useState('');
   const [provider, setProvider] = useState('generic');
@@ -152,6 +154,13 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
     setRateLimitCountStr('');
     setRateLimitWindowStr('');
     setActive(true);
+    setDrawerOpen(false);
+  };
+
+  const openNew = () => {
+    resetForm();
+    setDrawerOpen(true);
+    setFeedback(null);
   };
 
   const startEdit = (source: SourceItem) => {
@@ -164,6 +173,7 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
     setRateLimitCountStr(source.rate_limit_count ? String(source.rate_limit_count) : '');
     setRateLimitWindowStr(source.rate_limit_window_sec ? String(source.rate_limit_window_sec) : '');
     setActive(source.active === 1);
+    setDrawerOpen(true);
     setFeedback(null);
   };
 
@@ -399,49 +409,51 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
         </div>
       )}
 
-      <div className="split-layout">
-        {/* Left: Sources Table */}
-        <div className="card">
-          <div className="card-header">
-            <div>
-              <h2 className="card-title">Configured Sources</h2>
-              <p className="card-subtitle">Managed live in PostgreSQL 19 — no YAML editing or restart needed</p>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <input
-                ref={importInputRef}
-                type="file"
-                accept="application/json,.json"
-                style={{ display: 'none' }}
-                onChange={handleImportSourcesFile}
-              />
-              <button
-                type="button"
-                className="btn btn-secondary btn-xs"
-                onClick={handleExportSources}
-              >
-                Export
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-xs"
-                onClick={() => importInputRef.current?.click()}
-              >
-                Import
-              </button>
-              {sources.every((s) => s.name !== 'example-orders' && s.name !== 'example-payments') && (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-xs"
-                  onClick={handleLoadExamples}
-                  disabled={isSubmitting}
-                >
-                  Load 2 Examples
-                </button>
-              )}
-              <span className="badge badge-neutral mono">{sources.length} total</span>
-            </div>
+      {/* Full-width Sources Table */}
+      <div className="card">
+        <div className="card-header">
+          <div>
+            <h2 className="card-title">Configured Sources</h2>
+            <p className="card-subtitle">Managed live in PostgreSQL 19 — no YAML editing or restart needed</p>
           </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <input
+              ref={importInputRef}
+              type="file"
+              accept="application/json,.json"
+              style={{ display: 'none' }}
+              onChange={handleImportSourcesFile}
+            />
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              onClick={handleExportSources}
+            >
+              Export
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              onClick={() => importInputRef.current?.click()}
+            >
+              Import
+            </button>
+            {sources.every((s) => s.name !== 'example-orders' && s.name !== 'example-payments') && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-xs"
+                onClick={handleLoadExamples}
+                disabled={isSubmitting}
+              >
+                Load 2 Examples
+              </button>
+            )}
+            <span className="badge badge-neutral mono">{sources.length} total</span>
+            <button type="button" className="btn btn-primary btn-xs" onClick={openNew}>
+              + New Source
+            </button>
+          </div>
+        </div>
 
           {error && (
             <div style={{ padding: '12px 18px', color: '#f87171', fontSize: '12px' }}>{error}</div>
@@ -574,25 +586,15 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
           </div>
         </div>
 
-        {/* Right: Sticky Create / Edit Form */}
-        <div className="card sticky-panel">
-          <div className="card-header">
-            <div>
-              <h3 className="card-title">
-                {editingSource ? `Edit "${editingSource.name}"` : 'New Source'}
-              </h3>
-              <p className="card-subtitle">
-                {editingSource ? 'Changes take effect immediately' : 'Create an ingestion endpoint'}
-              </p>
-            </div>
-            {editingSource && (
-              <button type="button" className="btn btn-ghost btn-xs" onClick={resetForm}>
-                <XIcon size={12} /> Cancel
-              </button>
-            )}
-          </div>
-
-          <form onSubmit={handleSubmit} className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+        {/* On-Demand Create / Edit Drawer */}
+        <SideDrawer
+          open={drawerOpen}
+          onClose={resetForm}
+          title={editingSource ? `Edit "${editingSource.name}"` : 'New Source'}
+          subtitle={editingSource ? 'Changes take effect immediately' : 'Create an ingestion endpoint'}
+          width="540px"
+        >
+          <form onSubmit={handleSubmit} className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px', padding: '20px 22px' }}>
             <div className="field">
               <label htmlFor="source-name" className="field-label">Source Name</label>
               <input
@@ -740,7 +742,7 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
               Active (accept incoming webhooks)
             </label>
 
-            <div style={{ display: 'flex', gap: '8px', paddingTop: '4px' }}>
+            <div style={{ display: 'flex', gap: '8px', paddingTop: '8px' }}>
               <button type="submit" className="btn btn-primary" style={{ flex: 1 }} disabled={isSubmitting}>
                 {isSubmitting
                   ? editingSource
@@ -750,15 +752,12 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
                     ? 'Save Changes'
                     : 'Create Source'}
               </button>
-              {editingSource && (
-                <button type="button" className="btn btn-secondary" onClick={resetForm} disabled={isSubmitting}>
-                  Cancel
-                </button>
-              )}
+              <button type="button" className="btn btn-secondary" onClick={resetForm} disabled={isSubmitting}>
+                Cancel
+              </button>
             </div>
           </form>
-        </div>
-      </div>
+        </SideDrawer>
     </div>
   );
 }

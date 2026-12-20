@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../api/client.ts';
 import { copyToClipboard } from '../utils/clipboard.ts';
 import { HelpTooltip } from './HelpTooltip.tsx';
+import { SideDrawer } from './SideDrawer.tsx';
 import {
   CheckIcon,
   CopyIcon,
@@ -61,7 +62,8 @@ export function AuthTokens({ sources, onChanged }: AuthTokensProps) {
   const [revealed, setRevealed] = useState<{ name: string; token: string; sampleSource: string } | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
-  // Create / Edit Form State
+  // Create / Edit Form State (inside SideDrawer)
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingToken, setEditingToken] = useState<AuthTokenItem | null>(null);
   const [name, setName] = useState('');
   const [customToken, setCustomToken] = useState('');
@@ -91,6 +93,13 @@ export function AuthTokens({ sources, onChanged }: AuthTokensProps) {
     setExpiresLocal('');
     setSelectedSourceIds(new Set());
     setActive(true);
+    setDrawerOpen(false);
+  };
+
+  const openNew = () => {
+    resetForm();
+    setDrawerOpen(true);
+    setFeedback(null);
   };
 
   const startEdit = (tok: AuthTokenItem) => {
@@ -100,6 +109,7 @@ export function AuthTokens({ sources, onChanged }: AuthTokensProps) {
     setExpiresLocal(toLocalInput(tok.expires_at));
     setSelectedSourceIds(new Set(tok.sources.map((s) => s.id)));
     setActive(tok.active);
+    setDrawerOpen(true);
     setFeedback(null);
   };
 
@@ -281,24 +291,28 @@ export function AuthTokens({ sources, onChanged }: AuthTokensProps) {
         </div>
       )}
 
-      <div className="split-layout">
-        {/* Left: Tokens Table */}
-        <div className="card">
-          <div className="card-header">
-            <div>
-              <h2 className="card-title" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                Source Auth Tokens
-                <HelpTooltip
-                  label="Source Auth Tokens"
-                  text="Link multiple named tokens to a source (for per-client keys or zero-downtime rotation), or share one token across multiple sources. Pass via Authorization: Bearer <token>, X-API-Key, or X-Hookdash-Token."
-                />
-              </h2>
-              <p className="card-subtitle">
-                Sources with 1+ assigned tokens require a valid token (HTTP 401 otherwise)
-              </p>
-            </div>
-            <span className="badge badge-neutral mono">{tokens.length} total</span>
+      {/* Full-width Tokens Table */}
+      <div className="card">
+        <div className="card-header">
+          <div>
+            <h2 className="card-title" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+              Source Auth Tokens
+              <HelpTooltip
+                label="Source Auth Tokens"
+                text="Link multiple named tokens to a source (for per-client keys or zero-downtime rotation), or share one token across multiple sources. Pass via Authorization: Bearer <token>, X-API-Key, or X-Hookdash-Token."
+              />
+            </h2>
+            <p className="card-subtitle">
+              Sources with 1+ assigned tokens require a valid token (HTTP 401 otherwise)
+            </p>
           </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span className="badge badge-neutral mono">{tokens.length} total</span>
+            <button type="button" className="btn btn-primary btn-xs" onClick={openNew}>
+              + New Token
+            </button>
+          </div>
+        </div>
 
           <div className="table-wrap">
             <table className="data-table" style={{ minWidth: '640px' }}>
@@ -425,23 +439,15 @@ export function AuthTokens({ sources, onChanged }: AuthTokensProps) {
           </div>
         </div>
 
-        {/* Right: Sticky Create / Edit Form */}
-        <div className="card sticky-panel">
-          <div className="card-header">
-            <div>
-              <h3 className="card-title">{editingToken ? `Edit "${editingToken.name}"` : 'New Auth Token'}</h3>
-              <p className="card-subtitle">
-                {editingToken ? 'Update source assignments or status' : 'Assign to one or multiple sources'}
-              </p>
-            </div>
-            {editingToken && (
-              <button type="button" className="btn btn-ghost btn-xs" onClick={resetForm}>
-                <XIcon size={12} /> Cancel
-              </button>
-            )}
-          </div>
-
-          <form onSubmit={handleSubmit} className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+      {/* On-Demand Create / Edit Drawer */}
+      <SideDrawer
+        open={drawerOpen}
+        onClose={resetForm}
+        title={editingToken ? `Edit "${editingToken.name}"` : 'New Auth Token'}
+        subtitle={editingToken ? 'Update source assignments or status' : 'Assign to one or multiple sources'}
+        width="540px"
+      >
+        <form onSubmit={handleSubmit} className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px', padding: '20px 22px' }}>
             <div className="field">
               <label htmlFor="tok-name" className="field-label">Token Name</label>
               <input
@@ -569,19 +575,16 @@ export function AuthTokens({ sources, onChanged }: AuthTokensProps) {
               Enabled
             </label>
 
-            <div style={{ display: 'flex', gap: '8px', paddingTop: '4px' }}>
+            <div style={{ display: 'flex', gap: '8px', paddingTop: '8px' }}>
               <button type="submit" className="btn btn-primary" style={{ flex: 1 }} disabled={saving}>
                 {saving ? 'Saving...' : editingToken ? 'Save Changes' : 'Create Token'}
               </button>
-              {editingToken && (
-                <button type="button" className="btn btn-secondary" onClick={resetForm} disabled={saving}>
-                  Cancel
-                </button>
-              )}
+              <button type="button" className="btn btn-secondary" onClick={resetForm} disabled={saving}>
+                Cancel
+              </button>
             </div>
           </form>
-        </div>
-      </div>
+      </SideDrawer>
     </div>
   );
 }

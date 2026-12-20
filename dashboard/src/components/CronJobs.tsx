@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../api/client.ts';
 import { CodeEditor } from './CodeEditor.tsx';
 import { HelpTooltip } from './HelpTooltip.tsx';
+import { SideDrawer } from './SideDrawer.tsx';
 import { ClockIcon, EditIcon, PlayIcon, TrashIcon, XIcon } from './Icons.tsx';
 
 interface CronJobsProps {
@@ -23,7 +24,8 @@ export function CronJobs({ sources }: CronJobsProps) {
   const [historyJob, setHistoryJob] = useState<any | null>(null);
   const [runs, setRuns] = useState<any[]>([]);
 
-  // Form
+  // Form (shared between Create and Edit inside SideDrawer)
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingJob, setEditingJob] = useState<any | null>(null);
   const [name, setName] = useState('');
   const [schedule, setSchedule] = useState('*/5 * * * *');
@@ -85,6 +87,13 @@ export function CronJobs({ sources }: CronJobsProps) {
     setPayloadStr('');
     setSqlQuery('');
     setEnabled(true);
+    setDrawerOpen(false);
+  };
+
+  const openNew = () => {
+    resetForm();
+    setDrawerOpen(true);
+    setFeedback(null);
   };
 
   const startEdit = (job: any) => {
@@ -99,6 +108,7 @@ export function CronJobs({ sources }: CronJobsProps) {
     setPayloadStr(job.payload || '');
     setSqlQuery(job.sql_query || '');
     setEnabled(Boolean(job.enabled));
+    setDrawerOpen(true);
     setFeedback(null);
   };
 
@@ -215,17 +225,21 @@ export function CronJobs({ sources }: CronJobsProps) {
         </div>
       )}
 
-      <div className="split-layout">
-        {/* Left: Jobs List + History */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', minWidth: 0 }}>
-          <div className="card">
-            <div className="card-header">
-              <div>
-                <h2 className="card-title">Scheduled Cron Jobs</h2>
-                <p className="card-subtitle">Run HTTP calls, internal webhooks, or PostgreSQL scripts on a UTC cron schedule</p>
-              </div>
-              <span className="badge badge-neutral mono">{jobs.length}</span>
+      {/* Full-width Jobs List + History */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', minWidth: 0 }}>
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">Scheduled Cron Jobs</h2>
+              <p className="card-subtitle">Run HTTP calls, internal webhooks, or PostgreSQL scripts on a UTC cron schedule</p>
             </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <span className="badge badge-neutral mono">{jobs.length}</span>
+              <button type="button" className="btn btn-primary btn-xs" onClick={openNew}>
+                + New Cron Job
+              </button>
+            </div>
+          </div>
 
             <div className="table-wrap">
               <table className="data-table" style={{ minWidth: '640px' }}>
@@ -358,21 +372,15 @@ export function CronJobs({ sources }: CronJobsProps) {
           )}
         </div>
 
-        {/* Right: Sticky Create / Edit Panel */}
-        <div className="card sticky-panel">
-          <div className="card-header">
-            <div>
-              <h3 className="card-title">{editingJob ? `Edit "${editingJob.name}"` : 'New Cron Job'}</h3>
-              <p className="card-subtitle">Standard 5-field UTC cron syntax</p>
-            </div>
-            {editingJob && (
-              <button type="button" className="btn btn-ghost btn-xs" onClick={resetForm}>
-                <XIcon size={12} /> Cancel
-              </button>
-            )}
-          </div>
-
-          <form onSubmit={handleSubmit} className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+      {/* On-Demand Create / Edit Drawer */}
+      <SideDrawer
+        open={drawerOpen}
+        onClose={resetForm}
+        title={editingJob ? `Edit "${editingJob.name}"` : 'New Cron Job'}
+        subtitle="Standard 5-field UTC cron syntax"
+        width="640px"
+      >
+        <form onSubmit={handleSubmit} className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '20px 22px' }}>
             <div className="field">
               <label htmlFor="cron-name" className="field-label">Job Name</label>
               <input id="cron-name" type="text" className="input" placeholder="daily-rollup" value={name} onChange={(e) => setName(e.target.value)} required />
@@ -508,17 +516,14 @@ export function CronJobs({ sources }: CronJobsProps) {
               Enabled
             </label>
 
-            <div style={{ display: 'flex', gap: '8px', paddingTop: '4px' }}>
+            <div style={{ display: 'flex', gap: '8px', paddingTop: '8px' }}>
               <button type="submit" className="btn btn-primary" style={{ flex: 1 }} disabled={saving || Boolean(scheduleError)}>
                 {saving ? 'Saving...' : editingJob ? 'Save Changes' : 'Create Cron Job'}
               </button>
-              {editingJob && (
-                <button type="button" className="btn btn-secondary" onClick={resetForm}>Cancel</button>
-              )}
+              <button type="button" className="btn btn-secondary" onClick={resetForm}>Cancel</button>
             </div>
           </form>
-        </div>
-      </div>
+      </SideDrawer>
     </div>
   );
 }
