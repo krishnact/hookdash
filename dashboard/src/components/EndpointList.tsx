@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { api } from '../api/client.ts';
 import { copyToClipboard } from '../utils/clipboard.ts';
+import { downloadJsonFile, todayDateTag } from '../utils/download.ts';
 import { CodeEditor } from './CodeEditor.tsx';
 import { TransformEditor } from './TransformEditor.tsx';
 import {
@@ -57,6 +58,38 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [testingEndpointId, setTestingEndpointId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleExportEndpoints = async () => {
+    try {
+      setFeedback(null);
+      const data = await api.exportEndpoints();
+      const filename = `hookdash-endpoints-${todayDateTag()}.json`;
+      downloadJsonFile(data, filename);
+      setFeedback({ type: 'success', message: `Exported ${data.endpoints?.length ?? 0} endpoint(s) to ${filename}.` });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: `Export failed: ${err.message}` });
+    }
+  };
+
+  const handleImportEndpointsFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      setFeedback(null);
+      const parsed = JSON.parse(await file.text());
+      const res = await api.importEndpoints(parsed);
+      await fetchEndpoints();
+      const errNote = res.errors?.length ? ` (${res.errors.length} error(s): ${res.errors.slice(0, 2).join('; ')})` : '';
+      setFeedback({
+        type: res.skipped > 0 && res.created === 0 && res.updated === 0 ? 'error' : 'success',
+        message: `Imported endpoints: ${res.created} created, ${res.updated} updated, ${res.skipped} skipped${errNote}.`,
+      });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: `Import failed: ${err.message}` });
+    }
+  };
 
   const handleCopyUrl = async (id: string, text: string) => {
     const ok = await copyToClipboard(text);
@@ -365,7 +398,28 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
               <h2 className="card-title">Forwarding Endpoints</h2>
               <p className="card-subtitle">Destinations receiving verified webhook deliveries</p>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <input
+                ref={importInputRef}
+                type="file"
+                accept="application/json,.json"
+                style={{ display: 'none' }}
+                onChange={handleImportEndpointsFile}
+              />
+              <button
+                type="button"
+                className="btn btn-secondary btn-xs"
+                onClick={handleExportEndpoints}
+              >
+                Export
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-xs"
+                onClick={() => importInputRef.current?.click()}
+              >
+                Import
+              </button>
               {rateLimiterStatus && (
                 <span
                   className={`badge ${

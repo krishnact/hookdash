@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { api } from '../api/client.ts';
 import { copyToClipboard } from '../utils/clipboard.ts';
+import { downloadJsonFile, todayDateTag } from '../utils/download.ts';
 import {
   CheckIcon,
   CopyIcon,
@@ -75,6 +76,39 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string; webhookUrl?: string } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleExportSources = async () => {
+    try {
+      setFeedback(null);
+      const data = await api.exportSources(false);
+      const filename = `hookdash-sources-${todayDateTag()}.json`;
+      downloadJsonFile(data, filename);
+      setFeedback({ type: 'success', message: `Exported ${data.sources?.length ?? 0} source(s) to ${filename} (signing secrets omitted).` });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: `Export failed: ${err.message}` });
+    }
+  };
+
+  const handleImportSourcesFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      setFeedback(null);
+      const parsed = JSON.parse(await file.text());
+      const res = await api.importSources(parsed);
+      await fetchSources();
+      onSourcesChange();
+      const errNote = res.errors?.length ? ` (${res.errors.length} error(s): ${res.errors.slice(0, 2).join('; ')})` : '';
+      setFeedback({
+        type: res.skipped > 0 && res.created === 0 && res.updated === 0 ? 'error' : 'success',
+        message: `Imported sources: ${res.created} created, ${res.updated} updated, ${res.skipped} skipped${errNote}.`,
+      });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: `Import failed: ${err.message}` });
+    }
+  };
 
   // Form State (shared between Create and Edit)
   const [editingSource, setEditingSource] = useState<SourceItem | null>(null);
@@ -373,7 +407,28 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
               <h2 className="card-title">Configured Sources</h2>
               <p className="card-subtitle">Managed live in PostgreSQL 19 — no YAML editing or restart needed</p>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <input
+                ref={importInputRef}
+                type="file"
+                accept="application/json,.json"
+                style={{ display: 'none' }}
+                onChange={handleImportSourcesFile}
+              />
+              <button
+                type="button"
+                className="btn btn-secondary btn-xs"
+                onClick={handleExportSources}
+              >
+                Export
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-xs"
+                onClick={() => importInputRef.current?.click()}
+              >
+                Import
+              </button>
               {sources.every((s) => s.name !== 'example-orders' && s.name !== 'example-payments') && (
                 <button
                   type="button"

@@ -108,6 +108,189 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     return res.rows.map(serializeEndpoint);
   });
 
+  // GET /api/endpoints/export — download portable endpoints JSON (linked by source_name)
+  fastify.get('/export', async (_request, reply) => {
+    const res = await db.query(`
+      SELECT e.*, s.name AS source_name
+      FROM endpoints e
+      LEFT JOIN sources s ON e.source_id = s.id
+      ORDER BY e.url ASC
+    `);
+    const endpoints = res.rows.map((ep: any) => ({
+      url: ep.url,
+      source_name: ep.source_name ?? null,
+      event_filter: ep.event_filter ? JSON.parse(ep.event_filter) : null,
+      headers: ep.headers ? JSON.parse(ep.headers) : null,
+      timeout_ms: ep.timeout_ms,
+      max_retries: ep.max_retries,
+      rate_limit_count: ep.rate_limit_count ?? null,
+      rate_limit_window_sec: ep.rate_limit_window_sec ?? null,
+      max_in_flight: ep.max_in_flight ?? null,
+      drain_policy: ep.drain_policy ?? 'fifo',
+      batch_size: ep.batch_size ?? null,
+      batch_window_ms: ep.batch_window_ms ?? null,
+      transform_script: ep.transform_script ?? null,
+      active: Number(ep.active) === 1,
+    }));
+
+    const dateTag = new Date().toISOString().slice(0, 10);
+    return reply
+      .header('Content-Type', 'application/json; charset=utf-8')
+      .header('Content-Disposition', `attachment; filename="hookdash-endpoints-${dateTag}.json"`)
+      .send({
+        format: 'hookdash-endpoints',
+        version: 1,
+        exported_at: new Date().toISOString(),
+        endpoints,
+      });
+  });
+
+  // POST /api/endpoints/import — idempotent upsert by (url, source_id)
+  fastify.post('/import', async (request, reply) => {
+    const raw = request.body as any;
+    const list: unknown[] = Array.isArray(raw)
+      ? raw
+      : Array.isArray(raw?.endpoints)
+        ? raw.endpoints
+        : [];
+    if (list.length === 0) {
+      return reply.status(400).send({ error: 'No endpoints found in import payload. Expected { endpoints: [...] }.' });
+    }
+
+    const defaults = await getDeliverySettings(db, fastify.hookdashConfig?.delivery);
+    const sourcesRes = await db.query<{ id: string; name: string }>('SELECT id, name FROM sources');
+    const sourceByName = new Map(sourcesRes.rows.map((s) => [s.name, s.id]));
+
+    let created = 0;
+    let updated = 0;
+    let skipped = 0;
+    const errors: string[] = [];
+
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i] as any;
+      if (!item || typeof item.url !== 'string' || !item.url.trim()) {
+        skipped++;
+        errors.push(`Item #${i + 1}: url is required.`);
+        continue;
+      }
+
+      const rateLimit = parseRateLimit(item.rate_limit_count, item.rate_limit_window_sec);
+      if (!rateLimit.ok) {
+        skipped++;
+        errors.push(`Item #${i + 1}: ${rateLimit.error}`);
+        continue;
+      }
+      const maxInFlight = parseMaxInFlight(item.max_in_flight);
+      if (!maxInFlight.ok) {
+        skipped++;
+        errors.push(`Item #${i + 1}: ${maxInFlight.error}`);
+        continue;
+      }
+      const drainPolicy = parseDrainPolicy(item.drain_policy);
+      if (!drainPolicy.ok) {
+        skipped++;
+        errors.push(`Item #${i + 1}: ${drainPolicy.error}`);
+        continue;
+      }
+      const batch = parseBatchConfig(item.batch_size, item.batch_window_ms);
+      if (!batch.ok) {
+        skipped++;
+        errors.push(`Item #${i + 1}: ${batch.error}`);
+        continue;
+      }
+      if (typeof item.transform_script === 'string' && item.transform_script.trim()) {
+        const syntaxErr = validateTransformScript(item.transform_script);
+        if (syntaxErr) {
+          skipped++;
+          errors.push(`Item #${i + 1}: ${syntaxErr}`);
+          continue;
+        }
+      }
+
+      let resolvedSourceId: string | null = null;
+      if (item.source_name) {
+        resolvedSourceId = sourceByName.get(String(item.source_name)) ?? null;
+        if (!resolvedSourceId) {
+          skipped++;
+          errors.push(`Item #${i + 1}: source "${item.source_name}" not found (import sources first).`);
+          continue;
+        }
+      } else if (item.source_id) {
+        resolvedSourceId = String(item.source_id);
+      }
+
+      const existing = await db.query<{ id: string }>(
+        resolvedSourceId
+          ? 'SELECT id FROM endpoints WHERE url = $1 AND source_id = $2'
+          : 'SELECT id FROM endpoints WHERE url = $1 AND source_id IS NULL',
+        resolvedSourceId ? [item.url.trim(), resolvedSourceId] : [item.url.trim()],
+      );
+
+      const eventFilter = item.event_filter ? JSON.stringify(item.event_filter) : null;
+      const customHeaders = item.headers ? JSON.stringify(item.headers) : null;
+      const transformScript =
+        typeof item.transform_script === 'string' && item.transform_script.trim()
+          ? item.transform_script
+          : null;
+      const activeInt = item.active === false ? 0 : 1;
+
+      if (existing.rows[0]) {
+        await db.query(
+          `UPDATE endpoints
+           SET event_filter = $1, headers = $2, timeout_ms = $3, max_retries = $4,
+               rate_limit_count = $5, rate_limit_window_sec = $6, max_in_flight = $7,
+               drain_policy = $8, batch_size = $9, batch_window_ms = $10,
+               transform_script = $11, active = $12
+           WHERE id = $13`,
+          [
+            eventFilter,
+            customHeaders,
+            item.timeout_ms ?? defaults.default_timeout,
+            item.max_retries ?? defaults.default_max_retries,
+            rateLimit.count,
+            rateLimit.windowSec,
+            maxInFlight.value,
+            drainPolicy.value,
+            batch.size,
+            batch.windowMs,
+            transformScript,
+            activeInt,
+            existing.rows[0].id,
+          ],
+        );
+        updated++;
+      } else {
+        await db.query(
+          `INSERT INTO endpoints (
+             id, url, source_id, event_filter, headers, timeout_ms, max_retries,
+             rate_limit_count, rate_limit_window_sec, max_in_flight, drain_policy,
+             batch_size, batch_window_ms, transform_script, active
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+          [
+            `ep_${nanoid(12)}`,
+            item.url.trim(),
+            resolvedSourceId,
+            eventFilter,
+            customHeaders,
+            item.timeout_ms ?? defaults.default_timeout,
+            item.max_retries ?? defaults.default_max_retries,
+            rateLimit.count,
+            rateLimit.windowSec,
+            maxInFlight.value,
+            drainPolicy.value,
+            batch.size,
+            batch.windowMs,
+            transformScript,
+            activeInt,
+          ],
+        );
+        created++;
+      }
+    }
+
+    return { success: true, created, updated, skipped, errors };
+  });
+
   // POST /api/endpoints/transform/preview
   fastify.post('/transform/preview', async (request, reply) => {
     const body = (request.body ?? {}) as {

@@ -98,6 +98,104 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
     return res.rows.map(serializeSource);
   });
 
+  // GET /api/sources/export — download portable sources JSON
+  fastify.get('/export', async (request, reply) => {
+    const query = (request.query ?? {}) as { include_secrets?: string };
+    const includeSecrets = query.include_secrets === 'true';
+    const res = await db.query(
+      `SELECT name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active
+       FROM sources
+       ORDER BY name ASC`,
+    );
+    const sources = res.rows.map((r: any) => ({
+      name: r.name,
+      provider: r.provider,
+      ...(includeSecrets && r.signing_secret ? { signing_secret: r.signing_secret } : {}),
+      rate_limit_count: r.rate_limit_count ?? null,
+      rate_limit_window_sec: r.rate_limit_window_sec ?? null,
+      active: Number(r.active) === 1,
+    }));
+
+    const dateTag = new Date().toISOString().slice(0, 10);
+    return reply
+      .header('Content-Type', 'application/json; charset=utf-8')
+      .header('Content-Disposition', `attachment; filename="hookdash-sources-${dateTag}.json"`)
+      .send({
+        format: 'hookdash-sources',
+        version: 1,
+        exported_at: new Date().toISOString(),
+        includes_secrets: includeSecrets,
+        sources,
+      });
+  });
+
+  // POST /api/sources/import — idempotent upsert by source name
+  fastify.post('/import', async (request, reply) => {
+    const raw = request.body as any;
+    const list: unknown[] = Array.isArray(raw)
+      ? raw
+      : Array.isArray(raw?.sources)
+        ? raw.sources
+        : [];
+    if (list.length === 0) {
+      return reply.status(400).send({ error: 'No sources found in import payload. Expected { sources: [...] }.' });
+    }
+
+    let created = 0;
+    let updated = 0;
+    let skipped = 0;
+    const errors: string[] = [];
+
+    for (let i = 0; i < list.length; i++) {
+      const parsed = createSourceSchema.safeParse(list[i]);
+      if (!parsed.success) {
+        skipped++;
+        errors.push(`Item #${i + 1}: ${parsed.error.errors.map((e) => e.message).join('; ')}`);
+        continue;
+      }
+      const s = parsed.data;
+      const existing = await db.query<{ id: string; signing_secret: string | null }>(
+        'SELECT id, signing_secret FROM sources WHERE name = $1',
+        [s.name],
+      );
+      if (existing.rows[0]) {
+        const nextSecret =
+          s.signing_secret !== undefined ? (s.signing_secret || null) : existing.rows[0].signing_secret;
+        await db.query(
+          `UPDATE sources
+           SET provider = $1, signing_secret = $2, rate_limit_count = $3, rate_limit_window_sec = $4, active = $5
+           WHERE id = $6`,
+          [
+            s.provider,
+            nextSecret,
+            s.rate_limit_count ?? null,
+            s.rate_limit_window_sec ?? null,
+            s.active === false ? 0 : 1,
+            existing.rows[0].id,
+          ],
+        );
+        updated++;
+      } else {
+        await db.query(
+          `INSERT INTO sources (id, name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [
+            `src_${nanoid(12)}`,
+            s.name,
+            s.provider,
+            s.signing_secret || null,
+            s.rate_limit_count ?? null,
+            s.rate_limit_window_sec ?? null,
+            s.active === false ? 0 : 1,
+          ],
+        );
+        created++;
+      }
+    }
+
+    return { success: true, created, updated, skipped, errors };
+  });
+
   // GET /api/sources/:id
   fastify.get('/:id', async (request, reply) => {
     const { id } = request.params as { id: string };
