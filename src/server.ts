@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import type { HookdashConfig } from './types/index.js';
 import { getDatabase, seedFromConfig } from './db/connection.js';
 import { loadAuthConfig, createAuthHook } from './auth.js';
+import { EndpointRateLimiter } from './delivery/rate-limiter.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -42,9 +43,15 @@ export async function createServer(config: HookdashConfig) {
   const db = getDatabase(config);
   seedFromConfig(config);
 
-  // Make config and db accessible via decorators
+  // Make config, db, and rateLimiter accessible via decorators
+  const rateLimiter = new EndpointRateLimiter(config.redis);
   app.decorate('hookdashConfig', config);
   app.decorate('db', db);
+  app.decorate('rateLimiter', rateLimiter);
+
+  app.addHook('onClose', async () => {
+    await rateLimiter.close();
+  });
 
   // ─── Web UI Authentication ────────────────────────────
   const authConfig = loadAuthConfig();
@@ -122,5 +129,6 @@ declare module 'fastify' {
   interface FastifyInstance {
     hookdashConfig: HookdashConfig;
     db: import('better-sqlite3').Database;
+    rateLimiter: EndpointRateLimiter;
   }
 }

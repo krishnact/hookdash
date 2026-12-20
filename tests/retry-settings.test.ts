@@ -19,6 +19,7 @@ describe('Retry Strategy & Settings API (/api/settings/retry)', () => {
       database: { path: join(tmpDir, 'test.db') },
       delivery: {
         poll_interval: 1000,
+        concurrency: 10,
         default_timeout: 30000,
         default_max_retries: 8,
         retry_base_delay_ms: 1000,
@@ -28,6 +29,7 @@ describe('Retry Strategy & Settings API (/api/settings/retry)', () => {
         circuit_failure_threshold: 5,
         circuit_cooldown_ms: 60000,
       },
+      redis: { key_prefix: 'hookdash:rl:test' },
       sources: [],
     };
     app = await createServer(config);

@@ -3,6 +3,7 @@ import { api } from '../api/client.ts';
 
 interface DeliverySettings {
   poll_interval: number;
+  concurrency: number;
   default_timeout: number;
   default_max_retries: number;
   retry_base_delay_ms: number;
@@ -358,6 +359,25 @@ export function RetrySettings() {
               />
               <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
                 {formatDuration(form.poll_interval)} between queue polls · Default: {defaults?.poll_interval}ms
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <label htmlFor="worker-concurrency" style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
+                Parallel Concurrency
+              </label>
+              <input
+                id="worker-concurrency"
+                type="number"
+                className="input"
+                min={1}
+                max={100}
+                value={form.concurrency}
+                onChange={(e) => updateField('concurrency', e.target.value)}
+                required
+              />
+              <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                Max in-flight deliveries (1 = sequential) · Default: {defaults?.concurrency}
               </span>
             </div>
 

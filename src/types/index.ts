@@ -20,6 +20,8 @@ export interface Endpoint {
   headers: string | null;         // JSON object of custom headers
   timeout_ms: number;
   max_retries: number;
+  rate_limit_count: number | null;
+  rate_limit_window_sec: number | null;
   active: number;
   circuit_state: CircuitState;
   circuit_failure_count: number;
@@ -89,12 +91,23 @@ export interface SourceConfig {
   endpoints: EndpointConfig[];
 }
 
+export interface RateLimitConfig {
+  count: number;
+  window_sec: number;
+}
+
 export interface EndpointConfig {
   url: string;
   events?: string[];
   headers?: Record<string, string>;
   timeout_ms?: number;
   max_retries?: number;
+  rate_limit?: RateLimitConfig;
+}
+
+export interface RedisConfig {
+  url?: string;
+  key_prefix: string;
 }
 
 export interface ServerConfig {
@@ -108,6 +121,7 @@ export interface DatabaseConfig {
 
 export interface DeliveryConfig {
   poll_interval: number;
+  concurrency: number;
   default_timeout: number;
   default_max_retries: number;
   retry_base_delay_ms: number;
@@ -122,6 +136,7 @@ export interface HookdashConfig {
   server: ServerConfig;
   database: DatabaseConfig;
   delivery: DeliveryConfig;
+  redis: RedisConfig;
   sources: SourceConfig[];
 }
 

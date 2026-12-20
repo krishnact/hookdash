@@ -118,6 +118,7 @@ database:
 
 delivery:
   poll_interval: 1000            # ms between delivery polls
+  concurrency: 10                # max parallel in-flight deliveries (1 = sequential)
   default_timeout: 30000         # ms per delivery attempt
   default_max_retries: 8         # retries before dead letter
   retry_base_delay_ms: 1000      # exponential backoff base delay (ms)
@@ -127,6 +128,12 @@ delivery:
   circuit_failure_threshold: 5   # consecutive failures to open circuit
   circuit_cooldown_ms: 60000     # open circuit cooldown (ms)
 
+# Optional Redis for distributed per-endpoint rate limiting
+# (or set REDIS_URL env var; falls back to in-memory when omitted)
+redis:
+  url: ${REDIS_URL}
+  key_prefix: hookdash:rl
+
 sources:
   # Stripe
   - name: stripe
@@ -135,6 +142,9 @@ sources:
     endpoints:
       - url: http://localhost:3000/api/webhooks/stripe
         events: ["payment_intent.*", "charge.*"]
+        rate_limit:
+          count: 5              # max deliveries per window
+          window_sec: 60        # window duration in seconds
 
   # GitHub
   - name: github
@@ -228,11 +238,27 @@ All API endpoints are available at `/api/`.
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `GET` | `/api/endpoints` | List endpoints |
-| `POST` | `/api/endpoints` | Create endpoint |
-| `PUT` | `/api/endpoints/:id` | Update endpoint |
+| `GET` | `/api/endpoints` | List endpoints (includes `rate_limit_count`, `rate_limit_window_sec`) |
+| `POST` | `/api/endpoints` | Create endpoint (optional `rate_limit_count` & `rate_limit_window_sec`) |
+| `PUT` | `/api/endpoints/:id` | Update endpoint (omitted fields are preserved) |
 | `DELETE` | `/api/endpoints/:id` | Delete endpoint |
 | `POST` | `/api/endpoints/:id/test` | Test endpoint connectivity |
+
+**Rate limit fields for `POST /api/endpoints` and `PUT /api/endpoints/:id`:**
+
+| Field | Type | Description |
+|---|---|---|
+| `rate_limit_count` | number \| null | Max deliveries per window (`1–100000`). Must be paired with `rate_limit_window_sec`. |
+| `rate_limit_window_sec` | number \| null | Window duration in seconds (`1–86400`). Set both to `null` (or omit) for unlimited. |
+
+### Rate Limiting
+
+Deliveries are processed **in parallel** using a bounded in-flight worker pool (`delivery.concurrency`, default `10`; set to `1` for sequential delivery). Slow or timing-out endpoints only occupy their own slot(s) and do not block other deliveries in the queue. Each endpoint can optionally specify a rate limit (for example, `5` messages per `60` seconds) backed by **Redis** via `ioredis` and `rate-limiter-flexible`:
+
+- When `redis.url` or `REDIS_URL` is configured, rate limit counters are stored atomically in Redis so limits work consistently across restarts and multiple instances.
+- When Redis is not configured or temporarily unreachable, hookdash automatically falls back to `RateLimiterMemory` (`insuranceLimiter`).
+- Deliveries exceeding an endpoint's rate limit remain queued (`pending` / `retrying`) with a deferred `next_retry_at` timestamp — they do **not** consume retry attempts or trip the circuit breaker.
+- `GET /api/health` reports the live rate limiter state under `rate_limiter` (`backend`, `redis_configured`, `redis_connected`, `key_prefix`).
 
 ### Settings
 

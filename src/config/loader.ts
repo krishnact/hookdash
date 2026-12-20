@@ -95,6 +95,12 @@ export function loadConfig(options: {
     rawConfig.database = { ...(rawConfig.database as object || {}), path: options.dbPath };
   }
 
+  // Environment fallback for REDIS_URL when not set in YAML
+  const redisObj = (rawConfig.redis as Record<string, unknown> | undefined) ?? {};
+  if (!redisObj.url && process.env.REDIS_URL && process.env.REDIS_URL.trim().length > 0) {
+    rawConfig.redis = { ...redisObj, url: process.env.REDIS_URL.trim() };
+  }
+
   // Validate
   const result = configSchema.safeParse(rawConfig);
   if (!result.success) {

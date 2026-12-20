@@ -17,7 +17,19 @@ describe('Sources API (/api/sources)', () => {
     const config: HookdashConfig = {
       server: { port: 0, host: '127.0.0.1' },
       database: { path: join(tmpDir, 'test.db') },
-      delivery: { poll_interval: 1000, default_timeout: 5000, default_max_retries: 3 },
+      delivery: {
+        poll_interval: 1000,
+        concurrency: 10,
+        default_timeout: 5000,
+        default_max_retries: 3,
+        retry_base_delay_ms: 1000,
+        retry_max_delay_ms: 3600000,
+        retry_jitter_factor: 0.25,
+        retry_backoff_multiplier: 2,
+        circuit_failure_threshold: 5,
+        circuit_cooldown_ms: 60000,
+      },
+      redis: { key_prefix: 'hookdash:rl:test' },
       sources: [],
     };
     app = await createServer(config);

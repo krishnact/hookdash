@@ -2,6 +2,47 @@ import type { FastifyPluginAsync } from 'fastify';
 import { nanoid } from 'nanoid';
 import { getDeliverySettings } from '../delivery/settings.js';
 
+function parseRateLimit(
+  rawCount: unknown,
+  rawWindow: unknown,
+): { ok: true; count: number | null; windowSec: number | null } | { ok: false; error: string } {
+  const hasCount = rawCount !== undefined && rawCount !== null && rawCount !== '';
+  const hasWindow = rawWindow !== undefined && rawWindow !== null && rawWindow !== '';
+
+  if (!hasCount && !hasWindow) {
+    return { ok: true, count: null, windowSec: null };
+  }
+
+  if (hasCount !== hasWindow) {
+    return {
+      ok: false,
+      error: 'Both rate_limit_count and rate_limit_window_sec must be provided together (or both omitted/null).',
+    };
+  }
+
+  const count = Number(rawCount);
+  const windowSec = Number(rawWindow);
+
+  if (!Number.isInteger(count) || count < 1 || count > 100000) {
+    return { ok: false, error: 'rate_limit_count must be an integer between 1 and 100000.' };
+  }
+  if (!Number.isInteger(windowSec) || windowSec < 1 || windowSec > 86400) {
+    return { ok: false, error: 'rate_limit_window_sec must be an integer between 1 and 86400.' };
+  }
+
+  return { ok: true, count, windowSec };
+}
+
+function serializeEndpoint(ep: any) {
+  return {
+    ...ep,
+    event_filter: ep.event_filter ? JSON.parse(ep.event_filter) : null,
+    headers: ep.headers ? JSON.parse(ep.headers) : null,
+    rate_limit_count: ep.rate_limit_count ?? null,
+    rate_limit_window_sec: ep.rate_limit_window_sec ?? null,
+  };
+}
+
 export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
   const { db } = fastify;
 
@@ -14,31 +55,32 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       ORDER BY e.created_at DESC
     `).all();
 
-    return endpoints.map((ep: any) => ({
-      ...ep,
-      event_filter: ep.event_filter ? JSON.parse(ep.event_filter) : null,
-      headers: ep.headers ? JSON.parse(ep.headers) : null,
-    }));
+    return endpoints.map(serializeEndpoint);
   });
 
   // POST /api/endpoints
   fastify.post('/', async (request, reply) => {
-    const body = request.body as any;
+    const body = (request.body ?? {}) as any;
 
     if (!body.url) {
       return reply.status(400).send({ error: 'url is required' });
     }
 
+    const rateLimit = parseRateLimit(body.rate_limit_count, body.rate_limit_window_sec);
+    if (!rateLimit.ok) {
+      return reply.status(400).send({ error: rateLimit.error });
+    }
+
     const id = `ep_${nanoid(12)}`;
     const eventFilter = body.event_filter ? JSON.stringify(body.event_filter) : null;
     const customHeaders = body.headers ? JSON.stringify(body.headers) : null;
-
     const defaults = getDeliverySettings(db, fastify.hookdashConfig?.delivery);
 
     db.prepare(`
       INSERT INTO endpoints (
-        id, url, source_id, event_filter, headers, timeout_ms, max_retries, active
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        id, url, source_id, event_filter, headers, timeout_ms, max_retries,
+        rate_limit_count, rate_limit_window_sec, active
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       body.url,
@@ -47,57 +89,92 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       customHeaders,
       body.timeout_ms ?? defaults.default_timeout,
       body.max_retries ?? defaults.default_max_retries,
+      rateLimit.count,
+      rateLimit.windowSec,
       body.active !== undefined ? (body.active ? 1 : 0) : 1
     );
 
-    const created = db.prepare('SELECT * FROM endpoints WHERE id = ?').get(id) as any;
-    return {
-      ...created,
-      event_filter: created.event_filter ? JSON.parse(created.event_filter) : null,
-      headers: created.headers ? JSON.parse(created.headers) : null,
-    };
+    const created = db.prepare(`
+      SELECT e.*, s.name as source_name, s.provider as source_provider
+      FROM endpoints e
+      LEFT JOIN sources s ON e.source_id = s.id
+      WHERE e.id = ?
+    `).get(id) as any;
+    return serializeEndpoint(created);
   });
 
   // PUT /api/endpoints/:id
   fastify.put('/:id', async (request, reply) => {
     const { id } = request.params as { id: string };
-    const body = request.body as any;
+    const body = (request.body ?? {}) as any;
 
-    const existing = db.prepare('SELECT id FROM endpoints WHERE id = ?').get(id);
+    const existing = db.prepare('SELECT * FROM endpoints WHERE id = ?').get(id) as any;
     if (!existing) {
       return reply.status(404).send({ error: 'Endpoint not found' });
     }
 
-    const eventFilter = body.event_filter ? JSON.stringify(body.event_filter) : null;
-    const customHeaders = body.headers ? JSON.stringify(body.headers) : null;
+    let nextRateLimitCount: number | null = existing.rate_limit_count ?? null;
+    let nextRateLimitWindow: number | null = existing.rate_limit_window_sec ?? null;
+
+    if ('rate_limit_count' in body || 'rate_limit_window_sec' in body) {
+      const rateLimit = parseRateLimit(body.rate_limit_count, body.rate_limit_window_sec);
+      if (!rateLimit.ok) {
+        return reply.status(400).send({ error: rateLimit.error });
+      }
+      nextRateLimitCount = rateLimit.count;
+      nextRateLimitWindow = rateLimit.windowSec;
+    }
+
+    const nextUrl = body.url !== undefined ? body.url : existing.url;
+    const nextSourceId = 'source_id' in body ? (body.source_id || null) : existing.source_id;
+    const nextEventFilter =
+      'event_filter' in body
+        ? body.event_filter
+          ? JSON.stringify(body.event_filter)
+          : null
+        : existing.event_filter;
+    const nextHeaders =
+      'headers' in body
+        ? body.headers
+          ? JSON.stringify(body.headers)
+          : null
+        : existing.headers;
+    const nextTimeout = body.timeout_ms !== undefined ? body.timeout_ms : existing.timeout_ms;
+    const nextMaxRetries = body.max_retries !== undefined ? body.max_retries : existing.max_retries;
+    const nextActive = body.active !== undefined ? (body.active ? 1 : 0) : existing.active;
 
     db.prepare(`
       UPDATE endpoints
-      SET url = COALESCE(?, url),
-          source_id = COALESCE(?, source_id),
+      SET url = ?,
+          source_id = ?,
           event_filter = ?,
           headers = ?,
-          timeout_ms = COALESCE(?, timeout_ms),
-          max_retries = COALESCE(?, max_retries),
-          active = COALESCE(?, active)
+          timeout_ms = ?,
+          max_retries = ?,
+          rate_limit_count = ?,
+          rate_limit_window_sec = ?,
+          active = ?
       WHERE id = ?
     `).run(
-      body.url,
-      body.source_id,
-      eventFilter,
-      customHeaders,
-      body.timeout_ms,
-      body.max_retries,
-      body.active !== undefined ? (body.active ? 1 : 0) : null,
+      nextUrl,
+      nextSourceId,
+      nextEventFilter,
+      nextHeaders,
+      nextTimeout,
+      nextMaxRetries,
+      nextRateLimitCount,
+      nextRateLimitWindow,
+      nextActive,
       id
     );
 
-    const updated = db.prepare('SELECT * FROM endpoints WHERE id = ?').get(id) as any;
-    return {
-      ...updated,
-      event_filter: updated.event_filter ? JSON.parse(updated.event_filter) : null,
-      headers: updated.headers ? JSON.parse(updated.headers) : null,
-    };
+    const updated = db.prepare(`
+      SELECT e.*, s.name as source_name, s.provider as source_provider
+      FROM endpoints e
+      LEFT JOIN sources s ON e.source_id = s.id
+      WHERE e.id = ?
+    `).get(id) as any;
+    return serializeEndpoint(updated);
   });
 
   // DELETE /api/endpoints/:id

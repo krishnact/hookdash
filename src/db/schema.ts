@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS endpoints (
   headers TEXT,
   timeout_ms INTEGER DEFAULT 30000,
   max_retries INTEGER DEFAULT 8,
+  rate_limit_count INTEGER,
+  rate_limit_window_sec INTEGER,
   active INTEGER DEFAULT 1,
   circuit_state TEXT DEFAULT 'closed',
   circuit_failure_count INTEGER DEFAULT 0,
@@ -78,4 +80,4 @@ CREATE TABLE IF NOT EXISTS schema_version (
 );
 `;
 
-export const CURRENT_SCHEMA_VERSION = 1;
+export const CURRENT_SCHEMA_VERSION = 2;

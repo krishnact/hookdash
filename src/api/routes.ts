@@ -22,6 +22,12 @@ export const apiRoutes: FastifyPluginAsync = async (fastify) => {
       version: '0.1.0',
       uptime: process.uptime(),
       timestamp: new Date().toISOString(),
+      rate_limiter: fastify.rateLimiter?.getStatus() ?? {
+        backend: 'memory',
+        redis_configured: false,
+        redis_connected: false,
+        key_prefix: 'hookdash:rl',
+      },
     };
   });
 };

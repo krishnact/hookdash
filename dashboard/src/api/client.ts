@@ -98,6 +98,7 @@ export const api = {
     request('/api/settings/retry', { method: 'PUT', body: JSON.stringify(data) }),
   resetRetrySettings: () => request('/api/settings/retry', { method: 'DELETE' }),
 
-  // Stats
+  // Stats & Health
   getStats: () => request('/api/stats'),
+  getHealth: () => request('/api/health'),
 };

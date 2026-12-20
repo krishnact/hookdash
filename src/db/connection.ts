@@ -66,15 +66,22 @@ function applySchema(database: Database.Database): void {
  */
 function runMigrations(
   database: Database.Database,
-  _fromVersion: number,
+  fromVersion: number,
   _toVersion: number
 ): void {
-  // v1 is the initial schema — no migrations needed yet.
-  // Future migrations go here:
-  //
-  // if (fromVersion < 2) {
-  //   database.exec(`ALTER TABLE events ADD COLUMN size_bytes INTEGER`);
-  // }
+  if (fromVersion < 2) {
+    const columns = database
+      .prepare('PRAGMA table_info(endpoints)')
+      .all() as { name: string }[];
+    const columnNames = new Set(columns.map((c) => c.name));
+
+    if (!columnNames.has('rate_limit_count')) {
+      database.exec('ALTER TABLE endpoints ADD COLUMN rate_limit_count INTEGER');
+    }
+    if (!columnNames.has('rate_limit_window_sec')) {
+      database.exec('ALTER TABLE endpoints ADD COLUMN rate_limit_window_sec INTEGER');
+    }
+  }
 }
 
 /**
@@ -105,8 +112,8 @@ export function seedFromConfig(config: HookdashConfig): void {
   const getSource = database.prepare('SELECT id FROM sources WHERE name = ?');
 
   const upsertEndpoint = database.prepare(`
-    INSERT INTO endpoints (id, url, source_id, event_filter, headers, timeout_ms, max_retries)
-    VALUES (lower(hex(randomblob(8))), ?, ?, ?, ?, ?, ?)
+    INSERT INTO endpoints (id, url, source_id, event_filter, headers, timeout_ms, max_retries, rate_limit_count, rate_limit_window_sec)
+    VALUES (lower(hex(randomblob(8))), ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT DO NOTHING
   `);
 
@@ -129,6 +136,8 @@ export function seedFromConfig(config: HookdashConfig): void {
             endpoint.headers ? JSON.stringify(endpoint.headers) : null,
             endpoint.timeout_ms ?? config.delivery.default_timeout,
             endpoint.max_retries ?? config.delivery.default_max_retries,
+            endpoint.rate_limit?.count ?? null,
+            endpoint.rate_limit?.window_sec ?? null,
           );
         }
       }

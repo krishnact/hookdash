@@ -3,12 +3,18 @@ import { z } from 'zod';
 export const SUPPORTED_PROVIDERS = ['stripe', 'github', 'twilio', 'shopify', 'generic'] as const;
 export const SOURCE_NAME_REGEX = /^[a-z0-9-]+$/;
 
+export const rateLimitSchema = z.object({
+  count: z.number().int().min(1).max(100000),
+  window_sec: z.number().int().min(1).max(86400),
+});
+
 const endpointConfigSchema = z.object({
   url: z.string().url(),
   events: z.array(z.string()).optional(),
   headers: z.record(z.string()).optional(),
   timeout_ms: z.number().int().positive().optional(),
   max_retries: z.number().int().min(0).max(50).optional(),
+  rate_limit: rateLimitSchema.optional(),
 });
 
 const sourceConfigSchema = z.object({
@@ -20,6 +26,7 @@ const sourceConfigSchema = z.object({
 
 export const deliverySettingsBaseSchema = z.object({
   poll_interval: z.number().int().min(100).max(60000).default(1000),
+  concurrency: z.number().int().min(1).max(100).default(10),
   default_timeout: z.number().int().min(1000).max(120000).default(30000),
   default_max_retries: z.number().int().min(0).max(50).default(8),
   retry_base_delay_ms: z.number().int().min(100).max(3600000).default(1000),
@@ -49,6 +56,11 @@ export const configSchema = z.object({
   }).default({}),
 
   delivery: deliverySettingsBaseSchema.default({}).pipe(deliverySettingsSchema),
+
+  redis: z.object({
+    url: z.string().min(1).optional(),
+    key_prefix: z.string().min(1).default('hookdash:rl'),
+  }).default({}),
 
   sources: z.array(sourceConfigSchema).default([]),
 });

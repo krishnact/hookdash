@@ -36,8 +36,8 @@ program
       // Create and start server
       const app = await createServer(config);
 
-      // Start delivery worker
-      const worker = new DeliveryWorker(config);
+      // Start delivery worker (reusing server's rate limiter / Redis connection)
+      const worker = new DeliveryWorker(config, app.rateLimiter);
       worker.start();
 
       // Graceful shutdown
@@ -99,9 +99,21 @@ database:
   path: ./hookdash.db
 
 delivery:
-  poll_interval: 1000        # ms between delivery polls
-  default_timeout: 30000     # ms per delivery attempt
-  default_max_retries: 8     # max retries before dead letter
+  poll_interval: 1000            # ms between delivery polls
+  concurrency: 10                # max parallel in-flight deliveries (1 = sequential)
+  default_timeout: 30000         # ms per delivery attempt
+  default_max_retries: 8         # max retries before dead letter
+  retry_base_delay_ms: 1000      # exponential backoff base delay (ms)
+  retry_max_delay_ms: 3600000    # max backoff delay cap (ms)
+  retry_jitter_factor: 0.25      # random jitter factor (0-1)
+  retry_backoff_multiplier: 2    # exponential backoff multiplier
+  circuit_failure_threshold: 5   # consecutive failures to open circuit
+  circuit_cooldown_ms: 60000     # open circuit cooldown (ms)
+
+# Optional Redis for distributed per-endpoint rate limiting (falls back to in-memory)
+# redis:
+#   url: \${REDIS_URL}
+#   key_prefix: hookdash:rl
 
 sources:
   # Stripe webhooks
@@ -111,6 +123,9 @@ sources:
   #   endpoints:
   #     - url: http://localhost:3000/api/webhooks/stripe
   #       events: ["payment_intent.*", "charge.*"]
+  #       rate_limit:
+  #         count: 5
+  #         window_sec: 60
 
   # GitHub webhooks
   # - name: github

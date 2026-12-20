@@ -5,6 +5,7 @@ import { getDatabase } from '../db/connection.js';
 import { CircuitBreaker } from './circuit-breaker.js';
 import { getNextRetryDelay, shouldRetry } from './retry.js';
 import { getDeliverySettings } from './settings.js';
+import { EndpointRateLimiter } from './rate-limiter.js';
 
 export const deliveryEvents = new EventEmitter();
 
@@ -14,9 +15,13 @@ export class DeliveryWorker {
   private intervalId: NodeJS.Timeout | null = null;
   private pollInterval: number;
   private circuitBreaker: CircuitBreaker;
-  private isProcessing = false;
+  private rateLimiter: EndpointRateLimiter;
+  private ownsRateLimiter: boolean;
+  private inFlightIds = new Set<string>();
+  private inFlightPromises = new Set<Promise<void>>();
+  private isScheduling = false;
 
-  constructor(config: HookdashConfig) {
+  constructor(config: HookdashConfig, rateLimiter?: EndpointRateLimiter) {
     this.db = getDatabase(config);
     this.configDefaults = config.delivery;
     const settings = getDeliverySettings(this.db, this.configDefaults);
@@ -25,13 +30,27 @@ export class DeliveryWorker {
       failureThreshold: settings.circuit_failure_threshold,
       cooldownMs: settings.circuit_cooldown_ms,
     });
+    if (rateLimiter) {
+      this.rateLimiter = rateLimiter;
+      this.ownsRateLimiter = false;
+    } else {
+      this.rateLimiter = new EndpointRateLimiter(config.redis);
+      this.ownsRateLimiter = true;
+    }
+  }
+
+  get inFlightCount(): number {
+    return this.inFlightIds.size;
   }
 
   start(): void {
     if (this.intervalId) return;
 
     this.schedulePoll(this.pollInterval);
-    console.log(`[hookdash-worker] Started queue worker (poll: ${this.pollInterval}ms)`);
+    const settings = getDeliverySettings(this.db, this.configDefaults);
+    console.log(
+      `[hookdash-worker] Started parallel queue worker (poll: ${this.pollInterval}ms, concurrency: ${settings.concurrency})`,
+    );
   }
 
   private schedulePoll(intervalMs: number): void {
@@ -39,9 +58,9 @@ export class DeliveryWorker {
       clearInterval(this.intervalId);
     }
     this.pollInterval = intervalMs;
-    this.intervalId = setInterval(async () => {
-      if (this.isProcessing) return;
-      this.isProcessing = true;
+    this.intervalId = setInterval(() => {
+      if (this.isScheduling) return;
+      this.isScheduling = true;
       try {
         const settings = getDeliverySettings(this.db, this.configDefaults);
         this.circuitBreaker.configure({
@@ -52,13 +71,22 @@ export class DeliveryWorker {
           this.schedulePoll(settings.poll_interval);
           console.log(`[hookdash-worker] Updated poll interval to ${settings.poll_interval}ms`);
         }
-        await this.processQueue(settings);
+        this.dispatchQueue(settings);
       } catch (err) {
         console.error('[hookdash-worker] Error processing queue:', err);
       } finally {
-        this.isProcessing = false;
+        this.isScheduling = false;
       }
     }, intervalMs);
+  }
+
+  /**
+   * Wait for all currently in-flight deliveries to finish.
+   */
+  async drain(): Promise<void> {
+    while (this.inFlightPromises.size > 0) {
+      await Promise.allSettled([...this.inFlightPromises]);
+    }
   }
 
   stop(): void {
@@ -67,34 +95,108 @@ export class DeliveryWorker {
       this.intervalId = null;
       console.log('[hookdash-worker] Stopped queue worker');
     }
+    if (this.ownsRateLimiter) {
+      void this.rateLimiter.close();
+    }
   }
 
-  private async processQueue(settings: DeliveryConfig): Promise<void> {
-    const now = new Date().toISOString();
+  /**
+   * Select due deliveries up to available concurrency slots and dispatch them in parallel.
+   * Slow endpoints only occupy their own slot(s) and do not block other deliveries.
+   */
+  dispatchQueue(settings: DeliveryConfig): number {
+    const availableSlots = Math.max(0, settings.concurrency - this.inFlightIds.size);
+    if (availableSlots === 0) return 0;
 
-    // Select pending and retrying deliveries that are due
+    const now = new Date().toISOString();
+    const activeIds = [...this.inFlightIds];
+    const exclusionClause =
+      activeIds.length > 0
+        ? `AND d.id NOT IN (${activeIds.map(() => '?').join(', ')})`
+        : '';
+
+    // Select pending and retrying deliveries that are due (respecting rate-limit deferrals)
     const dueDeliveries = this.db.prepare(`
       SELECT d.*, e.url as endpoint_url, e.headers as endpoint_headers, e.timeout_ms as endpoint_timeout,
-             e.max_retries as endpoint_max_retries, ev.body as event_body, ev.headers as event_headers,
+             e.max_retries as endpoint_max_retries,
+             e.rate_limit_count as endpoint_rate_limit_count,
+             e.rate_limit_window_sec as endpoint_rate_limit_window_sec,
+             ev.body as event_body, ev.headers as event_headers,
              ev.content_type as event_content_type
       FROM deliveries d
       JOIN endpoints e ON d.endpoint_id = e.id
       JOIN events ev ON d.event_id = ev.id
-      WHERE (d.status = 'pending' OR (d.status = 'retrying' AND d.next_retry_at <= ?))
-      LIMIT 10
-    `).all(now) as any[];
+      WHERE (
+        (d.status = 'pending' AND (d.next_retry_at IS NULL OR d.next_retry_at <= ?))
+        OR (d.status = 'retrying' AND d.next_retry_at <= ?)
+      )
+      ${exclusionClause}
+      ORDER BY COALESCE(d.next_retry_at, d.created_at) ASC, d.created_at ASC
+      LIMIT ?
+    `).all(now, now, ...activeIds, availableSlots) as any[];
 
-    if (dueDeliveries.length === 0) return;
+    if (dueDeliveries.length === 0) return 0;
 
+    let dispatched = 0;
     for (const d of dueDeliveries) {
-      // 1. Check Circuit Breaker
-      if (!this.circuitBreaker.canDeliver(d.endpoint_id)) {
-        // Skip for now, check next time
-        continue;
-      }
+      // Reserve slot synchronously so no other poll tick picks up the same delivery
+      this.inFlightIds.add(d.id);
+      dispatched++;
 
-      await this.deliver(d, settings);
+      const task = this.processDelivery(d, settings)
+        .catch((err) => {
+          console.error(`[hookdash-worker] Delivery error for ${d.id}:`, err);
+        })
+        .finally(() => {
+          this.inFlightIds.delete(d.id);
+          this.inFlightPromises.delete(task);
+        });
+
+      this.inFlightPromises.add(task);
     }
+
+    return dispatched;
+  }
+
+  private async processDelivery(d: any, settings: DeliveryConfig): Promise<void> {
+    // 1. Check Circuit Breaker before consuming a rate-limit token
+    if (!this.circuitBreaker.canDeliver(d.endpoint_id)) {
+      return;
+    }
+
+    // 2. Check per-endpoint rate limit (Redis-backed with in-memory fallback)
+    const limitResult = await this.rateLimiter.consume(
+      d.endpoint_id,
+      d.endpoint_rate_limit_count,
+      d.endpoint_rate_limit_window_sec,
+    );
+
+    if (!limitResult.allowed) {
+      const nextRetryAt = new Date(Date.now() + limitResult.retryAfterMs).toISOString();
+      const message = `Rate limited (${d.endpoint_rate_limit_count} per ${d.endpoint_rate_limit_window_sec}s); deferred`;
+      this.db.prepare(`
+        UPDATE deliveries
+        SET next_retry_at = ?,
+            last_error = ?
+        WHERE id = ?
+      `).run(nextRetryAt, message, d.id);
+
+      deliveryEvents.emit('delivery:update', {
+        id: d.id,
+        event_id: d.event_id,
+        endpoint_id: d.endpoint_id,
+        endpoint_url: d.endpoint_url,
+        status: d.status,
+        attempts: d.attempts,
+        next_retry_at: nextRetryAt,
+        last_status_code: d.last_status_code,
+        last_error: message,
+        completed_at: d.completed_at,
+      });
+      return;
+    }
+
+    await this.deliver(d, settings);
   }
 
   private async deliver(d: any, settings: DeliveryConfig): Promise<void> {
