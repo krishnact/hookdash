@@ -26,7 +26,7 @@ const sourceConfigSchema = z.object({
 
 export const deliverySettingsBaseSchema = z.object({
   poll_interval: z.number().int().min(100).max(60000).default(1000),
-  concurrency: z.number().int().min(1).max(100).default(10),
+  concurrency: z.number().int().min(1).max(500).default(25),
   default_timeout: z.number().int().min(1000).max(120000).default(30000),
   default_max_retries: z.number().int().min(0).max(50).default(8),
   retry_base_delay_ms: z.number().int().min(100).max(3600000).default(1000),

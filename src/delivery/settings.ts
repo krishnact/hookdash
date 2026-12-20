@@ -1,12 +1,14 @@
+import { EventEmitter } from 'node:events';
 import type { Database } from 'better-sqlite3';
 import { deliverySettingsSchema } from '../config/schema.js';
 import type { DeliveryConfig } from '../types/index.js';
 
 export const DELIVERY_SETTINGS_KEY = 'delivery_settings';
+export const settingsEvents = new EventEmitter();
 
 export const DEFAULT_DELIVERY_SETTINGS: DeliveryConfig = {
   poll_interval: 1000,
-  concurrency: 10,
+  concurrency: 25,
   default_timeout: 30000,
   default_max_retries: 8,
   retry_base_delay_ms: 1000,
@@ -105,7 +107,9 @@ export function saveDeliverySettings(
       updated_at = excluded.updated_at
   `).run(DELIVERY_SETTINGS_KEY, JSON.stringify(parsed));
 
-  return getDeliverySettingsState(db, configDefaults);
+  const state = getDeliverySettingsState(db, configDefaults);
+  settingsEvents.emit('settings:updated', state.settings);
+  return state;
 }
 
 export function resetDeliverySettings(
@@ -113,5 +117,7 @@ export function resetDeliverySettings(
   configDefaults?: Partial<DeliveryConfig>,
 ): DeliverySettingsState {
   db.prepare('DELETE FROM settings WHERE key = ?').run(DELIVERY_SETTINGS_KEY);
-  return getDeliverySettingsState(db, configDefaults);
+  const state = getDeliverySettingsState(db, configDefaults);
+  settingsEvents.emit('settings:updated', state.settings);
+  return state;
 }

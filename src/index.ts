@@ -99,8 +99,8 @@ database:
   path: ./hookdash.db
 
 delivery:
-  poll_interval: 1000            # ms between delivery polls
-  concurrency: 10                # max parallel in-flight deliveries (1 = sequential)
+  poll_interval: 1000            # fallback poll interval (ms) for retries/probes
+  concurrency: 25                # max parallel in-flight deliveries (1-500, 1 = sequential)
   default_timeout: 30000         # ms per delivery attempt
   default_max_retries: 8         # max retries before dead letter
   retry_base_delay_ms: 1000      # exponential backoff base delay (ms)

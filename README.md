@@ -117,8 +117,8 @@ database:
   path: ./hookdash.db
 
 delivery:
-  poll_interval: 1000            # ms between delivery polls
-  concurrency: 10                # max parallel in-flight deliveries (1 = sequential)
+  poll_interval: 1000            # fallback poll interval (ms) for retries/probes
+  concurrency: 25                # max parallel in-flight deliveries (1-500, 1 = sequential)
   default_timeout: 30000         # ms per delivery attempt
   default_max_retries: 8         # retries before dead letter
   retry_base_delay_ms: 1000      # exponential backoff base delay (ms)
@@ -253,7 +253,7 @@ All API endpoints are available at `/api/`.
 
 ### Rate Limiting
 
-Deliveries are processed **in parallel** using a bounded in-flight worker pool (`delivery.concurrency`, default `10`; set to `1` for sequential delivery). Slow or timing-out endpoints only occupy their own slot(s) and do not block other deliveries in the queue. Each endpoint can optionally specify a rate limit (for example, `5` messages per `60` seconds) backed by **Redis** via `ioredis` and `rate-limiter-flexible`:
+Deliveries are processed **in parallel** by an **event-driven** bounded worker pool (`delivery.concurrency`, default `25`, max `500`; set to `1` for sequential delivery). New webhooks and replays wake the worker immediately via `queue:wake`, and freed slots refill right away on completion — `poll_interval` is only a fallback timer for scheduled retries, rate-limit window expirations, and circuit breaker probes. Slow or open-circuit endpoints do not block other deliveries. Each endpoint can optionally specify a rate limit (for example, `5` messages per `60` seconds) backed by **Redis** via `ioredis` and `rate-limiter-flexible`:
 
 - When `redis.url` or `REDIS_URL` is configured, rate limit counters are stored atomically in Redis so limits work consistently across restarts and multiple instances.
 - When Redis is not configured or temporarily unreachable, hookdash automatically falls back to `RateLimiterMemory` (`insuranceLimiter`).

@@ -6,6 +6,7 @@ import { normalizeHeaders, parseBodyEventType, matchesEventFilter } from './pars
 import type { Source, Endpoint, SSEEvent } from '../types/index.js';
 
 import { broadcastSSE } from '../api/sse.js';
+import { deliveryEvents } from '../delivery/worker.js';
 // ─── Route Params / Types ───────────────────────────────────────
 interface WebhookParams {
   source: string;
@@ -126,6 +127,11 @@ export default async function ingestionRoutes(fastify: FastifyInstance): Promise
       });
 
       createDeliveries();
+
+      // Wake the delivery worker immediately instead of waiting for poll interval
+      if (deliveryIds.length > 0) {
+        deliveryEvents.emit('queue:wake');
+      }
 
       // ── 9. Emit SSE event for real-time dashboard ─────────────
       broadcastSSE('event:new', {

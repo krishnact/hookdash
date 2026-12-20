@@ -82,6 +82,12 @@ function runMigrations(
       database.exec('ALTER TABLE endpoints ADD COLUMN rate_limit_window_sec INTEGER');
     }
   }
+
+  if (fromVersion < 3) {
+    database.exec(
+      'CREATE INDEX IF NOT EXISTS idx_deliveries_due ON deliveries(status, next_retry_at, created_at)',
+    );
+  }
 }
 
 /**

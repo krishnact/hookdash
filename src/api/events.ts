@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { nanoid } from 'nanoid';
 import type { EventWithSource, PaginatedResponse, Delivery } from '../types/index.js';
+import { deliveryEvents } from '../delivery/worker.js';
 
 export const eventRoutes: FastifyPluginAsync = async (fastify) => {
   const { db } = fastify;
@@ -150,6 +151,10 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
         newDeliveryIds.push(deliveryId);
       }
     })();
+
+    if (newDeliveryIds.length > 0) {
+      deliveryEvents.emit('queue:wake');
+    }
 
     return {
       success: true,

@@ -371,7 +371,7 @@ export function RetrySettings() {
                 type="number"
                 className="input"
                 min={1}
-                max={100}
+                max={500}
                 value={form.concurrency}
                 onChange={(e) => updateField('concurrency', e.target.value)}
                 required
