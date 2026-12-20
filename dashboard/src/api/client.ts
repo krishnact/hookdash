@@ -130,6 +130,18 @@ export const api = {
     auto_sign?: boolean;
   }) => request('/api/playground/send', { method: 'POST', body: JSON.stringify(data) }),
 
+  // Cron Jobs
+  getCronJobs: () => request('/api/cron-jobs'),
+  createCronJob: (data: Record<string, any>) =>
+    request('/api/cron-jobs', { method: 'POST', body: JSON.stringify(data) }),
+  updateCronJob: (id: string, data: Record<string, any>) =>
+    request(`/api/cron-jobs/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteCronJob: (id: string) => request(`/api/cron-jobs/${id}`, { method: 'DELETE' }),
+  runCronJob: (id: string) => request(`/api/cron-jobs/${id}/run`, { method: 'POST' }),
+  getCronRuns: (id: string) => request(`/api/cron-jobs/${id}/runs`),
+  validateCron: (schedule: string) =>
+    request('/api/cron-jobs/validate', { method: 'POST', body: JSON.stringify({ schedule }) }),
+
   // Diagnostics
   getDiagnostics: () => request('/api/diagnostics'),
   wakeWorker: () => request('/api/diagnostics/wake', { method: 'POST' }),

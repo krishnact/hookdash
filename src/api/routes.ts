@@ -6,6 +6,7 @@ import { statsRoutes } from './stats.js';
 import { settingsRoutes } from './settings.js';
 import { playgroundRoutes } from './playground.js';
 import { diagnosticsRoutes } from './diagnostics.js';
+import { cronRoutes } from './cron.js';
 import { sseRoutes } from './sse.js';
 
 export const apiRoutes: FastifyPluginAsync = async (fastify) => {
@@ -17,6 +18,7 @@ export const apiRoutes: FastifyPluginAsync = async (fastify) => {
   await fastify.register(settingsRoutes, { prefix: '/settings' });
   await fastify.register(playgroundRoutes, { prefix: '/playground' });
   await fastify.register(diagnosticsRoutes, { prefix: '/diagnostics' });
+  await fastify.register(cronRoutes, { prefix: '/cron-jobs' });
   await fastify.register(sseRoutes);
 
   // Health check route

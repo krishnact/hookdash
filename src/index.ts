@@ -41,9 +41,11 @@ program
       await worker.start();
 
       await app.retentionCleaner.start();
+      app.cronScheduler.start();
 
       const shutdown = async (signal: string) => {
         console.log(`\n[hookdash] ${signal} received, shutting down...`);
+        app.cronScheduler.stop();
         await worker.stop();
         app.retentionCleaner.stop();
         await app.close();

@@ -6,6 +6,7 @@ import { EventDetail } from './components/EventDetail.tsx';
 import { SourceList } from './components/SourceList.tsx';
 import { EndpointList } from './components/EndpointList.tsx';
 import { Playground } from './components/Playground.tsx';
+import { CronJobs } from './components/CronJobs.tsx';
 import { Diagnostics } from './components/Diagnostics.tsx';
 import { RetrySettings } from './components/RetrySettings.tsx';
 import { api, connectSSE } from './api/client.ts';
@@ -32,6 +33,10 @@ const PAGE_META: Record<string, { title: string; subtitle: string }> = {
   playground: {
     title: 'Playground',
     subtitle: 'Send signed test webhooks through the live ingestion pipeline',
+  },
+  cron: {
+    title: 'Cron Jobs',
+    subtitle: 'Schedule HTTP calls, webhook triggers, and PostgreSQL scripts',
   },
   diagnostics: {
     title: 'Diagnostics',
@@ -263,6 +268,8 @@ export default function App() {
           onNavigateToSources={() => handleNavigate('sources')}
         />
       )}
+
+      {!selectedEventId && currentPage === 'cron' && <CronJobs sources={sources} />}
 
       {!selectedEventId && currentPage === 'diagnostics' && <Diagnostics />}
 
