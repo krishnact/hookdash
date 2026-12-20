@@ -151,8 +151,7 @@ export async function seedFromConfig(config: HookdashConfig): Promise<void> {
            provider = EXCLUDED.provider,
            signing_secret = EXCLUDED.signing_secret,
            rate_limit_count = EXCLUDED.rate_limit_count,
-           rate_limit_window_sec = EXCLUDED.rate_limit_window_sec,
-           active = 1
+           rate_limit_window_sec = EXCLUDED.rate_limit_window_sec
          RETURNING id`,
         [
           generateId('src_'),

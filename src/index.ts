@@ -237,12 +237,39 @@ retention:
 #   url: \${REDIS_URL}
 #   key_prefix: hookdash:rl
 
+# Two working example sources & destinations (start receiver with: node examples/receiver.mjs)
 sources:
-  - name: my-service
+  - name: example-orders
     provider: generic
-    signing_secret: my-secret-key
+    rate_limit:
+      count: 60
+      window_sec: 60
     endpoints:
-      - url: http://localhost:3000/hooks
+      - url: http://localhost:3001/webhooks/orders
+        events: ["order.*"]
+        headers:
+          X-Example-Route: orders
+        transform: |
+          if (matchField('status', 'cancelled')) {
+            return { drop: true, reason: 'Cancelled order skipped' };
+          }
+          return {
+            ...payload,
+            forwarded_from: source_name,
+            order_total: getField('total', 0),
+          };
+
+  - name: example-payments
+    provider: stripe
+    # signing_secret: \${STRIPE_WEBHOOK_SECRET}
+    endpoints:
+      - url: http://localhost:3001/webhooks/payments
+        events: ["payment_intent.*", "charge.*"]
+        rate_limit:
+          count: 10
+          window_sec: 60
+        headers:
+          X-Example-Route: payments
 `;
 
     writeFileSync(configPath, exampleConfig);

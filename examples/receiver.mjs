@@ -1,0 +1,101 @@
+/**
+ * Lightweight zero-dependency example destination server for hookdash.
+ *
+ * Exposes two working webhook destination endpoints:
+ *   - POST http://localhost:3001/webhooks/orders
+ *   - POST http://localhost:3001/webhooks/payments
+ *   - GET  http://localhost:3001/            (inspect recent received webhooks)
+ *   - GET  http://localhost:3001/health
+ *
+ * Run with:
+ *   node examples/receiver.mjs
+ */
+import http from 'node:http';
+
+const PORT = Number.parseInt(process.env.EXAMPLE_RECEIVER_PORT || '3001', 10);
+const HOST = process.env.EXAMPLE_RECEIVER_HOST || '0.0.0.0';
+const MAX_HISTORY = 50;
+
+const received = [];
+
+function record(route, req, rawBody) {
+  let parsed = rawBody;
+  try {
+    parsed = JSON.parse(rawBody);
+  } catch {
+    // Keep raw text body
+  }
+
+  const entry = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    route,
+    received_at: new Date().toISOString(),
+    event_id: req.headers['x-hookdash-event-id'] ?? null,
+    delivery_id: req.headers['x-hookdash-delivery-id'] ?? null,
+    attempt: req.headers['x-hookdash-attempt'] ?? null,
+    is_batch: req.headers['x-hookdash-batch'] === 'true',
+    payload: parsed,
+  };
+
+  received.unshift(entry);
+  if (received.length > MAX_HISTORY) {
+    received.length = MAX_HISTORY;
+  }
+
+  console.log(`[receiver] ${route} <- event=${entry.event_id ?? 'n/a'} attempt=${entry.attempt ?? '1'}`, JSON.stringify(parsed));
+  return entry;
+}
+
+const server = http.createServer((req, res) => {
+  const url = (req.url || '/').split('?')[0];
+
+  if (req.method === 'GET' && url === '/health') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ status: 'ok', received_count: received.length }));
+    return;
+  }
+
+  if (req.method === 'GET' && url === '/') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(
+      JSON.stringify(
+        {
+          service: 'hookdash example webhook receiver',
+          endpoints: [
+            `POST http://localhost:${PORT}/webhooks/orders`,
+            `POST http://localhost:${PORT}/webhooks/payments`,
+          ],
+          recent_count: received.length,
+          recent: received,
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+
+  if (req.method === 'POST' && (url === '/webhooks/orders' || url === '/webhooks/payments')) {
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => {
+      const rawBody = Buffer.concat(chunks).toString('utf8');
+      const entry = record(url, req, rawBody);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, destination: url, received_id: entry.id }));
+    });
+    return;
+  }
+
+  res.writeHead(404, { 'content-type': 'application/json' });
+  res.end(JSON.stringify({ error: 'Not found', routes: ['/webhooks/orders', '/webhooks/payments', '/health', '/'] }));
+});
+
+server.listen(PORT, HOST, () => {
+  console.log('');
+  console.log(`  hookdash example receiver listening on http://localhost:${PORT}`);
+  console.log(`  - Orders destination:   POST http://localhost:${PORT}/webhooks/orders`);
+  console.log(`  - Payments destination: POST http://localhost:${PORT}/webhooks/payments`);
+  console.log(`  - Inspect received:     GET  http://localhost:${PORT}/`);
+  console.log('');
+});

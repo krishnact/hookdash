@@ -293,10 +293,17 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
   };
 
   const handleToggleActive = async (ep: any) => {
+    const nextActive = !ep.active;
     try {
       setFeedback(null);
-      await api.updateEndpoint(ep.id, { active: !ep.active });
+      await api.updateEndpoint(ep.id, { active: nextActive });
       await fetchEndpoints();
+      setFeedback({
+        type: 'success',
+        message: nextActive
+          ? `Endpoint enabled (${ep.url}).`
+          : `Endpoint disabled (${ep.url}) — deliveries paused until re-enabled.`,
+      });
     } catch (err: any) {
       setFeedback({ type: 'error', message: `Failed to toggle status: ${err.message}` });
     }
@@ -433,7 +440,11 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
                   endpoints.map((ep) => {
                     const isEditing = editingEndpoint?.id === ep.id;
                     return (
-                      <tr key={ep.id} className={isEditing ? 'row-editing' : undefined}>
+                      <tr
+                        key={ep.id}
+                        className={isEditing ? 'row-editing' : undefined}
+                        style={ep.active ? undefined : { opacity: 0.65 }}
+                      >
                         <td>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                             <span style={{ fontWeight: 500, wordBreak: 'break-all' }}>{ep.url}</span>
@@ -505,9 +516,11 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
                             type="button"
                             onClick={() => handleToggleActive(ep)}
                             className={`toggle-pill ${ep.active ? 'toggle-pill-active' : ''}`}
+                            title={ep.active ? 'Click to disable endpoint' : 'Click to enable endpoint'}
+                            aria-label={ep.active ? `Disable endpoint ${ep.url}` : `Enable endpoint ${ep.url}`}
                           >
                             <span className="badge-dot" style={{ background: ep.active ? 'var(--success-color)' : '#71717a' }} />
-                            {ep.active ? 'Active' : 'Off'}
+                            {ep.active ? 'Enabled' : 'Disabled'}
                           </button>
                         </td>
                         <td>

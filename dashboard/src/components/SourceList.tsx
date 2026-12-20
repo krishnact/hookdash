@@ -245,13 +245,71 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
   };
 
   const handleToggleActive = async (source: SourceItem) => {
+    const nextActive = source.active !== 1;
     try {
       setFeedback(null);
-      await api.updateSource(source.id, { active: source.active !== 1 });
+      await api.updateSource(source.id, { active: nextActive });
       await fetchSources();
       onSourcesChange();
+      setFeedback({
+        type: 'success',
+        message: nextActive
+          ? `Source "${source.name}" enabled (accepting incoming webhooks).`
+          : `Source "${source.name}" disabled (incoming webhooks will be rejected).`,
+      });
     } catch (err: any) {
       setFeedback({ type: 'error', message: `Failed to update status: ${err.message}` });
+    }
+  };
+
+  const handleLoadExamples = async () => {
+    try {
+      setIsSubmitting(true);
+      setFeedback(null);
+
+      const orders = await api.createSource({
+        name: 'example-orders',
+        provider: 'generic',
+        rate_limit_count: 60,
+        rate_limit_window_sec: 60,
+        active: true,
+      });
+      await api.createEndpoint({
+        url: 'http://localhost:3001/webhooks/orders',
+        source_id: orders.id,
+        event_filter: ['order.*'],
+        headers: { 'X-Example-Route': 'orders' },
+        transform_script:
+          "if (matchField('status', 'cancelled')) {\n  return { drop: true, reason: 'Cancelled order skipped' };\n}\nreturn {\n  ...payload,\n  forwarded_from: source_name,\n  order_total: getField('total', 0),\n};",
+        active: true,
+      });
+
+      const payments = await api.createSource({
+        name: 'example-payments',
+        provider: 'stripe',
+        active: true,
+      });
+      await api.createEndpoint({
+        url: 'http://localhost:3001/webhooks/payments',
+        source_id: payments.id,
+        event_filter: ['payment_intent.*', 'charge.*'],
+        rate_limit_count: 10,
+        rate_limit_window_sec: 60,
+        headers: { 'X-Example-Route': 'payments' },
+        active: true,
+      });
+
+      await fetchSources();
+      onSourcesChange();
+      setFeedback({
+        type: 'success',
+        message:
+          'Created "example-orders" and "example-payments" with matching destinations on http://localhost:3001. Run `node examples/receiver.mjs` and test from Playground!',
+      });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err.message || 'Failed to load example sources.' });
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -312,9 +370,21 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
           <div className="card-header">
             <div>
               <h2 className="card-title">Configured Sources</h2>
-              <p className="card-subtitle">Managed live in SQLite — no YAML editing or restart needed</p>
+              <p className="card-subtitle">Managed live in PostgreSQL 19 — no YAML editing or restart needed</p>
             </div>
-            <span className="badge badge-neutral mono">{sources.length} total</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              {sources.every((s) => s.name !== 'example-orders' && s.name !== 'example-payments') && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  onClick={handleLoadExamples}
+                  disabled={isSubmitting}
+                >
+                  Load 2 Examples
+                </button>
+              )}
+              <span className="badge badge-neutral mono">{sources.length} total</span>
+            </div>
           </div>
 
           {error && (
@@ -349,7 +419,11 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
                     const fullUrl = `${webhookBaseUrl}${src.webhook_path}`;
                     const isEditing = editingSource?.id === src.id;
                     return (
-                      <tr key={src.id} className={isEditing ? 'row-editing' : undefined}>
+                      <tr
+                        key={src.id}
+                        className={isEditing ? 'row-editing' : undefined}
+                        style={src.active === 1 ? undefined : { opacity: 0.65 }}
+                      >
                         <td>
                           <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{src.name}</div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '3px' }}>
@@ -398,9 +472,11 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
                             type="button"
                             onClick={() => handleToggleActive(src)}
                             className={`toggle-pill ${src.active ? 'toggle-pill-active' : ''}`}
+                            title={src.active ? 'Click to disable source' : 'Click to enable source'}
+                            aria-label={src.active ? `Disable source ${src.name}` : `Enable source ${src.name}`}
                           >
                             <span className="badge-dot" style={{ background: src.active ? 'var(--success-color)' : '#71717a' }} />
-                            {src.active ? 'Active' : 'Off'}
+                            {src.active ? 'Enabled' : 'Disabled'}
                           </button>
                         </td>
                         <td>
