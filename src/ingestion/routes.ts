@@ -7,6 +7,7 @@ import type { Source, Endpoint, SSEEvent } from '../types/index.js';
 
 import { broadcastSSE } from '../api/sse.js';
 import { deliveryEvents } from '../delivery/worker.js';
+import { metrics } from '../metrics.js';
 // ─── Route Params / Types ───────────────────────────────────────
 interface WebhookParams {
   source: string;
@@ -47,6 +48,7 @@ export default async function ingestionRoutes(fastify: FastifyInstance): Promise
           source.rate_limit_window_sec,
         );
         if (!limitResult.allowed) {
+          metrics.recordEventRateLimited(sourceName);
           const retryAfterSec = Math.max(1, Math.ceil(limitResult.retryAfterMs / 1000));
           reply.header('Retry-After', String(retryAfterSec));
           return reply.status(429).send({
@@ -73,6 +75,7 @@ export default async function ingestionRoutes(fastify: FastifyInstance): Promise
           signatureValid = provider.verify(source.signing_secret, headers, rawBody);
 
           if (!signatureValid) {
+            metrics.recordEventInvalidSignature(sourceName);
             return reply.status(401).send({ error: 'Invalid webhook signature.' });
           }
         } catch (err) {
@@ -144,6 +147,7 @@ export default async function ingestionRoutes(fastify: FastifyInstance): Promise
       });
 
       createDeliveries();
+      metrics.recordEventReceived(sourceName);
 
       // Wake the delivery worker immediately instead of waiting for poll interval
       if (deliveryIds.length > 0) {

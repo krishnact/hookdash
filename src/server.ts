@@ -10,6 +10,7 @@ import { getDatabase, seedFromConfig } from './db/connection.js';
 import { RetentionCleaner } from './db/retention.js';
 import { loadAuthConfig, createAuthHook } from './auth.js';
 import { EndpointRateLimiter } from './delivery/rate-limiter.js';
+import { renderPrometheusMetrics } from './metrics.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -51,6 +52,7 @@ export async function createServer(config: HookdashConfig) {
   app.decorate('db', db);
   app.decorate('rateLimiter', rateLimiter);
   app.decorate('retentionCleaner', retentionCleaner);
+  app.decorate('getInFlightCount', () => 0);
 
   app.addHook('onClose', async () => {
     retentionCleaner.stop();
@@ -63,6 +65,17 @@ export async function createServer(config: HookdashConfig) {
     app.addHook('onRequest', createAuthHook(authConfig));
     console.log(`[hookdash] Web UI authentication enabled (user: ${authConfig.username})`);
   }
+
+  // ─── Prometheus Metrics ───────────────────────────────
+  app.get('/metrics', async (_request, reply) => {
+    const body = renderPrometheusMetrics({
+      db,
+      inFlightCount: app.getInFlightCount(),
+      dbSizeBytes: retentionCleaner.getStatus().db_size_bytes,
+      redisConnected: rateLimiter.getStatus().redis_connected,
+    });
+    return reply.header('Content-Type', 'text/plain; version=0.0.4; charset=utf-8').send(body);
+  });
 
   // ─── API Routes ───────────────────────────────────────
   // These are registered as Fastify plugins
@@ -135,5 +148,6 @@ declare module 'fastify' {
     db: import('better-sqlite3').Database;
     rateLimiter: EndpointRateLimiter;
     retentionCleaner: RetentionCleaner;
+    getInFlightCount: () => number;
   }
 }

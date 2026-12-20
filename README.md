@@ -290,6 +290,7 @@ Deliveries are processed **in parallel** by an **event-driven** bounded worker p
 | `GET` | `/api/stats` | Aggregate statistics |
 | `GET` | `/api/stream` | SSE real-time event stream |
 | `GET` | `/api/health` | Health check |
+| `GET` | `/metrics` | Prometheus metrics exposition (`text/plain; version=0.0.4`). Set `HOOKDASH_METRICS_PUBLIC=true` to bypass Basic Auth. |
 
 ---
 
@@ -424,7 +425,7 @@ npm run build
 - [x] Webhook forwarding transforms (modify payload before delivery)
 - [x] Rate limiting per source
 - [ ] Authentication for dashboard (API key / basic auth)
-- [ ] Metrics export (Prometheus)
+- [x] Metrics export (Prometheus)
 - [ ] Webhook playground (send test events from dashboard)
 - [ ] Plugin system for custom providers
 - [ ] PostgreSQL adapter for high-volume deployments

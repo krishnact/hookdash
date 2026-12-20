@@ -7,6 +7,7 @@ import { getNextRetryDelay, shouldRetry } from './retry.js';
 import { getDeliverySettings, settingsEvents } from './settings.js';
 import { EndpointRateLimiter } from './rate-limiter.js';
 import { applyTransform } from './transform.js';
+import { metrics } from '../metrics.js';
 
 export const deliveryEvents = new EventEmitter();
 
@@ -321,6 +322,7 @@ export class DeliveryWorker {
     );
 
     if (!limitResult.allowed) {
+      metrics.recordDeliveryRateLimited(d.endpoint_id);
       const nextRetryAt = new Date(Date.now() + limitResult.retryAfterMs).toISOString();
       const message = `Rate limited (${d.endpoint_rate_limit_count} per ${d.endpoint_rate_limit_window_sec}s); deferred`;
       this.getDeferDeliveryStmt().run(nextRetryAt, message, d.id);
@@ -373,6 +375,7 @@ export class DeliveryWorker {
     let statusCode: number | null = null;
     let responseBody = '';
     let errorMsg: string | null = null;
+    const deliveryStart = performance.now();
 
     if (d.endpoint_transform_script && typeof d.endpoint_transform_script === 'string' && d.endpoint_transform_script.trim().length > 0) {
       try {
@@ -466,6 +469,7 @@ export class DeliveryWorker {
       completedAt,
       d.id,
     );
+    metrics.recordDelivery(status, performance.now() - deliveryStart);
 
     deliveryEvents.emit('delivery:update', {
       id: d.id,

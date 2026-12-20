@@ -84,6 +84,13 @@ export function isPublicRoute(method: string, routeUrl: string | undefined): boo
   if (routeUrl === '/api/health' && (method === 'GET' || method === 'HEAD')) {
     return true;
   }
+  if (
+    routeUrl === '/metrics' &&
+    (method === 'GET' || method === 'HEAD') &&
+    process.env.HOOKDASH_METRICS_PUBLIC === 'true'
+  ) {
+    return true;
+  }
   return false;
 }
 
