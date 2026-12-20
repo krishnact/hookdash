@@ -50,4 +50,30 @@ foreach ($sub in @('postgres', 'redis', 'spool')) {
 
 Write-Output "Created $EnvFile from $ExampleFile with generated secrets."
 Write-Output "Created local data directories under $RepoRoot\data\{postgres,redis,spool}."
+
+$ExampleConfig = Join-Path $RepoRoot 'hookdash.config.example.yml'
+$TargetConfig = Join-Path $RepoRoot 'hookdash.config.yml'
+
+if ((Test-Path -LiteralPath $ExampleConfig -PathType Leaf) -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+    $answer = Read-Host 'Import sample sources and endpoints into hookdash.config.yml? [y/N]'
+    if ($answer -match '^(y|yes)$') {
+        if (Test-Path -LiteralPath $TargetConfig -PathType Leaf) {
+            $overwrite = Read-Host 'hookdash.config.yml already exists. Overwrite it with sample sources and endpoints? [y/N]'
+            if ($overwrite -match '^(y|yes)$') {
+                Copy-Item -LiteralPath $ExampleConfig -Destination $TargetConfig -Force
+                Write-Output "Copied sample sources and endpoints to $TargetConfig."
+                Write-Output "Tip: run 'node examples/receiver.mjs' to test the two sample destinations on port 3001."
+            } else {
+                Write-Output "Kept existing $TargetConfig unchanged."
+            }
+        } else {
+            Copy-Item -LiteralPath $ExampleConfig -Destination $TargetConfig -Force
+            Write-Output "Copied sample sources and endpoints to $TargetConfig."
+            Write-Output "Tip: run 'node examples/receiver.mjs' to test the two sample destinations on port 3001."
+        }
+    } elseif (-not (Test-Path -LiteralPath $TargetConfig)) {
+        Write-Output "Skipped sample import. Create $TargetConfig as a file before running 'docker compose up'."
+    }
+}
+
 Write-Output "Reminder: set SERVER_BIND_IP in $EnvFile to your host IP (not 127.0.0.1 or 0.0.0.0)."
