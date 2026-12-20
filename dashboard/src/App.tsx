@@ -5,6 +5,7 @@ import { EventList } from './components/EventList.tsx';
 import { EventDetail } from './components/EventDetail.tsx';
 import { SourceList } from './components/SourceList.tsx';
 import { EndpointList } from './components/EndpointList.tsx';
+import { Playground } from './components/Playground.tsx';
 import { RetrySettings } from './components/RetrySettings.tsx';
 import { api, connectSSE } from './api/client.ts';
 
@@ -26,6 +27,10 @@ const PAGE_META: Record<string, { title: string; subtitle: string }> = {
   endpoints: {
     title: 'Endpoints',
     subtitle: 'Manage forwarding targets, filters, circuit state, and Redis rate limits',
+  },
+  playground: {
+    title: 'Playground',
+    subtitle: 'Send signed test webhooks through the live ingestion pipeline',
   },
   stats: {
     title: 'Analytics',
@@ -244,6 +249,14 @@ export default function App() {
 
       {!selectedEventId && currentPage === 'endpoints' && (
         <EndpointList sources={sources} onNavigateToSources={() => handleNavigate('sources')} />
+      )}
+
+      {!selectedEventId && currentPage === 'playground' && (
+        <Playground
+          sources={sources}
+          onInspectEvent={handleSelectEvent}
+          onNavigateToSources={() => handleNavigate('sources')}
+        />
       )}
 
       {!selectedEventId && currentPage === 'retry' && <RetrySettings />}

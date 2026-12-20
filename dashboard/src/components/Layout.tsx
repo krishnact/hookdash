@@ -26,6 +26,7 @@ const NAV_ITEMS = [
   { id: 'events', label: 'Events', icon: ActivityIcon },
   { id: 'sources', label: 'Sources', icon: PlugIcon },
   { id: 'endpoints', label: 'Endpoints', icon: SendIcon },
+  { id: 'playground', label: 'Playground', icon: PlayIcon },
   { id: 'stats', label: 'Analytics', icon: BarChartIcon },
   { id: 'retry', label: 'Settings', icon: SettingsIcon },
 ] as const;

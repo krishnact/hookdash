@@ -121,6 +121,15 @@ export const api = {
   runRetentionCleanup: (vacuum = false) =>
     request('/api/settings/retention/run', { method: 'POST', body: JSON.stringify({ vacuum }) }),
 
+  // Webhook Playground
+  sendPlaygroundEvent: (data: {
+    source: string;
+    payload: unknown;
+    event_type?: string;
+    headers?: Record<string, string>;
+    auto_sign?: boolean;
+  }) => request('/api/playground/send', { method: 'POST', body: JSON.stringify(data) }),
+
   // Stats & Health
   getStats: () => request('/api/stats'),
   getHealth: () => request('/api/health'),

@@ -254,6 +254,7 @@ All API endpoints are available at `/api/`.
 | `DELETE` | `/api/endpoints/:id` | Delete endpoint |
 | `POST` | `/api/endpoints/:id/test` | Test endpoint connectivity |
 | `POST` | `/api/endpoints/transform/preview` | Preview a JS payload transform against sample data |
+| `POST` | `/api/playground/send` | Send a test webhook (auto-signed for all 5 providers) |
 
 **Rate limit fields for `POST /api/endpoints` and `PUT /api/endpoints/:id`:**
 
@@ -426,7 +427,7 @@ npm run build
 - [x] Rate limiting per source
 - [ ] Authentication for dashboard (API key / basic auth)
 - [x] Metrics export (Prometheus)
-- [ ] Webhook playground (send test events from dashboard)
+- [x] Webhook playground (send test events from dashboard)
 - [ ] Plugin system for custom providers
 - [ ] PostgreSQL adapter for high-volume deployments
 
