@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { HookdashConfig } from './types/index.js';
 import { getDatabase, seedFromConfig } from './db/connection.js';
+import { loadAuthConfig, createAuthHook } from './auth.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -44,6 +45,13 @@ export async function createServer(config: HookdashConfig) {
   // Make config and db accessible via decorators
   app.decorate('hookdashConfig', config);
   app.decorate('db', db);
+
+  // ─── Web UI Authentication ────────────────────────────
+  const authConfig = loadAuthConfig();
+  if (authConfig) {
+    app.addHook('onRequest', createAuthHook(authConfig));
+    console.log(`[hookdash] Web UI authentication enabled (user: ${authConfig.username})`);
+  }
 
   // ─── API Routes ───────────────────────────────────────
   // These are registered as Fastify plugins

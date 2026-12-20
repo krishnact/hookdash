@@ -1,4 +1,4 @@
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { configSchema } from './schema.js';
@@ -37,8 +37,13 @@ function interpolateEnvVars(value: unknown): unknown {
 function findConfigFile(customPath?: string): string | null {
   if (customPath) {
     const resolved = resolve(customPath);
-    if (existsSync(resolved)) return resolved;
-    throw new Error(`Config file not found: ${resolved}`);
+    if (!existsSync(resolved)) {
+      throw new Error(`Config file not found: ${resolved}`);
+    }
+    if (!statSync(resolved).isFile()) {
+      throw new Error(`Config path is not a file: ${resolved}`);
+    }
+    return resolved;
   }
 
   const candidates = [
@@ -48,7 +53,9 @@ function findConfigFile(customPath?: string): string | null {
   ];
 
   for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate;
+    if (!existsSync(candidate)) continue;
+    if (statSync(candidate).isFile()) return candidate;
+    console.warn(`[hookdash] Warning: Skipping "${candidate}" because it is a directory, not a file (if using Docker, ensure hookdash.config.yml exists on the host before mounting).`);
   }
 
   return null;
