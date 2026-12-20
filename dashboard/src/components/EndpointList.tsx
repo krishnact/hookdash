@@ -29,7 +29,12 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
   const [defaultMaxRetries, setDefaultMaxRetries] = useState(8);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [feedback, setFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+    curl?: string;
+    response?: string;
+  } | null>(null);
 
   // Form State
   const [editingEndpoint, setEditingEndpoint] = useState<any | null>(null);
@@ -298,7 +303,12 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
       if (res.success) {
         setFeedback({ type: 'success', message: `Test succeeded (HTTP ${res.status_code}).` });
       } else {
-        setFeedback({ type: 'error', message: `Test failed: ${res.error || `HTTP ${res.status_code}`}` });
+        setFeedback({
+          type: 'error',
+          message: `Test failed: ${res.error || `HTTP ${res.status_code}`}`,
+          curl: res.curl,
+          response: res.response,
+        });
       }
     } catch (err: any) {
       setFeedback({ type: 'error', message: `Test request failed: ${err.message}` });
@@ -314,11 +324,44 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }} className="animate-fade-in">
       {feedback && (
-        <div className={`banner ${feedback.type === 'success' ? 'banner-success' : 'banner-error'}`}>
-          <span>{feedback.message}</span>
-          <button type="button" className="banner-close" onClick={() => setFeedback(null)} aria-label="Dismiss">
-            <XIcon size={14} />
-          </button>
+        <div
+          className={`banner ${feedback.type === 'success' ? 'banner-success' : 'banner-error'}`}
+          style={{ flexDirection: 'column', alignItems: 'stretch', gap: '10px' }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+            <span>{feedback.message}</span>
+            <button type="button" className="banner-close" onClick={() => setFeedback(null)} aria-label="Dismiss">
+              <XIcon size={14} />
+            </button>
+          </div>
+
+          {feedback.response && feedback.response.trim().length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <span style={{ fontSize: '11px', opacity: 0.85 }}>Response body</span>
+              <pre className="code-block" style={{ fontSize: '11px', maxHeight: '140px', borderColor: 'var(--error-border)' }}>
+                {feedback.response}
+              </pre>
+            </div>
+          )}
+
+          {feedback.curl && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                <span style={{ fontSize: '11px', opacity: 0.85 }}>Equivalent curl command</span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  onClick={() => handleCopyUrl('test-curl', feedback.curl!)}
+                >
+                  {copiedId === 'test-curl' ? <CheckIcon size={11} /> : <CopyIcon size={11} />}
+                  {copiedId === 'test-curl' ? 'Copied curl' : 'Copy curl'}
+                </button>
+              </div>
+              <pre className="code-block" style={{ fontSize: '11px', maxHeight: '160px', borderColor: 'var(--error-border)' }}>
+                {feedback.curl}
+              </pre>
+            </div>
+          )}
         </div>
       )}
 

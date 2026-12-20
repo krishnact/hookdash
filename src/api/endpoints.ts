@@ -337,6 +337,19 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       test: true,
       message: 'This is a test webhook from hookdash dashboard',
     };
+    const bodyStr = JSON.stringify(testPayload);
+    const requestHeaders: Record<string, string> = {
+      'content-type': 'application/json',
+      'x-hookdash-test': 'true',
+      ...customHeaders,
+    };
+
+    const escapeSingle = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
+    const curl = [
+      `curl -i -X POST ${escapeSingle(ep.url)}`,
+      ...Object.entries(requestHeaders).map(([k, v]) => `  -H ${escapeSingle(`${k}: ${v}`)}`),
+      `  -d ${escapeSingle(bodyStr)}`,
+    ].join(' \\\n');
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout);
@@ -344,12 +357,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     try {
       const response = await fetch(ep.url, {
         method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-hookdash-test': 'true',
-          ...customHeaders,
-        },
-        body: JSON.stringify(testPayload),
+        headers: requestHeaders,
+        body: bodyStr,
         signal: controller.signal,
       });
 
@@ -359,11 +368,13 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         success: response.ok,
         status_code: response.status,
         response: responseText.substring(0, 1000),
+        curl,
       };
     } catch (err: any) {
       return {
         success: false,
         error: err.name === 'AbortError' ? `Timeout after ${timeout}ms` : err.message,
+        curl,
       };
     } finally {
       clearTimeout(timer);
