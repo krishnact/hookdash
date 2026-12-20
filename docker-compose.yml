@@ -1,14 +1,16 @@
 services:
   hookdash:
-    build: .
+    build:
+      context: ${HOOKDASH_REPO_URL:-https://github.com/krishnact/hookdash.git#main}
+      dockerfile: Dockerfile
+    env_file:
+      - .env
     ports:
-      - "9090:9090"
+      - "127.0.0.1:${HOOKDASH_PORT:-9090}:9090"
+      - "${SERVER_BIND_IP:?Set SERVER_BIND_IP in .env}:${HOOKDASH_PORT:-9090}:9090"
     volumes:
       - hookdash-data:/app/data
       - ./hookdash.config.yml:/app/hookdash.config.yml:ro
-    environment:
-      - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET:-}
-      - GITHUB_WEBHOOK_SECRET=${GITHUB_WEBHOOK_SECRET:-}
     restart: unless-stopped
 
 volumes:
