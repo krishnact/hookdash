@@ -1,6 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../api/client.ts';
 import { copyToClipboard } from '../utils/clipboard.ts';
+import {
+  CheckIcon,
+  CopyIcon,
+  EditIcon,
+  ShieldCheckIcon,
+  TrashIcon,
+  XIcon,
+} from './Icons.tsx';
 
 export interface SourceItem {
   id: string;
@@ -22,27 +30,27 @@ const PROVIDERS = [
   {
     value: 'generic',
     label: 'Generic (HMAC-SHA256)',
-    hint: 'Verifies X-Webhook-Signature or X-Signature header (HMAC-SHA256 hex).',
+    hint: 'Verifies X-Webhook-Signature or X-Signature (HMAC-SHA256 hex).',
   },
   {
     value: 'stripe',
     label: 'Stripe',
-    hint: 'Verifies Stripe-Signature header (HMAC-SHA256 with 5-minute timestamp tolerance).',
+    hint: 'Verifies Stripe-Signature (HMAC-SHA256, 5m timestamp tolerance).',
   },
   {
     value: 'github',
     label: 'GitHub',
-    hint: 'Verifies X-Hub-Signature-256 header (sha256= HMAC-SHA256 hex).',
+    hint: 'Verifies X-Hub-Signature-256 (sha256= HMAC-SHA256 hex).',
   },
   {
     value: 'twilio',
     label: 'Twilio',
-    hint: 'Verifies X-Twilio-Signature header (HMAC-SHA1).',
+    hint: 'Verifies X-Twilio-Signature (HMAC-SHA1).',
   },
   {
     value: 'shopify',
     label: 'Shopify',
-    hint: 'Verifies X-Shopify-Hmac-Sha256 header (HMAC-SHA256 Base64).',
+    hint: 'Verifies X-Shopify-Hmac-Sha256 (HMAC-SHA256 Base64).',
   },
 ] as const;
 
@@ -120,7 +128,7 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
     const ok = await copyToClipboard(text);
     if (ok) {
       setCopiedId(id);
-      setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 2000);
+      setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
     } else {
       setFeedback({ type: 'error', message: 'Could not copy to clipboard. Please select and copy manually.' });
     }
@@ -138,7 +146,7 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
     if (!SOURCE_NAME_REGEX.test(trimmedName)) {
       setFeedback({
         type: 'error',
-        message: 'Source name must contain only lowercase letters, numbers, and hyphens (e.g. stripe-prod).',
+        message: 'Source name must contain only lowercase letters, numbers, and hyphens.',
       });
       return;
     }
@@ -186,7 +194,7 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
         onSourcesChange();
         setFeedback({
           type: 'success',
-          message: `Source "${created.name}" created. It is ready to receive webhooks immediately.`,
+          message: `Source "${created.name}" created and ready to ingest webhooks.`,
           webhookUrl: `${webhookBaseUrl}${created.webhook_path}`,
         });
       }
@@ -234,243 +242,194 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '32px' }} className="animate-fade-in">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }} className="animate-fade-in">
       {feedback && (
-        <div
-          className="glass"
-          style={{
-            padding: '14px 18px',
-            borderRadius: '10px',
-            borderColor: feedback.type === 'success' ? 'rgba(16, 185, 129, 0.35)' : 'rgba(239, 68, 68, 0.35)',
-            background: feedback.type === 'success' ? 'rgba(16, 185, 129, 0.08)' : 'rgba(239, 68, 68, 0.08)',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: '12px',
-            flexWrap: 'wrap',
-          }}
-        >
+        <div className={`banner ${feedback.type === 'success' ? 'banner-success' : 'banner-error'}`}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-            <span style={{ fontSize: '14px', color: feedback.type === 'success' ? 'var(--success-color)' : 'var(--error-color)' }}>
-              {feedback.message}
-            </span>
+            <span>{feedback.message}</span>
             {feedback.webhookUrl && (
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                <code style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', color: 'var(--text-primary)' }}>
-                  POST {feedback.webhookUrl}
-                </code>
+                <code className="code-chip">POST {feedback.webhookUrl}</code>
                 <button
                   type="button"
-                  className="btn btn-secondary"
-                  style={{ padding: '2px 8px', fontSize: '11px' }}
+                  className="btn btn-secondary btn-xs"
                   onClick={() => handleCopyUrl('feedback', feedback.webhookUrl!)}
                 >
-                  {copiedId === 'feedback' ? 'Copied!' : 'Copy URL'}
+                  {copiedId === 'feedback' ? <CheckIcon size={11} /> : <CopyIcon size={11} />}
+                  {copiedId === 'feedback' ? 'Copied' : 'Copy URL'}
                 </button>
               </div>
             )}
           </div>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              color: 'var(--text-secondary)',
-              cursor: 'pointer',
-              fontSize: '16px',
-              padding: '0 4px',
-            }}
-            aria-label="Dismiss message"
-          >
-            ×
+          <button type="button" className="banner-close" onClick={() => setFeedback(null)} aria-label="Dismiss">
+            <XIcon size={14} />
           </button>
         </div>
       )}
 
-      {/* Sources Table */}
-      <div className="glass" style={{ padding: '24px', borderRadius: '12px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-          <div>
-            <h2 style={{ fontSize: '18px', fontWeight: 600 }}>Webhook Sources</h2>
-            <p style={{ fontSize: '13px', color: 'var(--text-secondary)', marginTop: '4px' }}>
-              Create and manage ingestion sources directly in SQLite — no YAML editing or restart required.
-            </p>
+      <div className="split-layout">
+        {/* Left: Sources Table */}
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">Configured Sources</h2>
+              <p className="card-subtitle">Managed live in SQLite — no YAML editing or restart needed</p>
+            </div>
+            <span className="badge badge-neutral mono">{sources.length} total</span>
           </div>
-          <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
-            Total: {sources.length}
-          </span>
-        </div>
 
-        {error && <div style={{ color: 'var(--error-color)', marginBottom: '16px' }}>{error}</div>}
-
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', minWidth: '760px' }}>
-            <thead>
-              <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-secondary)', fontSize: '13px' }}>
-                <th style={{ padding: '12px 16px', fontWeight: 500 }}>Source / Ingestion URL</th>
-                <th style={{ padding: '12px 16px', fontWeight: 500 }}>Provider</th>
-                <th style={{ padding: '12px 16px', fontWeight: 500 }}>Signature</th>
-                <th style={{ padding: '12px 16px', fontWeight: 500 }}>Usage</th>
-                <th style={{ padding: '12px 16px', fontWeight: 500 }}>Status</th>
-                <th style={{ padding: '12px 16px', fontWeight: 500 }}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sources.length === 0 ? (
-                <tr>
-                  <td colSpan={6} style={{ padding: '40px 16px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                    No webhook sources configured yet. Use the form below to create your first source.
-                  </td>
-                </tr>
-              ) : (
-                sources.map((src) => {
-                  const fullUrl = `${webhookBaseUrl}${src.webhook_path}`;
-                  return (
-                    <tr key={src.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.03)', fontSize: '14px' }}>
-                      <td style={{ padding: '16px' }}>
-                        <div style={{ fontWeight: 600 }}>{src.name}</div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px' }}>
-                          <code
-                            style={{
-                              fontFamily: 'var(--font-mono)',
-                              fontSize: '12px',
-                              color: 'var(--text-muted)',
-                            }}
-                          >
-                            POST {src.webhook_path}
-                          </code>
-                          <button
-                            type="button"
-                            className="btn btn-secondary"
-                            style={{ padding: '2px 8px', fontSize: '11px' }}
-                            onClick={() => handleCopyUrl(src.id, fullUrl)}
-                          >
-                            {copiedId === src.id ? 'Copied!' : 'Copy'}
-                          </button>
-                        </div>
-                      </td>
-                      <td style={{ padding: '16px' }}>
-                        <span
-                          style={{
-                            background: 'rgba(59, 130, 246, 0.1)',
-                            color: 'var(--accent-color)',
-                            padding: '2px 8px',
-                            borderRadius: '4px',
-                            fontSize: '12px',
-                            border: '1px solid rgba(59, 130, 246, 0.2)',
-                            textTransform: 'capitalize',
-                          }}
-                        >
-                          {src.provider}
-                        </span>
-                      </td>
-                      <td style={{ padding: '16px', fontSize: '13px' }}>
-                        {src.has_signing_secret ? (
-                          <span style={{ color: 'var(--success-color)' }}>Protected</span>
-                        ) : (
-                          <span style={{ color: 'var(--text-muted)' }}>None</span>
-                        )}
-                      </td>
-                      <td style={{ padding: '16px', fontSize: '12px', color: 'var(--text-secondary)' }}>
-                        <div>{src.event_count} event{src.event_count === 1 ? '' : 's'}</div>
-                        <div style={{ color: 'var(--text-muted)', marginTop: '2px' }}>
-                          {src.endpoint_count} endpoint{src.endpoint_count === 1 ? '' : 's'}
-                        </div>
-                      </td>
-                      <td style={{ padding: '16px' }}>
-                        <button
-                          type="button"
-                          onClick={() => handleToggleActive(src)}
-                          style={{
-                            background: src.active ? 'rgba(16, 185, 129, 0.1)' : 'rgba(255, 255, 255, 0.05)',
-                            border: '1px solid',
-                            borderColor: src.active ? 'rgba(16, 185, 129, 0.2)' : 'var(--border-color)',
-                            color: src.active ? 'var(--success-color)' : 'var(--text-secondary)',
-                            padding: '4px 10px',
-                            borderRadius: '6px',
-                            cursor: 'pointer',
-                            fontSize: '12px',
-                          }}
-                        >
-                          {src.active ? 'Active' : 'Inactive'}
-                        </button>
-                      </td>
-                      <td style={{ padding: '16px' }}>
-                        <div style={{ display: 'flex', gap: '8px' }}>
-                          <button
-                            type="button"
-                            className="btn btn-secondary"
-                            style={{ padding: '4px 10px', fontSize: '12px' }}
-                            onClick={() => startEdit(src)}
-                          >
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-danger"
-                            style={{ padding: '4px 10px', fontSize: '12px' }}
-                            onClick={() => handleDelete(src)}
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Create / Edit Source Form */}
-      <div className="glass" style={{ padding: '24px', borderRadius: '12px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-          <h3 style={{ fontSize: '16px', fontWeight: 600 }}>
-            {editingSource ? `Edit Source: ${editingSource.name}` : 'Create Source'}
-          </h3>
-          {editingSource && (
-            <button type="button" className="btn btn-secondary" style={{ padding: '4px 12px', fontSize: '12px' }} onClick={resetForm}>
-              Cancel Edit
-            </button>
+          {error && (
+            <div style={{ padding: '12px 18px', color: '#f87171', fontSize: '12px' }}>{error}</div>
           )}
+
+          <div className="table-wrap">
+            <table className="data-table" style={{ minWidth: '580px' }}>
+              <thead>
+                <tr>
+                  <th>Source / URL</th>
+                  <th>Provider</th>
+                  <th>Auth</th>
+                  <th>Usage</th>
+                  <th>Status</th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sources.length === 0 ? (
+                  <tr>
+                    <td colSpan={6}>
+                      <div className="empty-state">
+                        <span style={{ color: 'var(--text-secondary)', fontWeight: 500 }}>No sources yet</span>
+                        <span style={{ fontSize: '12px' }}>Use the panel on the right to create your first webhook source.</span>
+                      </div>
+                    </td>
+                  </tr>
+                ) : (
+                  sources.map((src) => {
+                    const fullUrl = `${webhookBaseUrl}${src.webhook_path}`;
+                    const isEditing = editingSource?.id === src.id;
+                    return (
+                      <tr key={src.id} className={isEditing ? 'row-editing' : undefined}>
+                        <td>
+                          <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{src.name}</div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '3px' }}>
+                            <code className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                              {src.webhook_path}
+                            </code>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-xs"
+                              onClick={() => handleCopyUrl(src.id, fullUrl)}
+                              title={`Copy ${fullUrl}`}
+                            >
+                              {copiedId === src.id ? <CheckIcon size={11} /> : <CopyIcon size={11} />}
+                            </button>
+                          </div>
+                        </td>
+                        <td>
+                          <span className="badge badge-accent" style={{ textTransform: 'capitalize' }}>
+                            {src.provider}
+                          </span>
+                        </td>
+                        <td>
+                          {src.has_signing_secret ? (
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#34d399', fontSize: '12px' }}>
+                              <ShieldCheckIcon size={13} /> Signed
+                            </span>
+                          ) : (
+                            <span style={{ color: 'var(--text-muted)', fontSize: '12px' }}>Open</span>
+                          )}
+                        </td>
+                        <td className="mono" style={{ fontSize: '11.5px', color: 'var(--text-secondary)' }}>
+                          <div>{src.event_count} ev</div>
+                          <div style={{ color: 'var(--text-muted)' }}>{src.endpoint_count} ep</div>
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleActive(src)}
+                            className={`toggle-pill ${src.active ? 'toggle-pill-active' : ''}`}
+                          >
+                            <span className="badge-dot" style={{ background: src.active ? 'var(--success-color)' : '#71717a' }} />
+                            {src.active ? 'Active' : 'Off'}
+                          </button>
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '4px' }}>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-xs"
+                              onClick={() => startEdit(src)}
+                              title="Edit source"
+                            >
+                              <EditIcon size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-xs"
+                              style={{ color: '#f87171' }}
+                              onClick={() => handleDelete(src)}
+                              title="Delete source"
+                            >
+                              <TrashIcon size={12} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
 
-        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px' }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <label htmlFor="source-name" style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
-                Source Name
-              </label>
+        {/* Right: Sticky Create / Edit Form */}
+        <div className="card sticky-panel">
+          <div className="card-header">
+            <div>
+              <h3 className="card-title">
+                {editingSource ? `Edit "${editingSource.name}"` : 'New Source'}
+              </h3>
+              <p className="card-subtitle">
+                {editingSource ? 'Changes take effect immediately' : 'Create an ingestion endpoint'}
+              </p>
+            </div>
+            {editingSource && (
+              <button type="button" className="btn btn-ghost btn-xs" onClick={resetForm}>
+                <XIcon size={12} /> Cancel
+              </button>
+            )}
+          </div>
+
+          <form onSubmit={handleSubmit} className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <div className="field">
+              <label htmlFor="source-name" className="field-label">Source Name</label>
               <input
                 id="source-name"
                 type="text"
-                className="input"
+                className="input mono"
                 placeholder="stripe-prod"
                 value={name}
                 onChange={(e) => setName(e.target.value.toLowerCase())}
                 required
               />
-              <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                Lowercase letters, numbers, and hyphens only. URL:{' '}
-                <code style={{ fontFamily: 'var(--font-mono)' }}>
-                  {webhookBaseUrl}/webhook/{name.trim() || 'my-source'}
+              <span className="field-hint">
+                Lowercase letters, numbers, and hyphens.
+                <br />
+                <code className="mono" style={{ color: 'var(--text-secondary)' }}>
+                  POST {webhookBaseUrl}/webhook/{name.trim() || 'my-source'}
                 </code>
               </span>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <label htmlFor="source-provider" style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
-                Provider
-              </label>
+            <div className="field">
+              <label htmlFor="source-provider" className="field-label">Provider</label>
               <select
                 id="source-provider"
                 className="input"
                 value={provider}
                 onChange={(e) => setProvider(e.target.value)}
-                style={{ cursor: 'pointer' }}
               >
                 {PROVIDERS.map((p) => (
                   <option key={p.value} value={p.value}>
@@ -478,25 +437,22 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
                   </option>
                 ))}
               </select>
-              <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                {selectedProvider.hint}
-              </span>
+              <span className="field-hint">{selectedProvider.hint}</span>
             </div>
-          </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            <label htmlFor="source-secret" style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
-              Signing Secret <span style={{ color: 'var(--text-muted)' }}>(optional)</span>
-            </label>
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <div className="field">
+              <label htmlFor="source-secret" className="field-label">
+                Signing Secret <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(optional)</span>
+              </label>
               <input
                 id="source-secret"
                 type={showSecret ? 'text' : 'password'}
-                className="input"
+                className="input mono"
+                style={{ fontSize: '12px' }}
                 placeholder={
                   editingSource?.has_signing_secret
-                    ? 'Leave blank to keep existing secret'
-                    : 'Enter provider signing secret or generate one'
+                    ? 'Leave blank to keep current'
+                    : 'Paste secret or generate one'
                 }
                 value={signingSecret}
                 onChange={(e) => {
@@ -505,84 +461,81 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
                 }}
                 disabled={clearSecret}
                 autoComplete="new-password"
-                style={{ flex: 1, minWidth: '240px', fontFamily: 'var(--font-mono)', fontSize: '13px', opacity: clearSecret ? 0.5 : 1 }}
               />
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setShowSecret((v) => !v)}
-                disabled={clearSecret}
-                style={{ fontSize: '12px' }}
-              >
-                {showSecret ? 'Hide' : 'Show'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => {
-                  setSigningSecret(generateSecret());
-                  setShowSecret(true);
-                  setClearSecret(false);
-                }}
-                disabled={clearSecret}
-                style={{ fontSize: '12px' }}
-              >
-                Generate
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => handleCopyUrl('form-secret', signingSecret)}
-                disabled={clearSecret || !signingSecret}
-                style={{ fontSize: '12px', opacity: clearSecret || !signingSecret ? 0.5 : 1 }}
-              >
-                {copiedId === 'form-secret' ? 'Copied!' : 'Copy'}
-              </button>
-            </div>
-            {editingSource?.has_signing_secret && (
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: 'var(--text-secondary)', marginTop: '4px', cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={clearSecret}
-                  onChange={(e) => {
-                    setClearSecret(e.target.checked);
-                    if (e.target.checked) setSigningSecret('');
+              <div style={{ display: 'flex', gap: '6px', marginTop: '2px' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  onClick={() => setShowSecret((v) => !v)}
+                  disabled={clearSecret}
+                >
+                  {showSecret ? 'Hide' : 'Show'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  onClick={() => {
+                    setSigningSecret(generateSecret());
+                    setShowSecret(true);
+                    setClearSecret(false);
                   }}
-                />
-                Remove existing signing secret (disable signature verification)
-              </label>
-            )}
-            <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-              Stored in SQLite and never returned by the API. Leave blank to accept unsigned webhooks.
-            </span>
-          </div>
+                  disabled={clearSecret}
+                >
+                  Generate
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  onClick={() => handleCopyUrl('form-secret', signingSecret)}
+                  disabled={clearSecret || !signingSecret}
+                >
+                  {copiedId === 'form-secret' ? <CheckIcon size={11} /> : <CopyIcon size={11} />}
+                  {copiedId === 'form-secret' ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+              {editingSource?.has_signing_secret && (
+                <label style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '12px', color: 'var(--text-secondary)', marginTop: '4px', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={clearSecret}
+                    onChange={(e) => {
+                      setClearSecret(e.target.checked);
+                      if (e.target.checked) setSigningSecret('');
+                    }}
+                  />
+                  Remove existing secret
+                </label>
+              )}
+              <span className="field-hint">Never returned by the API after saving.</span>
+            </div>
 
-          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', color: 'var(--text-secondary)', cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={active}
-              onChange={(e) => setActive(e.target.checked)}
-            />
-            Active (accept incoming webhooks on this source)
-          </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={active}
+                onChange={(e) => setActive(e.target.checked)}
+              />
+              Active (accept incoming webhooks)
+            </label>
 
-          <div style={{ display: 'flex', gap: '10px', marginTop: '8px' }}>
-            <button type="submit" className="btn btn-primary" disabled={isSubmitting}>
-              {isSubmitting
-                ? editingSource
-                  ? 'Saving...'
-                  : 'Creating...'
-                : editingSource
-                  ? 'Save Changes'
-                  : 'Create Source'}
-            </button>
-            {editingSource && (
-              <button type="button" className="btn btn-secondary" onClick={resetForm} disabled={isSubmitting}>
-                Cancel
+            <div style={{ display: 'flex', gap: '8px', paddingTop: '4px' }}>
+              <button type="submit" className="btn btn-primary" style={{ flex: 1 }} disabled={isSubmitting}>
+                {isSubmitting
+                  ? editingSource
+                    ? 'Saving...'
+                    : 'Creating...'
+                  : editingSource
+                    ? 'Save Changes'
+                    : 'Create Source'}
               </button>
-            )}
-          </div>
-        </form>
+              {editingSource && (
+                <button type="button" className="btn btn-secondary" onClick={resetForm} disabled={isSubmitting}>
+                  Cancel
+                </button>
+              )}
+            </div>
+          </form>
+        </div>
       </div>
     </div>
   );

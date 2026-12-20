@@ -1,115 +1,146 @@
+import { ActivityIcon, AlertTriangleIcon, ClockIcon, TargetIcon } from './Icons.tsx';
 
 interface StatsCardsProps {
   stats: any;
+  expandedChart?: boolean;
 }
 
-export function StatsCards({ stats }: StatsCardsProps) {
+export function StatsCards({ stats, expandedChart = false }: StatsCardsProps) {
   if (!stats) return null;
 
-  // Compute Sparkline Path
-  const events = stats.events_per_hour || [];
-  const counts = events.map((h: any) => h.count);
+  const events: { hour: string; count: number }[] = stats.events_per_hour || [];
+  const counts = events.map((h) => h.count);
   const maxCount = Math.max(...counts, 1);
-  const chartHeight = 60;
-  const chartWidth = 320;
-  
-  const points = events.map((h: any, i: number) => {
-    const x = (i / Math.max(events.length - 1, 1)) * chartWidth;
-    const y = chartHeight - (h.count / maxCount) * (chartHeight - 10);
-    return `${x},${y}`;
-  }).join(' ');
+  const chartHeight = expandedChart ? 140 : 48;
+  const chartWidth = expandedChart ? 640 : 280;
 
-  const filledPoints = events.length > 0 
-    ? `0,${chartHeight} ${points} ${chartWidth},${chartHeight}`
-    : '';
+  const points = events
+    .map((h, i) => {
+      const x = (i / Math.max(events.length - 1, 1)) * chartWidth;
+      const y = chartHeight - (h.count / maxCount) * (chartHeight - 8) - 2;
+      return `${x},${y}`;
+    })
+    .join(' ');
 
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px', marginBottom: '32px' }}>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '20px' }}>
-        {/* Card 1: Total Events */}
-        <div className="glass animate-fade-in" style={{ padding: '24px', borderRadius: '12px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-            <span style={{ color: 'var(--text-secondary)', fontSize: '14px', fontWeight: 500 }}>Total Webhooks</span>
-            <span style={{ fontSize: '20px' }}>🪝</span>
-          </div>
-          <div style={{ fontSize: '32px', fontWeight: 'bold', letterSpacing: '-1px' }}>
-            {stats.total_events.toLocaleString()}
-          </div>
-          <div style={{ color: 'var(--success-color)', fontSize: '12px', marginTop: '4px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-            <span>⚡</span> +{stats.events_today} received today
-          </div>
+  const filledPoints = events.length > 0 ? `0,${chartHeight} ${points} ${chartWidth},${chartHeight}` : '';
+
+  const chartCard = events.length > 0 && (
+    <div className={`stat-card ${expandedChart ? '' : 'kpi-strip-chart'}`} style={{ gap: '8px' }}>
+      <div className="stat-label">
+        <span>Volume (Last 24h)</span>
+        <span className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+          Peak {maxCount}/hr
+        </span>
+      </div>
+      <div style={{ width: '100%', height: expandedChart ? '150px' : '50px' }}>
+        <svg viewBox={`0 0 ${chartWidth} ${chartHeight}`} width="100%" height="100%" preserveAspectRatio="none">
+          <defs>
+            <linearGradient id={expandedChart ? 'chartGradFull' : 'chartGradCompact'} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="var(--accent-color)" stopOpacity="0.32" />
+              <stop offset="100%" stopColor="var(--accent-color)" stopOpacity="0.0" />
+            </linearGradient>
+          </defs>
+          <line x1="0" y1={chartHeight / 2} x2={chartWidth} y2={chartHeight / 2} stroke="rgba(255,255,255,0.04)" strokeWidth="1" />
+          <line x1="0" y1={chartHeight - 1} x2={chartWidth} y2={chartHeight - 1} stroke="rgba(255,255,255,0.07)" strokeWidth="1" />
+          {points && (
+            <polygon
+              points={filledPoints}
+              fill={`url(#${expandedChart ? 'chartGradFull' : 'chartGradCompact'})`}
+            />
+          )}
+          {points && (
+            <polyline
+              points={points}
+              fill="none"
+              stroke="var(--accent-color)"
+              strokeWidth={expandedChart ? '2' : '1.75'}
+              strokeLinejoin="round"
+            />
+          )}
+        </svg>
+      </div>
+      {expandedChart && (
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: 'var(--text-muted)' }}>
+          <span>{events[0]?.hour?.slice(11, 16) || '24h ago'}</span>
+          <span>{events[Math.floor(events.length / 2)]?.hour?.slice(11, 16) || '12h ago'}</span>
+          <span>Now</span>
         </div>
+      )}
+    </div>
+  );
 
-        {/* Card 2: Success Rate */}
-        <div className="glass animate-fade-in" style={{ padding: '24px', borderRadius: '12px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-            <span style={{ color: 'var(--text-secondary)', fontSize: '14px', fontWeight: 500 }}>Delivery Rate</span>
-            <span style={{ fontSize: '20px' }}>🎯</span>
-          </div>
-          <div style={{ fontSize: '32px', fontWeight: 'bold', letterSpacing: '-1px', color: stats.success_rate >= 95 ? 'var(--success-color)' : 'var(--warning-color)' }}>
-            {stats.success_rate}%
-          </div>
-          <div style={{ color: 'var(--text-secondary)', fontSize: '12px', marginTop: '4px' }}>
-            Successful / total deliveries
-          </div>
+  const cards = (
+    <>
+      <div className="stat-card animate-fade-in">
+        <div className="stat-label">
+          <span>Total Webhooks</span>
+          <ActivityIcon size={14} style={{ color: 'var(--text-muted)' }} />
         </div>
-
-        {/* Card 3: Pending Queued */}
-        <div className="glass animate-fade-in" style={{ padding: '24px', borderRadius: '12px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-            <span style={{ color: 'var(--text-secondary)', fontSize: '14px', fontWeight: 500 }}>Pending Queue</span>
-            <span style={{ fontSize: '20px' }}>⏳</span>
-          </div>
-          <div style={{ fontSize: '32px', fontWeight: 'bold', letterSpacing: '-1px', color: stats.pending_deliveries > 0 ? 'var(--warning-color)' : 'var(--text-primary)' }}>
-            {stats.pending_deliveries}
-          </div>
-          <div style={{ color: 'var(--text-secondary)', fontSize: '12px', marginTop: '4px' }}>
-            Currently in retry loop
-          </div>
-        </div>
-
-        {/* Card 4: Dead Letter */}
-        <div className="glass animate-fade-in" style={{ padding: '24px', borderRadius: '12px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-            <span style={{ color: 'var(--text-secondary)', fontSize: '14px', fontWeight: 500 }}>Dead Letter Queue</span>
-            <span style={{ fontSize: '20px' }}>💀</span>
-          </div>
-          <div style={{ fontSize: '32px', fontWeight: 'bold', letterSpacing: '-1px', color: stats.dead_deliveries > 0 ? 'var(--error-color)' : 'var(--text-primary)' }}>
-            {stats.dead_deliveries}
-          </div>
-          <div style={{ color: 'var(--text-secondary)', fontSize: '12px', marginTop: '4px' }}>
-            Exceeded retry limit
-          </div>
+        <div className="stat-value">{stats.total_events.toLocaleString()}</div>
+        <div className="stat-meta" style={{ color: '#34d399' }}>
+          +{stats.events_today.toLocaleString()} today
         </div>
       </div>
 
-      {/* Sparkline Chart */}
-      {events.length > 0 && (
-        <div className="glass" style={{ padding: '24px', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '16px', fontWeight: 600 }}>Webhook Ingestion (Last 24h)</span>
-            <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>Max: {maxCount} / hr</span>
-          </div>
-          <div style={{ width: '100%', height: '80px', position: 'relative' }}>
-            <svg viewBox={`0 0 ${chartWidth} ${chartHeight}`} width="100%" height="100%" preserveAspectRatio="none">
-              <defs>
-                <linearGradient id="chartGradient" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="var(--accent-color)" stopOpacity="0.4"/>
-                  <stop offset="100%" stopColor="var(--accent-color)" stopOpacity="0.0"/>
-                </linearGradient>
-              </defs>
-              {/* Grid lines */}
-              <line x1="0" y1={chartHeight / 2} x2={chartWidth} y2={chartHeight / 2} stroke="rgba(255,255,255,0.03)" strokeWidth="1" />
-              <line x1="0" y1={chartHeight - 1} x2={chartWidth} y2={chartHeight - 1} stroke="rgba(255,255,255,0.05)" strokeWidth="1" />
-              
-              {/* Fill area */}
-              {points && <polygon points={filledPoints} fill="url(#chartGradient)" />}
-              {/* Sparkline line */}
-              {points && <polyline points={points} fill="none" stroke="var(--accent-color)" strokeWidth="2" />}
-            </svg>
-          </div>
+      <div className="stat-card animate-fade-in">
+        <div className="stat-label">
+          <span>Delivery Rate</span>
+          <TargetIcon size={14} style={{ color: 'var(--text-muted)' }} />
         </div>
-      )}
+        <div
+          className="stat-value"
+          style={{ color: stats.success_rate >= 95 ? '#34d399' : stats.success_rate >= 80 ? '#fbbf24' : '#f87171' }}
+        >
+          {stats.success_rate}%
+        </div>
+        <div className="stat-meta">
+          {stats.successful_deliveries.toLocaleString()} / {stats.total_deliveries.toLocaleString()} deliveries
+        </div>
+      </div>
+
+      <div className="stat-card animate-fade-in">
+        <div className="stat-label">
+          <span>Pending Queue</span>
+          <ClockIcon size={14} style={{ color: 'var(--text-muted)' }} />
+        </div>
+        <div
+          className="stat-value"
+          style={{ color: stats.pending_deliveries > 0 ? '#fbbf24' : 'var(--text-primary)' }}
+        >
+          {stats.pending_deliveries.toLocaleString()}
+        </div>
+        <div className="stat-meta">Awaiting dispatch / retry</div>
+      </div>
+
+      <div className="stat-card animate-fade-in">
+        <div className="stat-label">
+          <span>Dead Letter</span>
+          <AlertTriangleIcon size={14} style={{ color: 'var(--text-muted)' }} />
+        </div>
+        <div
+          className="stat-value"
+          style={{ color: stats.dead_deliveries > 0 ? '#f87171' : 'var(--text-primary)' }}
+        >
+          {stats.dead_deliveries.toLocaleString()}
+        </div>
+        <div className="stat-meta">Exceeded max retries</div>
+      </div>
+    </>
+  );
+
+  if (expandedChart) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <div className="kpi-grid-4">{cards}</div>
+        {chartCard}
+      </div>
+    );
+  }
+
+  return (
+    <div className="kpi-strip">
+      {cards}
+      {chartCard}
     </div>
   );
 }

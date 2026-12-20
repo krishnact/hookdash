@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../api/client.ts';
+import { DatabaseIcon, TrashIcon, XIcon } from './Icons.tsx';
 
 interface RetentionConfig {
   enabled: boolean;
@@ -126,207 +127,165 @@ export function RetentionSettings() {
   }
 
   return (
-    <div className="glass" style={{ padding: '24px', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap' }}>
-        <div>
-          <h2 style={{ fontSize: '18px', fontWeight: 600 }}>Data Retention &amp; SQLite Cleanup</h2>
-          <p style={{ fontSize: '13px', color: 'var(--text-secondary)', marginTop: '4px' }}>
-            Automatically prune old webhook events in small batches. Pending and retrying events are never deleted.
-          </p>
+    <div className="card">
+      <div className="card-header">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <DatabaseIcon size={15} style={{ color: 'var(--text-secondary)' }} />
+          <div>
+            <h2 className="card-title">Data Retention &amp; SQLite Cleanup</h2>
+            <p className="card-subtitle">Prunes expired events in batches without deleting pending or retrying rows</p>
+          </div>
         </div>
-        <span
-          style={{
-            fontSize: '12px',
-            padding: '3px 10px',
-            borderRadius: '9999px',
-            background: isCustomized ? 'rgba(59, 130, 246, 0.12)' : 'rgba(255, 255, 255, 0.05)',
-            color: isCustomized ? 'var(--accent-color)' : 'var(--text-secondary)',
-            border: `1px solid ${isCustomized ? 'rgba(59, 130, 246, 0.25)' : 'var(--border-color)'}`,
-          }}
-        >
-          {isCustomized ? 'Customized (Dashboard Override)' : 'Using Config Defaults'}
+        <span className={`badge ${isCustomized ? 'badge-accent' : 'badge-neutral'}`}>
+          {isCustomized ? 'Customized' : 'Defaults'}
         </span>
       </div>
 
-      {/* Live DB stats strip */}
-      {status && (
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
-            gap: '12px',
-            padding: '14px',
-            borderRadius: '8px',
-            background: 'rgba(255, 255, 255, 0.02)',
-            border: '1px solid var(--border-color)',
-            fontSize: '12px',
-          }}
-        >
-          <div>
-            <div style={{ color: 'var(--text-muted)' }}>SQLite Size</div>
-            <div style={{ fontSize: '16px', fontWeight: 600, fontFamily: 'var(--font-mono)', marginTop: '2px' }}>
-              {formatBytes(status.db_size_bytes)}
-            </div>
+      <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        {feedback && (
+          <div className={`banner ${feedback.type === 'success' ? 'banner-success' : 'banner-error'}`}>
+            <span>{feedback.message}</span>
+            <button type="button" className="banner-close" onClick={() => setFeedback(null)} aria-label="Dismiss">
+              <XIcon size={14} />
+            </button>
           </div>
-          <div>
-            <div style={{ color: 'var(--text-muted)' }}>Stored Events</div>
-            <div style={{ fontSize: '16px', fontWeight: 600, fontFamily: 'var(--font-mono)', marginTop: '2px' }}>
-              {status.total_events.toLocaleString()}
-            </div>
-          </div>
-          <div>
-            <div style={{ color: 'var(--text-muted)' }}>Last Cleanup</div>
-            <div style={{ fontSize: '13px', fontWeight: 500, marginTop: '4px' }}>
-              {status.last_run_at
-                ? `${new Date(status.last_run_at).toLocaleString()} (${status.last_deleted_events} pruned)`
-                : 'Not run yet'}
-            </div>
-          </div>
-          <div>
-            <div style={{ color: 'var(--text-muted)' }}>Last Compact (VACUUM)</div>
-            <div style={{ fontSize: '13px', fontWeight: 500, marginTop: '4px' }}>
-              {status.last_vacuumed_at ? new Date(status.last_vacuumed_at).toLocaleString() : 'Never'}
-            </div>
-          </div>
-        </div>
-      )}
+        )}
 
-      {feedback && (
-        <div
-          style={{
-            padding: '12px 16px',
-            borderRadius: '8px',
-            border: `1px solid ${feedback.type === 'success' ? 'rgba(16, 185, 129, 0.35)' : 'rgba(239, 68, 68, 0.35)'}`,
-            background: feedback.type === 'success' ? 'rgba(16, 185, 129, 0.08)' : 'rgba(239, 68, 68, 0.08)',
-            color: feedback.type === 'success' ? 'var(--success-color)' : 'var(--error-color)',
-            fontSize: '13px',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-          }}
-        >
-          <span>{feedback.message}</span>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            style={{ background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: '16px' }}
-            aria-label="Dismiss message"
-          >
-            ×
-          </button>
-        </div>
-      )}
+        {status && (
+          <div className="kpi-grid-4">
+            <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
+              <div className="field-hint">SQLite Size</div>
+              <div className="mono" style={{ fontSize: '16px', fontWeight: 600, marginTop: '2px' }}>
+                {formatBytes(status.db_size_bytes)}
+              </div>
+            </div>
+            <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
+              <div className="field-hint">Stored Events</div>
+              <div className="mono" style={{ fontSize: '16px', fontWeight: 600, marginTop: '2px' }}>
+                {status.total_events.toLocaleString()}
+              </div>
+            </div>
+            <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
+              <div className="field-hint">Last Cleanup</div>
+              <div style={{ fontSize: '12px', fontWeight: 500, marginTop: '4px' }}>
+                {status.last_run_at
+                  ? `${new Date(status.last_run_at).toLocaleString()} (${status.last_deleted_events} pruned)`
+                  : 'Not run yet'}
+              </div>
+            </div>
+            <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
+              <div className="field-hint">Last VACUUM</div>
+              <div style={{ fontSize: '12px', fontWeight: 500, marginTop: '4px' }}>
+                {status.last_vacuumed_at ? new Date(status.last_vacuumed_at).toLocaleString() : 'Never'}
+              </div>
+            </div>
+          </div>
+        )}
 
-      <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-        <div style={{ display: 'flex', gap: '24px', flexWrap: 'wrap' }}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={form.enabled}
-              onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
-            />
-            Enable automatic cleanup
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={form.keep_dead_letter}
-              onChange={(e) => setForm({ ...form, keep_dead_letter: e.target.checked })}
-            />
-            Preserve dead-letter events
-          </label>
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px' }}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            <label htmlFor="retention-days" style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
-              Retention Days
+        <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div style={{ display: 'flex', gap: '20px', flexWrap: 'wrap' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '12.5px', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={form.enabled}
+                onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
+              />
+              Enable automatic cleanup
             </label>
-            <input
-              id="retention-days"
-              type="number"
-              className="input"
-              min={1}
-              max={3650}
-              value={form.retention_days}
-              onChange={(e) => setForm({ ...form, retention_days: parseInt(e.target.value, 10) || 1 })}
-              required
-            />
-            <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-              Default: {defaults?.retention_days} days
-            </span>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            <label htmlFor="cleanup-interval" style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
-              Cleanup Interval (minutes)
+            <label style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '12.5px', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={form.keep_dead_letter}
+                onChange={(e) => setForm({ ...form, keep_dead_letter: e.target.checked })}
+              />
+              Preserve dead-letter events
             </label>
-            <input
-              id="cleanup-interval"
-              type="number"
-              className="input"
-              min={5}
-              max={1440}
-              value={form.cleanup_interval_minutes}
-              onChange={(e) => setForm({ ...form, cleanup_interval_minutes: parseInt(e.target.value, 10) || 5 })}
-              required
-            />
-            <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-              Default: {defaults?.cleanup_interval_minutes}m
-            </span>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            <label htmlFor="cleanup-batch-size" style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
-              Batch Size
-            </label>
-            <input
-              id="cleanup-batch-size"
-              type="number"
-              className="input"
-              min={50}
-              max={5000}
-              value={form.batch_size}
-              onChange={(e) => setForm({ ...form, batch_size: parseInt(e.target.value, 10) || 50 })}
-              required
-            />
-            <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-              Rows per batch · Default: {defaults?.batch_size}
-            </span>
-          </div>
-        </div>
+          <div className="form-grid-3">
+            <div className="field">
+              <label htmlFor="retention-days" className="field-label">Retention Days</label>
+              <input
+                id="retention-days"
+                type="number"
+                className="input mono"
+                min={1}
+                max={3650}
+                value={form.retention_days}
+                onChange={(e) => setForm({ ...form, retention_days: parseInt(e.target.value, 10) || 1 })}
+                required
+              />
+              <span className="field-hint">Default: {defaults?.retention_days} days</span>
+            </div>
 
-        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '4px' }}>
-          <button type="submit" className="btn btn-primary" disabled={saving || running}>
-            {saving ? 'Saving...' : 'Save Retention Settings'}
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={handleReset}
-            disabled={saving || running || !isCustomized}
-            style={{ opacity: !isCustomized ? 0.5 : 1, cursor: !isCustomized ? 'not-allowed' : 'pointer' }}
-          >
-            Reset Defaults
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => handleRunCleanup(false)}
-            disabled={saving || running}
-          >
-            {running ? 'Running...' : 'Run Cleanup Now'}
-          </button>
-          <button
-            type="button"
-            className="btn btn-danger"
-            onClick={() => handleRunCleanup(true)}
-            disabled={saving || running}
-          >
-            Cleanup &amp; Compact DB
-          </button>
-        </div>
-      </form>
+            <div className="field">
+              <label htmlFor="cleanup-interval" className="field-label">Cleanup Interval (min)</label>
+              <input
+                id="cleanup-interval"
+                type="number"
+                className="input mono"
+                min={5}
+                max={1440}
+                value={form.cleanup_interval_minutes}
+                onChange={(e) => setForm({ ...form, cleanup_interval_minutes: parseInt(e.target.value, 10) || 5 })}
+                required
+              />
+              <span className="field-hint">Default: {defaults?.cleanup_interval_minutes}m</span>
+            </div>
+
+            <div className="field">
+              <label htmlFor="cleanup-batch-size" className="field-label">Batch Size</label>
+              <input
+                id="cleanup-batch-size"
+                type="number"
+                className="input mono"
+                min={50}
+                max={5000}
+                value={form.batch_size}
+                onChange={(e) => setForm({ ...form, batch_size: parseInt(e.target.value, 10) || 50 })}
+                required
+              />
+              <span className="field-hint">Rows/batch · def {defaults?.batch_size}</span>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap', paddingTop: '2px' }}>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button type="submit" className="btn btn-primary btn-sm" disabled={saving || running}>
+                {saving ? 'Saving...' : 'Save Retention Settings'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleReset}
+                disabled={saving || running || !isCustomized}
+              >
+                Reset Defaults
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => handleRunCleanup(false)}
+                disabled={saving || running}
+              >
+                <TrashIcon size={12} />
+                {running ? 'Running...' : 'Run Cleanup Now'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                onClick={() => handleRunCleanup(true)}
+                disabled={saving || running}
+              >
+                Cleanup &amp; Compact DB
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
     </div>
   );
 }

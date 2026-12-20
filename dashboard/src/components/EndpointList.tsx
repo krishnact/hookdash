@@ -1,6 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../api/client.ts';
 import { copyToClipboard } from '../utils/clipboard.ts';
+import {
+  CheckIcon,
+  CopyIcon,
+  EditIcon,
+  SendIcon,
+  TrashIcon,
+  XIcon,
+} from './Icons.tsx';
 
 interface EndpointListProps {
   sources: any[];
@@ -23,7 +31,7 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
-  // Form State (shared between Create and Edit)
+  // Form State
   const [editingEndpoint, setEditingEndpoint] = useState<any | null>(null);
   const [url, setUrl] = useState('');
   const [sourceId, setSourceId] = useState('');
@@ -41,9 +49,9 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
     const ok = await copyToClipboard(text);
     if (ok) {
       setCopiedId(id);
-      setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 2000);
+      setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
     } else {
-      setFeedback({ type: 'error', message: 'Could not copy URL to clipboard. Please select and copy it manually.' });
+      setFeedback({ type: 'error', message: 'Could not copy URL to clipboard. Please select and copy manually.' });
     }
   };
 
@@ -131,7 +139,7 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
     if (hasCount !== hasWindow) {
       setFeedback({
         type: 'error',
-        message: 'Set both Max Messages and Window (seconds) to enable rate limiting, or leave both blank.',
+        message: 'Set both Max Messages and Window (sec), or leave both blank.',
       });
       return;
     }
@@ -142,11 +150,11 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
       rate_limit_count = parseInt(rateLimitCountStr, 10);
       rate_limit_window_sec = parseInt(rateLimitWindowStr, 10);
       if (Number.isNaN(rate_limit_count) || rate_limit_count < 1 || rate_limit_count > 100000) {
-        setFeedback({ type: 'error', message: 'Max Messages must be an integer between 1 and 100000.' });
+        setFeedback({ type: 'error', message: 'Max Messages must be between 1 and 100000.' });
         return;
       }
       if (Number.isNaN(rate_limit_window_sec) || rate_limit_window_sec < 1 || rate_limit_window_sec > 86400) {
-        setFeedback({ type: 'error', message: 'Window (seconds) must be an integer between 1 and 86400.' });
+        setFeedback({ type: 'error', message: 'Window (sec) must be between 1 and 86400.' });
         return;
       }
     }
@@ -170,12 +178,12 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
         await api.updateEndpoint(editingEndpoint.id, payload);
         resetForm();
         await fetchEndpoints();
-        setFeedback({ type: 'success', message: 'Endpoint updated successfully.' });
+        setFeedback({ type: 'success', message: 'Endpoint updated.' });
       } else {
         await api.createEndpoint(payload);
         resetForm();
         await fetchEndpoints();
-        setFeedback({ type: 'success', message: 'Endpoint created successfully.' });
+        setFeedback({ type: 'success', message: 'Endpoint created.' });
       }
     } catch (err: any) {
       setFeedback({ type: 'error', message: `Failed to save endpoint: ${err.message}` });
@@ -215,15 +223,9 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
       setFeedback(null);
       const res = await api.testEndpoint(id);
       if (res.success) {
-        setFeedback({
-          type: 'success',
-          message: `Test succeeded (HTTP ${res.status_code}).`,
-        });
+        setFeedback({ type: 'success', message: `Test succeeded (HTTP ${res.status_code}).` });
       } else {
-        setFeedback({
-          type: 'error',
-          message: `Test failed: ${res.error || `HTTP ${res.status_code}`}`,
-        });
+        setFeedback({ type: 'error', message: `Test failed: ${res.error || `HTTP ${res.status_code}`}` });
       }
     } catch (err: any) {
       setFeedback({ type: 'error', message: `Test request failed: ${err.message}` });
@@ -237,249 +239,202 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '32px' }} className="animate-fade-in">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }} className="animate-fade-in">
       {feedback && (
-        <div
-          className="glass"
-          style={{
-            padding: '14px 18px',
-            borderRadius: '10px',
-            borderColor: feedback.type === 'success' ? 'rgba(16, 185, 129, 0.35)' : 'rgba(239, 68, 68, 0.35)',
-            background: feedback.type === 'success' ? 'rgba(16, 185, 129, 0.08)' : 'rgba(239, 68, 68, 0.08)',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: '12px',
-          }}
-        >
-          <span style={{ fontSize: '14px', color: feedback.type === 'success' ? 'var(--success-color)' : 'var(--error-color)' }}>
-            {feedback.message}
-          </span>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              color: 'var(--text-secondary)',
-              cursor: 'pointer',
-              fontSize: '16px',
-              padding: '0 4px',
-            }}
-            aria-label="Dismiss message"
-          >
-            ×
+        <div className={`banner ${feedback.type === 'success' ? 'banner-success' : 'banner-error'}`}>
+          <span>{feedback.message}</span>
+          <button type="button" className="banner-close" onClick={() => setFeedback(null)} aria-label="Dismiss">
+            <XIcon size={14} />
           </button>
         </div>
       )}
 
-      {/* List Endpoints */}
-      <div className="glass" style={{ padding: '24px', borderRadius: '12px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '12px' }}>
-          <h2 style={{ fontSize: '18px', fontWeight: 600 }}>Configured Endpoints</h2>
-          {rateLimiterStatus && (
-            <span
-              style={{
-                fontSize: '12px',
-                padding: '3px 10px',
-                borderRadius: '9999px',
-                background:
-                  rateLimiterStatus.backend === 'redis'
-                    ? 'rgba(16, 185, 129, 0.1)'
+      <div className="split-layout">
+        {/* Left: Endpoints Table */}
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">Forwarding Endpoints</h2>
+              <p className="card-subtitle">Destinations receiving verified webhook deliveries</p>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              {rateLimiterStatus && (
+                <span
+                  className={`badge ${
+                    rateLimiterStatus.backend === 'redis'
+                      ? 'badge-success'
+                      : rateLimiterStatus.redis_configured
+                        ? 'badge-pending'
+                        : 'badge-neutral'
+                  }`}
+                >
+                  <span className="badge-dot" />
+                  {rateLimiterStatus.backend === 'redis'
+                    ? 'Redis RL'
                     : rateLimiterStatus.redis_configured
-                      ? 'rgba(245, 158, 11, 0.1)'
-                      : 'rgba(255, 255, 255, 0.05)',
-                color:
-                  rateLimiterStatus.backend === 'redis'
-                    ? 'var(--success-color)'
-                    : rateLimiterStatus.redis_configured
-                      ? 'var(--warning-color)'
-                      : 'var(--text-secondary)',
-                border: `1px solid ${
-                  rateLimiterStatus.backend === 'redis'
-                    ? 'rgba(16, 185, 129, 0.25)'
-                    : rateLimiterStatus.redis_configured
-                      ? 'rgba(245, 158, 11, 0.25)'
-                      : 'var(--border-color)'
-                }`,
-              }}
-            >
-              {rateLimiterStatus.backend === 'redis'
-                ? 'Rate Limiter: Redis'
-                : rateLimiterStatus.redis_configured
-                  ? 'Rate Limiter: Redis offline (In-Memory fallback)'
-                  : 'Rate Limiter: In-Memory'}
-            </span>
+                      ? 'Redis offline · Memory'
+                      : 'Memory RL'}
+                </span>
+              )}
+              <span className="badge badge-neutral mono">{endpoints.length}</span>
+            </div>
+          </div>
+
+          {error && (
+            <div style={{ padding: '12px 18px', color: '#f87171', fontSize: '12px' }}>{error}</div>
           )}
-        </div>
 
-        {error && <div style={{ color: 'var(--error-color)', marginBottom: '16px' }}>{error}</div>}
-
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', minWidth: '820px' }}>
-            <thead>
-              <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-secondary)', fontSize: '13px' }}>
-                <th style={{ padding: '12px 16px', fontWeight: 500 }}>Target URL</th>
-                <th style={{ padding: '12px 16px', fontWeight: 500 }}>Bound Source</th>
-                <th style={{ padding: '12px 16px', fontWeight: 500 }}>Rate Limit</th>
-                <th style={{ padding: '12px 16px', fontWeight: 500 }}>Circuit State</th>
-                <th style={{ padding: '12px 16px', fontWeight: 500 }}>Status</th>
-                <th style={{ padding: '12px 16px', fontWeight: 500 }}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {endpoints.length === 0 ? (
+          <div className="table-wrap">
+            <table className="data-table" style={{ minWidth: '640px' }}>
+              <thead>
                 <tr>
-                  <td colSpan={6} style={{ padding: '40px 16px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                    No forwarding endpoints configured yet.
-                  </td>
+                  <th>Target URL</th>
+                  <th>Source</th>
+                  <th>Rate Limit</th>
+                  <th>Circuit</th>
+                  <th>Status</th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
                 </tr>
-              ) : (
-                endpoints.map((ep) => (
-                  <tr key={ep.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.03)', fontSize: '14px' }}>
-                    <td style={{ padding: '16px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                        <span style={{ fontWeight: 500 }}>{ep.url}</span>
-                        <button
-                          type="button"
-                          className="btn btn-secondary"
-                          style={{ padding: '2px 8px', fontSize: '11px' }}
-                          onClick={() => handleCopyUrl(ep.id, ep.url)}
-                        >
-                          {copiedId === ep.id ? 'Copied!' : 'Copy'}
-                        </button>
-                      </div>
-                      <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px', display: 'flex', gap: '12px' }}>
-                        <span>Timeout: {ep.timeout_ms}ms</span>
-                        <span>Max Retries: {ep.max_retries}</span>
-                      </div>
-                      {ep.event_filter && (
-                        <div style={{ marginTop: '6px', display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
-                          {ep.event_filter.map((filter: string, idx: number) => (
-                            <span key={idx} style={{ fontSize: '10px', background: 'rgba(59,130,246,0.1)', color: 'var(--accent-color)', padding: '1px 6px', borderRadius: '4px', border: '1px solid rgba(59,130,246,0.2)' }}>
-                              {filter}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </td>
-                    <td style={{ padding: '16px' }}>
-                      {ep.source_name ? (
-                        <span style={{ background: 'rgba(255,255,255,0.05)', padding: '2px 8px', borderRadius: '4px', fontSize: '12px', border: '1px solid var(--border-color)' }}>
-                          {ep.source_name}
-                        </span>
-                      ) : (
-                        <span style={{ color: 'var(--text-muted)', fontSize: '13px' }}>Universal (Any)</span>
-                      )}
-                    </td>
-                    <td style={{ padding: '16px' }}>
-                      {ep.rate_limit_count && ep.rate_limit_window_sec ? (
-                        <span
-                          style={{
-                            fontFamily: 'var(--font-mono)',
-                            fontSize: '12px',
-                            background: 'rgba(59, 130, 246, 0.1)',
-                            color: 'var(--accent-color)',
-                            padding: '2px 8px',
-                            borderRadius: '4px',
-                            border: '1px solid rgba(59, 130, 246, 0.2)',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          {ep.rate_limit_count} / {ep.rate_limit_window_sec}s
-                        </span>
-                      ) : (
-                        <span style={{ color: 'var(--text-muted)', fontSize: '13px' }}>Unlimited</span>
-                      )}
-                    </td>
-                    <td style={{ padding: '16px' }}>
-                      <span
-                        style={{
-                          textTransform: 'capitalize',
-                          color: ep.circuit_state === 'closed' ? 'var(--success-color)' : ep.circuit_state === 'open' ? 'var(--error-color)' : 'var(--warning-color)',
-                          fontWeight: 500,
-                        }}
-                      >
-                        {ep.circuit_state}
-                      </span>
-                    </td>
-                    <td style={{ padding: '16px' }}>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleActive(ep)}
-                        style={{
-                          background: ep.active ? 'rgba(16, 185, 129, 0.1)' : 'rgba(255, 255, 255, 0.05)',
-                          border: '1px solid',
-                          borderColor: ep.active ? 'rgba(16, 185, 129, 0.2)' : 'var(--border-color)',
-                          color: ep.active ? 'var(--success-color)' : 'var(--text-secondary)',
-                          padding: '4px 10px',
-                          borderRadius: '6px',
-                          cursor: 'pointer',
-                          fontSize: '12px',
-                        }}
-                      >
-                        {ep.active ? 'Active' : 'Inactive'}
-                      </button>
-                    </td>
-                    <td style={{ padding: '16px' }}>
-                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                        <button
-                          type="button"
-                          className="btn btn-secondary"
-                          style={{ padding: '4px 10px', fontSize: '12px' }}
-                          onClick={() => startEdit(ep)}
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-secondary"
-                          style={{ padding: '4px 10px', fontSize: '12px' }}
-                          onClick={() => handleTestEndpoint(ep.id)}
-                          disabled={testingEndpointId === ep.id}
-                        >
-                          {testingEndpointId === ep.id ? 'Testing...' : 'Test'}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-danger"
-                          style={{ padding: '4px 10px', fontSize: '12px' }}
-                          onClick={() => handleDelete(ep.id)}
-                        >
-                          Delete
-                        </button>
+              </thead>
+              <tbody>
+                {endpoints.length === 0 ? (
+                  <tr>
+                    <td colSpan={6}>
+                      <div className="empty-state">
+                        <span style={{ color: 'var(--text-secondary)', fontWeight: 500 }}>No endpoints yet</span>
+                        <span style={{ fontSize: '12px' }}>Add a forwarding URL using the panel on the right.</span>
                       </div>
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                ) : (
+                  endpoints.map((ep) => {
+                    const isEditing = editingEndpoint?.id === ep.id;
+                    return (
+                      <tr key={ep.id} className={isEditing ? 'row-editing' : undefined}>
+                        <td>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <span style={{ fontWeight: 500, wordBreak: 'break-all' }}>{ep.url}</span>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-xs"
+                              onClick={() => handleCopyUrl(ep.id, ep.url)}
+                              title="Copy URL"
+                            >
+                              {copiedId === ep.id ? <CheckIcon size={11} /> : <CopyIcon size={11} />}
+                            </button>
+                          </div>
+                          <div className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                            {ep.timeout_ms}ms timeout · {ep.max_retries} retries
+                          </div>
+                          {ep.event_filter && ep.event_filter.length > 0 && (
+                            <div style={{ marginTop: '4px', display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                              {ep.event_filter.map((filter: string, idx: number) => (
+                                <span key={idx} className="badge badge-accent mono" style={{ fontSize: '10px', padding: '1px 6px' }}>
+                                  {filter}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </td>
+                        <td>
+                          {ep.source_name ? (
+                            <span className="badge badge-neutral">{ep.source_name}</span>
+                          ) : (
+                            <span style={{ color: 'var(--text-muted)', fontSize: '12px' }}>Any</span>
+                          )}
+                        </td>
+                        <td>
+                          {ep.rate_limit_count && ep.rate_limit_window_sec ? (
+                            <span className="badge badge-accent mono">
+                              {ep.rate_limit_count}/{ep.rate_limit_window_sec}s
+                            </span>
+                          ) : (
+                            <span style={{ color: 'var(--text-muted)', fontSize: '12px' }}>Unlimited</span>
+                          )}
+                        </td>
+                        <td>
+                          <span
+                            className={`badge ${
+                              ep.circuit_state === 'closed'
+                                ? 'badge-success'
+                                : ep.circuit_state === 'open'
+                                  ? 'badge-failed'
+                                  : 'badge-pending'
+                            }`}
+                            style={{ textTransform: 'capitalize' }}
+                          >
+                            <span className="badge-dot" />
+                            {ep.circuit_state}
+                          </span>
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleActive(ep)}
+                            className={`toggle-pill ${ep.active ? 'toggle-pill-active' : ''}`}
+                          >
+                            <span className="badge-dot" style={{ background: ep.active ? 'var(--success-color)' : '#71717a' }} />
+                            {ep.active ? 'Active' : 'Off'}
+                          </button>
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '4px' }}>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-xs"
+                              onClick={() => startEdit(ep)}
+                              title="Edit endpoint"
+                            >
+                              <EditIcon size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-xs"
+                              onClick={() => handleTestEndpoint(ep.id)}
+                              disabled={testingEndpointId === ep.id}
+                              title="Send test webhook"
+                            >
+                              <SendIcon size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-xs"
+                              style={{ color: '#f87171' }}
+                              onClick={() => handleDelete(ep.id)}
+                              title="Delete endpoint"
+                            >
+                              <TrashIcon size={12} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
 
-      {/* Add / Edit Endpoint Form */}
-      <div className="glass" style={{ padding: '24px', borderRadius: '12px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-          <h3 style={{ fontSize: '16px', fontWeight: 600 }}>
-            {editingEndpoint ? `Edit Endpoint: ${editingEndpoint.url}` : 'Add Target Endpoint'}
-          </h3>
-          {editingEndpoint && (
-            <button
-              type="button"
-              className="btn btn-secondary"
-              style={{ padding: '4px 12px', fontSize: '12px' }}
-              onClick={() => resetForm()}
-            >
-              Cancel Edit
-            </button>
-          )}
-        </div>
+        {/* Right: Sticky Create / Edit Form */}
+        <div className="card sticky-panel">
+          <div className="card-header">
+            <div>
+              <h3 className="card-title">{editingEndpoint ? 'Edit Endpoint' : 'New Endpoint'}</h3>
+              <p className="card-subtitle">
+                {editingEndpoint ? editingEndpoint.url : 'Route webhooks to an HTTP target'}
+              </p>
+            </div>
+            {editingEndpoint && (
+              <button type="button" className="btn btn-ghost btn-xs" onClick={() => resetForm()}>
+                <XIcon size={12} /> Cancel
+              </button>
+            )}
+          </div>
 
-        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px' }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <label style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>Target URL</label>
+          <form onSubmit={handleSubmit} className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div className="field">
+              <label className="field-label">Target URL</label>
               <input
                 type="url"
                 className="input"
@@ -490,20 +445,18 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
               />
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <label style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>Bound Source</label>
-              <select
-                className="input"
-                value={sourceId}
-                onChange={(e) => setSourceId(e.target.value)}
-              >
-                <option value="">Universal (Deliver any webhook source)</option>
+            <div className="field">
+              <label className="field-label">Bound Source</label>
+              <select className="input" value={sourceId} onChange={(e) => setSourceId(e.target.value)}>
+                <option value="">Universal (any source)</option>
                 {sources.map((s) => (
-                  <option key={s.id} value={s.id}>{s.name} ({s.provider})</option>
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({s.provider})
+                  </option>
                 ))}
               </select>
               {sources.length === 0 && onNavigateToSources && (
-                <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                <span className="field-hint">
                   No sources yet.{' '}
                   <button
                     type="button"
@@ -512,7 +465,7 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
                       background: 'none',
                       border: 'none',
                       padding: 0,
-                      color: 'var(--accent-color)',
+                      color: '#60a5fa',
                       cursor: 'pointer',
                       fontSize: '11px',
                       textDecoration: 'underline',
@@ -520,118 +473,110 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
                   >
                     Create one in Sources
                   </button>
-                  .
                 </span>
               )}
             </div>
-          </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px' }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <label style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>Event Filters (comma separated)</label>
+            <div className="field">
+              <label className="field-label">Event Filters (comma separated)</label>
               <input
                 type="text"
-                className="input"
+                className="input mono"
+                style={{ fontSize: '12px' }}
                 placeholder="payment.*, invoice.created"
                 value={eventFilterStr}
                 onChange={(e) => setEventFilterStr(e.target.value)}
               />
-              <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Optional. Restricts webhook forwarding. Globs are supported.</span>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <label style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>Custom Headers (JSON)</label>
+            <div className="field">
+              <label className="field-label">Custom Headers (JSON)</label>
               <textarea
-                className="input"
-                placeholder='{ "x-custom-key": "my-secret-val" }'
+                className="input mono"
+                placeholder='{ "x-custom-key": "value" }'
                 value={headersStr}
                 onChange={(e) => setHeadersStr(e.target.value)}
                 rows={2}
-                style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', resize: 'vertical' }}
-              />
-            </div>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '16px' }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <label style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>Timeout (ms)</label>
-              <input
-                type="number"
-                className="input"
-                value={timeoutMs}
-                onChange={(e) => setTimeoutMs(parseInt(e.target.value, 10) || defaultTimeout)}
-                min={1000}
-                max={120000}
+                style={{ fontSize: '12px', resize: 'vertical' }}
               />
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <label style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>Max Retries</label>
-              <input
-                type="number"
-                className="input"
-                value={maxRetries}
-                onChange={(e) => {
-                  const v = parseInt(e.target.value, 10);
-                  setMaxRetries(Number.isNaN(v) ? defaultMaxRetries : v);
-                }}
-                min={0}
-                max={50}
-              />
+            <div className="form-grid-2">
+              <div className="field">
+                <label className="field-label">Timeout (ms)</label>
+                <input
+                  type="number"
+                  className="input mono"
+                  value={timeoutMs}
+                  onChange={(e) => setTimeoutMs(parseInt(e.target.value, 10) || defaultTimeout)}
+                  min={1000}
+                  max={120000}
+                />
+              </div>
+              <div className="field">
+                <label className="field-label">Max Retries</label>
+                <input
+                  type="number"
+                  className="input mono"
+                  value={maxRetries}
+                  onChange={(e) => {
+                    const v = parseInt(e.target.value, 10);
+                    setMaxRetries(Number.isNaN(v) ? defaultMaxRetries : v);
+                  }}
+                  min={0}
+                  max={50}
+                />
+              </div>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <label style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
-                Rate Limit: Max Messages <span style={{ color: 'var(--text-muted)' }}>(optional)</span>
-              </label>
-              <input
-                type="number"
-                className="input"
-                placeholder="e.g. 5"
-                value={rateLimitCountStr}
-                onChange={(e) => setRateLimitCountStr(e.target.value)}
-                min={1}
-                max={100000}
-              />
+            <div className="form-grid-2">
+              <div className="field">
+                <label className="field-label">Rate Limit Count</label>
+                <input
+                  type="number"
+                  className="input mono"
+                  placeholder="e.g. 5"
+                  value={rateLimitCountStr}
+                  onChange={(e) => setRateLimitCountStr(e.target.value)}
+                  min={1}
+                  max={100000}
+                />
+              </div>
+              <div className="field">
+                <label className="field-label">Window (sec)</label>
+                <input
+                  type="number"
+                  className="input mono"
+                  placeholder="e.g. 60"
+                  value={rateLimitWindowStr}
+                  onChange={(e) => setRateLimitWindowStr(e.target.value)}
+                  min={1}
+                  max={86400}
+                />
+              </div>
             </div>
+            <span className="field-hint" style={{ marginTop: '-6px' }}>
+              Leave both blank for unlimited. Deferred deliveries don't consume retries.
+            </span>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <label style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
-                Rate Limit: Window (sec) <span style={{ color: 'var(--text-muted)' }}>(optional)</span>
-              </label>
-              <input
-                type="number"
-                className="input"
-                placeholder="e.g. 60"
-                value={rateLimitWindowStr}
-                onChange={(e) => setRateLimitWindowStr(e.target.value)}
-                min={1}
-                max={86400}
-              />
-            </div>
-          </div>
-
-          <span style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '-8px' }}>
-            Example: <strong>5</strong> messages per <strong>60</strong> seconds. Excess deliveries stay queued and are deferred without consuming retries or opening the circuit breaker. Leave both blank for unlimited.
-          </span>
-
-          <div style={{ display: 'flex', gap: '10px', marginTop: '8px' }}>
-            <button type="submit" className="btn btn-primary" disabled={isSubmitting}>
-              {isSubmitting
-                ? editingEndpoint
-                  ? 'Saving...'
-                  : 'Creating...'
-                : editingEndpoint
-                  ? 'Save Changes'
-                  : 'Add Endpoint'}
-            </button>
-            {editingEndpoint && (
-              <button type="button" className="btn btn-secondary" onClick={() => resetForm()} disabled={isSubmitting}>
-                Cancel
+            <div style={{ display: 'flex', gap: '8px', paddingTop: '4px' }}>
+              <button type="submit" className="btn btn-primary" style={{ flex: 1 }} disabled={isSubmitting}>
+                {isSubmitting
+                  ? editingEndpoint
+                    ? 'Saving...'
+                    : 'Creating...'
+                  : editingEndpoint
+                    ? 'Save Changes'
+                    : 'Add Endpoint'}
               </button>
-            )}
-          </div>
-        </form>
+              {editingEndpoint && (
+                <button type="button" className="btn btn-secondary" onClick={() => resetForm()} disabled={isSubmitting}>
+                  Cancel
+                </button>
+              )}
+            </div>
+          </form>
+        </div>
       </div>
     </div>
   );

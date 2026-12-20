@@ -10,11 +10,37 @@ import { api, connectSSE } from './api/client.ts';
 
 const PAUSED_STORAGE_KEY = 'hookdash.updatesPaused';
 
+const PAGE_META: Record<string, { title: string; subtitle: string }> = {
+  events: {
+    title: 'Events',
+    subtitle: 'Monitor incoming webhooks and delivery status in real time',
+  },
+  'event-detail': {
+    title: 'Event Detail',
+    subtitle: 'Inspect payload, headers, signature verification, and delivery timeline',
+  },
+  sources: {
+    title: 'Sources',
+    subtitle: 'Create and configure webhook ingestion sources without YAML editing',
+  },
+  endpoints: {
+    title: 'Endpoints',
+    subtitle: 'Manage forwarding targets, filters, circuit state, and Redis rate limits',
+  },
+  stats: {
+    title: 'Analytics',
+    subtitle: '24-hour ingestion volume, top sources, and event type breakdown',
+  },
+  retry: {
+    title: 'Settings',
+    subtitle: 'Retry backoff, worker concurrency, circuit breaker, and SQLite retention',
+  },
+};
+
 export default function App() {
-  const [currentPage, setCurrentPage] = useState('events'); // events | sources | endpoints | retry | stats
+  const [currentPage, setCurrentPage] = useState('events');
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
 
-  // SSE Connection & Pause toggle (persisted to save bandwidth)
   const [sseConnected, setSseConnected] = useState(false);
   const [updatesPaused, setUpdatesPaused] = useState<boolean>(() => {
     try {
@@ -24,11 +50,9 @@ export default function App() {
     }
   });
 
-  // Shared Data States
   const [sources, setSources] = useState<any[]>([]);
   const [stats, setStats] = useState<any>(null);
-  
-  // Events pagination & filters
+
   const [events, setEvents] = useState<any[]>([]);
   const [totalEvents, setTotalEvents] = useState(0);
   const [page, setPage] = useState(1);
@@ -44,13 +68,9 @@ export default function App() {
   pageRef.current = page;
   filtersRef.current = filters;
 
-  // Load basic components context
   const loadSharedData = useCallback(async () => {
     try {
-      const [statsRes, sourcesRes] = await Promise.all([
-        api.getStats(),
-        api.getSources(),
-      ]);
+      const [statsRes, sourcesRes] = await Promise.all([api.getStats(), api.getSources()]);
       setStats(statsRes);
       setSources(sourcesRes);
     } catch (err) {
@@ -58,22 +78,24 @@ export default function App() {
     }
   }, []);
 
-  // Load events list on page/filter change
-  const loadEvents = useCallback(async (overridePage?: number, overrideFilters?: typeof filters) => {
-    try {
-      const activePage = overridePage ?? pageRef.current;
-      const activeFilters = overrideFilters ?? filtersRef.current;
-      const res = await api.getEvents({
-        page: activePage,
-        per_page: 20,
-        ...activeFilters,
-      });
-      setEvents(res.data);
-      setTotalEvents(res.total);
-    } catch (err) {
-      console.error('Failed to fetch events:', err);
-    }
-  }, []);
+  const loadEvents = useCallback(
+    async (overridePage?: number, overrideFilters?: typeof filters) => {
+      try {
+        const activePage = overridePage ?? pageRef.current;
+        const activeFilters = overrideFilters ?? filtersRef.current;
+        const res = await api.getEvents({
+          page: activePage,
+          per_page: 20,
+          ...activeFilters,
+        });
+        setEvents(res.data);
+        setTotalEvents(res.total);
+      } catch (err) {
+        console.error('Failed to fetch events:', err);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     loadSharedData();
@@ -83,7 +105,6 @@ export default function App() {
     loadEvents(page, filters);
   }, [page, filters, loadEvents]);
 
-  // Connect SSE for batched 5-second updates; disconnects completely when paused to save bandwidth
   useEffect(() => {
     if (updatesPaused) {
       setSseConnected(false);
@@ -126,7 +147,6 @@ export default function App() {
         return;
       }
 
-      // Legacy fallback: coalesce individual events into a 5s client window
       if (event === 'event:new') {
         pendingNewEvents = true;
       } else if (event === 'delivery:update') {
@@ -178,10 +198,18 @@ export default function App() {
     setCurrentPage('events');
   };
 
-  const handleNavigate = (page: string) => {
+  const handleNavigate = (nextPage: string) => {
     setSelectedEventId(null);
-    setCurrentPage(page);
+    setCurrentPage(nextPage);
   };
+
+  const activeKey = selectedEventId ? 'event-detail' : currentPage;
+  const meta = PAGE_META[activeKey] ?? PAGE_META.events;
+
+  const topSources: { name: string; count: number }[] = stats?.top_sources || [];
+  const maxSourceCount = Math.max(...topSources.map((s) => s.count), 1);
+  const topEventTypes: { type: string; count: number }[] = stats?.top_event_types || [];
+  const maxTypeCount = Math.max(...topEventTypes.map((t) => t.count), 1);
 
   return (
     <Layout
@@ -191,13 +219,11 @@ export default function App() {
       updatesPaused={updatesPaused}
       onTogglePause={handleTogglePause}
       onManualRefresh={handleManualRefresh}
+      pageTitle={meta.title}
+      pageSubtitle={meta.subtitle}
     >
-      {/* 1. Event Detail View */}
-      {selectedEventId && (
-        <EventDetail eventId={selectedEventId} onBack={handleBackToEvents} />
-      )}
+      {selectedEventId && <EventDetail eventId={selectedEventId} onBack={handleBackToEvents} />}
 
-      {/* 2. Primary Dashboard Landing */}
       {!selectedEventId && currentPage === 'events' && (
         <>
           <StatsCards stats={stats} />
@@ -214,63 +240,85 @@ export default function App() {
         </>
       )}
 
-      {/* 3. Source Configuration Panel */}
-      {!selectedEventId && currentPage === 'sources' && (
-        <SourceList onSourcesChange={loadSharedData} />
-      )}
+      {!selectedEventId && currentPage === 'sources' && <SourceList onSourcesChange={loadSharedData} />}
 
-      {/* 4. Endpoint Configuration Panel */}
       {!selectedEventId && currentPage === 'endpoints' && (
         <EndpointList sources={sources} onNavigateToSources={() => handleNavigate('sources')} />
       )}
 
-      {/* 5. Retry Policy Settings */}
-      {!selectedEventId && currentPage === 'retry' && (
-        <RetrySettings />
-      )}
+      {!selectedEventId && currentPage === 'retry' && <RetrySettings />}
 
-      {/* 6. Deep Metrics panel */}
       {!selectedEventId && currentPage === 'stats' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-          <StatsCards stats={stats} />
-          
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: '24px' }}>
-            {/* Top Sources */}
-            <div className="glass" style={{ padding: '24px', borderRadius: '12px' }}>
-              <h3 style={{ fontSize: '16px', fontWeight: 600, marginBottom: '20px' }}>Top Sources</h3>
-              {stats?.top_sources.length === 0 ? (
-                <div style={{ color: 'var(--text-muted)' }}>No source data available.</div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                  {stats?.top_sources.map((s: any, i: number) => (
-                    <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '14px' }}>
-                      <span style={{ background: 'rgba(255,255,255,0.05)', padding: '2px 8px', borderRadius: '4px', border: '1px solid var(--border-color)' }}>
-                        {s.name}
-                      </span>
-                      <strong style={{ fontFamily: 'var(--font-mono)' }}>{s.count}</strong>
-                    </div>
-                  ))}
-                </div>
-              )}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }} className="animate-fade-in">
+          <StatsCards stats={stats} expandedChart />
+
+          <div className="split-layout-even">
+            <div className="card">
+              <div className="card-header">
+                <h3 className="card-title">Top Sources</h3>
+                <span className="badge badge-neutral mono">{topSources.length}</span>
+              </div>
+              <div className="card-body">
+                {topSources.length === 0 ? (
+                  <div className="empty-state" style={{ padding: '18px' }}>No source data available yet.</div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                    {topSources.map((s) => (
+                      <div key={s.name} style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12.5px' }}>
+                          <span className="badge badge-neutral">{s.name}</span>
+                          <strong className="mono">{s.count.toLocaleString()}</strong>
+                        </div>
+                        <div style={{ height: '5px', background: 'var(--surface-3)', borderRadius: '999px', overflow: 'hidden' }}>
+                          <div
+                            style={{
+                              height: '100%',
+                              width: `${(s.count / maxSourceCount) * 100}%`,
+                              background: 'linear-gradient(90deg, #3b82f6, #60a5fa)',
+                              borderRadius: '999px',
+                            }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
 
-            {/* Top Event Types */}
-            <div className="glass" style={{ padding: '24px', borderRadius: '12px' }}>
-              <h3 style={{ fontSize: '16px', fontWeight: 600, marginBottom: '20px' }}>Top Event Types</h3>
-              {stats?.top_event_types.length === 0 ? (
-                <div style={{ color: 'var(--text-muted)' }}>No event type data available.</div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                  {stats?.top_event_types.map((et: any, i: number) => (
-                    <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '14px' }}>
-                      <span style={{ fontFamily: 'var(--font-mono)', fontSize: '13px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '75%' }}>
-                        {et.type}
-                      </span>
-                      <strong style={{ fontFamily: 'var(--font-mono)' }}>{et.count}</strong>
-                    </div>
-                  ))}
-                </div>
-              )}
+            <div className="card">
+              <div className="card-header">
+                <h3 className="card-title">Top Event Types</h3>
+                <span className="badge badge-neutral mono">{topEventTypes.length}</span>
+              </div>
+              <div className="card-body">
+                {topEventTypes.length === 0 ? (
+                  <div className="empty-state" style={{ padding: '18px' }}>No event type data available yet.</div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                    {topEventTypes.map((et) => (
+                      <div key={et.type} style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', fontSize: '12.5px' }}>
+                          <span className="mono" style={{ fontSize: '12px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {et.type}
+                          </span>
+                          <strong className="mono">{et.count.toLocaleString()}</strong>
+                        </div>
+                        <div style={{ height: '5px', background: 'var(--surface-3)', borderRadius: '999px', overflow: 'hidden' }}>
+                          <div
+                            style={{
+                              height: '100%',
+                              width: `${(et.count / maxTypeCount) * 100}%`,
+                              background: 'linear-gradient(90deg, #10b981, #34d399)',
+                              borderRadius: '999px',
+                            }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>
