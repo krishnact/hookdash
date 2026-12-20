@@ -1248,6 +1248,55 @@ All `/api/*` routes require HTTP Basic Auth when `HOOKDASH_USERNAME` &
 | `GET`    | `/api/cron-jobs/:id/runs` | View run history                                         |
 | `POST`   | `/api/cron-jobs/validate` | Validate cron expression & preview next runs             |
 
+#### Example SQL Cron Jobs
+
+All cron schedules run in **UTC** (15s scheduler tick, coordinated across API replicas via `FOR UPDATE SKIP LOCKED`). Always keep `d.locked_at IS NULL` so actively in-flight worker deliveries are never disturbed.
+
+**1. Clear all pending events that arrived yesterday (UTC)** — Schedule: `5 0 * * *` (daily at 00:05 UTC), Action Type: `PostgreSQL Script (SQL)`:
+
+```sql
+DELETE FROM events e
+WHERE e.received_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC') - INTERVAL '1 day'
+  AND e.received_at <  date_trunc('day', NOW() AT TIME ZONE 'UTC')
+  AND EXISTS (
+    SELECT 1 FROM deliveries d
+    WHERE d.event_id = e.id
+      AND d.status = 'pending'
+      AND d.locked_at IS NULL
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM deliveries d
+    WHERE d.event_id = e.id
+      AND (d.status <> 'pending' OR d.locked_at IS NOT NULL)
+  );
+```
+
+**2. Clear all pending events older than 90 minutes** — Schedule: `*/15 * * * *` (every 15 minutes), Action Type: `PostgreSQL Script (SQL)`:
+
+```sql
+DELETE FROM events e
+WHERE e.received_at < NOW() - INTERVAL '90 minutes'
+  AND EXISTS (
+    SELECT 1 FROM deliveries d
+    WHERE d.event_id = e.id
+      AND d.status = 'pending'
+      AND d.locked_at IS NULL
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM deliveries d
+    WHERE d.event_id = e.id
+      AND (d.status <> 'pending' OR d.locked_at IS NOT NULL)
+  );
+```
+
+> **Variations:**
+> - **Keep event payloads (cancel deliveries only):** Replace `DELETE FROM events e` with `DELETE FROM deliveries d USING events e WHERE d.event_id = e.id AND d.status = 'pending' AND d.locked_at IS NULL AND ...`.
+> - **Archive instead of deleting (allows later replay):** `UPDATE deliveries d SET status = 'dead', next_retry_at = NULL, last_error = 'Expired by cron', completed_at = NOW() FROM events e WHERE d.event_id = e.id AND d.status = 'pending' AND d.locked_at IS NULL AND ...`.
+> - **Include retrying deliveries:** Change `d.status = 'pending'` to `d.status IN ('pending', 'retrying')` (and `d.status <> 'pending'` to `d.status NOT IN ('pending', 'retrying')`).
+> - **Local timezone for "yesterday":** Replace `'UTC'` with e.g. `'America/New_York'` and wrap the truncated timestamp back with `AT TIME ZONE 'America/New_York'`.
+>
+> **How to configure in the Dashboard:** Go to **Routing & Automation → Cron Jobs**, enter the Job Name, Schedule (UTC), select **PostgreSQL Script (SQL)**, paste the SQL, click **Create Cron Job**, and click the **Run (`▶`)** button to verify the row count in **Run History** before leaving it enabled.
+
 ### Settings, Diagnostics & Observability
 
 | Method                   | Endpoint                                       | Description                                                                  |
