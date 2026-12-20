@@ -39,6 +39,8 @@ program
       // Start delivery worker (reusing server's rate limiter / Redis connection)
       const worker = new DeliveryWorker(config, app.rateLimiter);
       app.getInFlightCount = () => worker.inFlightCount;
+      app.getWorkerDiagnostics = () => worker.getDiagnostics();
+      app.forceWakeWorker = () => worker.forceWake();
       worker.start();
 
       // Start automatic SQLite retention cleanup

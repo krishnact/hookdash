@@ -33,8 +33,35 @@ export class DeliveryWorker {
   private rateLimiter: EndpointRateLimiter;
   private ownsRateLimiter: boolean;
   private inFlightIds = new Set<string>();
+  private inFlightDetails = new Map<string, {
+    id: string;
+    endpoint_id: string;
+    endpoint_url: string;
+    started_at: string;
+    is_batch: boolean;
+    batch_size: number;
+  }>();
+  private waitingBatches = new Map<string, {
+    endpoint_id: string;
+    endpoint_url: string;
+    queued: number;
+    batch_size: number;
+    flush_at: string;
+  }>();
   private inFlightPromises = new Set<Promise<void>>();
   private isScheduling = false;
+
+  // Live diagnostics telemetry
+  private startedAt: string | null = null;
+  private lastTickAt: string | null = null;
+  private lastDispatchAt: string | null = null;
+  private lastDispatchCount = 0;
+  private lastCompletedAt: string | null = null;
+  private lastError: string | null = null;
+  private lastErrorAt: string | null = null;
+  private totalDispatched = 0;
+  private totalCompleted = 0;
+  private totalErrors = 0;
 
   // Lazily pre-compiled SQLite statements
   private selectDueEmptyStmt: Statement | null = null;
@@ -70,6 +97,47 @@ export class DeliveryWorker {
 
   get inFlightCount(): number {
     return this.inFlightIds.size;
+  }
+
+  getDiagnostics() {
+    const now = Date.now();
+    return {
+      running: this.isStarted,
+      started_at: this.startedAt,
+      poll_interval_ms: this.pollInterval,
+      concurrency: this.cachedSettings.concurrency,
+      in_flight_count: this.inFlightIds.size,
+      available_slots: Math.max(0, this.cachedSettings.concurrency - this.inFlightIds.size),
+      last_tick_at: this.lastTickAt,
+      last_dispatch_at: this.lastDispatchAt,
+      last_dispatch_count: this.lastDispatchCount,
+      last_completed_at: this.lastCompletedAt,
+      last_error: this.lastError,
+      last_error_at: this.lastErrorAt,
+      total_dispatched: this.totalDispatched,
+      total_completed: this.totalCompleted,
+      total_errors: this.totalErrors,
+      in_flight: [...this.inFlightDetails.values()].map((item) => ({
+        ...item,
+        elapsed_ms: Math.max(0, now - Date.parse(item.started_at)),
+      })),
+      waiting_batches: [...this.waitingBatches.values()].map((b) => ({
+        ...b,
+        flush_in_ms: Math.max(0, Date.parse(b.flush_at) - now),
+      })),
+    };
+  }
+
+  forceWake(): { dispatched: number; in_flight_count: number } {
+    this.lastTickAt = new Date().toISOString();
+    const dispatched = this.dispatchQueue(this.cachedSettings);
+    return { dispatched, in_flight_count: this.inFlightIds.size };
+  }
+
+  private recordError(err: unknown): void {
+    this.totalErrors++;
+    this.lastError = err instanceof Error ? err.message : String(err);
+    this.lastErrorAt = new Date().toISOString();
   }
 
   private applySettings(settings: DeliveryConfig): void {
@@ -117,8 +185,10 @@ export class DeliveryWorker {
       if (!this.isStarted || this.isScheduling) return;
       this.isScheduling = true;
       try {
+        this.lastTickAt = new Date().toISOString();
         this.dispatchQueue(this.cachedSettings);
       } catch (err) {
+        this.recordError(err);
         console.error('[hookdash-worker] Error processing queue:', err);
       } finally {
         this.isScheduling = false;
@@ -129,6 +199,7 @@ export class DeliveryWorker {
   start(): void {
     if (this.isStarted) return;
     this.isStarted = true;
+    this.startedAt = new Date().toISOString();
 
     deliveryEvents.on('queue:wake', this.onQueueWake);
     settingsEvents.on('settings:updated', this.onSettingsUpdated);
@@ -151,9 +222,11 @@ export class DeliveryWorker {
       if (this.isScheduling) return;
       this.isScheduling = true;
       try {
+        this.lastTickAt = new Date().toISOString();
         this.applySettings(getDeliverySettings(this.db, this.configDefaults));
         this.dispatchQueue(this.cachedSettings);
       } catch (err) {
+        this.recordError(err);
         console.error('[hookdash-worker] Error processing queue:', err);
       } finally {
         this.isScheduling = false;
@@ -211,15 +284,16 @@ export class DeliveryWorker {
         JOIN endpoints e ON d.endpoint_id = e.id
         JOIN events ev ON d.event_id = ev.id
         JOIN sources s ON ev.source_id = s.id
-        WHERE (
-          (d.status = 'pending' AND (d.next_retry_at IS NULL OR d.next_retry_at <= ?))
-          OR (d.status = 'retrying' AND d.next_retry_at <= ?)
-        )
-        AND (
-          e.circuit_state != 'open'
-          OR e.circuit_last_failure_at IS NULL
-          OR e.circuit_last_failure_at <= ?
-        )
+        WHERE e.active = 1
+          AND (
+            (d.status = 'pending' AND (d.next_retry_at IS NULL OR d.next_retry_at <= ?))
+            OR (d.status = 'retrying' AND d.next_retry_at <= ?)
+          )
+          AND (
+            e.circuit_state != 'open'
+            OR e.circuit_last_failure_at IS NULL
+            OR e.circuit_last_failure_at <= ?
+          )
         ORDER BY COALESCE(d.next_retry_at, d.created_at) ASC, d.created_at ASC
         LIMIT ?
       `);
@@ -267,8 +341,8 @@ export class DeliveryWorker {
     const nowMs = Date.now();
     const now = new Date(nowMs).toISOString();
     const circuitCutoff = new Date(nowMs - settings.circuit_cooldown_ms).toISOString();
-    // Over-fetch slightly so batched endpoints can fill a batch window without starving others
-    const fetchLimit = Math.min(Math.max(availableSlots * 4, 100), 1000);
+    // Over-fetch so batched endpoints waiting on their window don't starve others
+    const fetchLimit = Math.min(Math.max(availableSlots * 10, 200), 1000);
 
     let dueDeliveries: any[];
     if (this.inFlightIds.size === 0) {
@@ -298,26 +372,31 @@ export class DeliveryWorker {
         JOIN endpoints e ON d.endpoint_id = e.id
         JOIN events ev ON d.event_id = ev.id
         JOIN sources s ON ev.source_id = s.id
-        WHERE (
-          (d.status = 'pending' AND (d.next_retry_at IS NULL OR d.next_retry_at <= ?))
-          OR (d.status = 'retrying' AND d.next_retry_at <= ?)
-        )
-        AND (
-          e.circuit_state != 'open'
-          OR e.circuit_last_failure_at IS NULL
-          OR e.circuit_last_failure_at <= ?
-        )
-        AND d.id NOT IN (${placeholders})
+        WHERE e.active = 1
+          AND (
+            (d.status = 'pending' AND (d.next_retry_at IS NULL OR d.next_retry_at <= ?))
+            OR (d.status = 'retrying' AND d.next_retry_at <= ?)
+          )
+          AND (
+            e.circuit_state != 'open'
+            OR e.circuit_last_failure_at IS NULL
+            OR e.circuit_last_failure_at <= ?
+          )
+          AND d.id NOT IN (${placeholders})
         ORDER BY COALESCE(d.next_retry_at, d.created_at) ASC, d.created_at ASC
         LIMIT ?
       `).all(now, now, circuitCutoff, ...activeIds, fetchLimit) as any[];
     }
 
-    if (dueDeliveries.length === 0) return 0;
+    if (dueDeliveries.length === 0) {
+      this.waitingBatches.clear();
+      return 0;
+    }
 
     // Group batched endpoints together; keep non-batched deliveries standalone
     const batchedByEndpoint = new Map<string, any[]>();
     const singles: any[] = [];
+    this.waitingBatches.clear();
 
     for (const d of dueDeliveries) {
       if (d.endpoint_batch_size >= 2 && d.endpoint_batch_window_ms >= 100) {
@@ -344,29 +423,53 @@ export class DeliveryWorker {
       const ageMs = nowMs - oldestMs;
 
       if (group.length < batchSize && ageMs < batchWindowMs) {
-        this.scheduleBatchFlush(batchWindowMs - ageMs);
+        const remaining = batchWindowMs - ageMs;
+        this.waitingBatches.set(group[0].endpoint_id, {
+          endpoint_id: group[0].endpoint_id,
+          endpoint_url: group[0].endpoint_url,
+          queued: group.length,
+          batch_size: batchSize,
+          flush_at: new Date(nowMs + remaining).toISOString(),
+        });
+        this.scheduleBatchFlush(remaining);
         continue;
       }
 
       const slice = group.slice(0, batchSize);
+      const batchKey = `batch:${slice[0].id}`;
       for (const item of slice) {
         this.inFlightIds.add(item.id);
       }
+      this.inFlightDetails.set(batchKey, {
+        id: batchKey,
+        endpoint_id: slice[0].endpoint_id,
+        endpoint_url: slice[0].endpoint_url,
+        started_at: new Date().toISOString(),
+        is_batch: true,
+        batch_size: slice.length,
+      });
       remainingSlots--;
       dispatched += slice.length;
+      this.totalDispatched += slice.length;
 
       let shouldRefill = false;
       const task = this.processBatch(slice, settings)
         .then((didWork) => {
           shouldRefill = didWork;
+          if (didWork) {
+            this.totalCompleted += slice.length;
+            this.lastCompletedAt = new Date().toISOString();
+          }
         })
         .catch((err) => {
+          this.recordError(err);
           console.error(`[hookdash-worker] Batch delivery error for ${slice[0].endpoint_id}:`, err);
         })
         .finally(() => {
           for (const item of slice) {
             this.inFlightIds.delete(item.id);
           }
+          this.inFlightDetails.delete(batchKey);
           this.inFlightPromises.delete(task);
           if (shouldRefill) {
             this.wake();
@@ -380,19 +483,34 @@ export class DeliveryWorker {
     for (const d of singles) {
       if (remainingSlots <= 0) break;
       this.inFlightIds.add(d.id);
+      this.inFlightDetails.set(d.id, {
+        id: d.id,
+        endpoint_id: d.endpoint_id,
+        endpoint_url: d.endpoint_url,
+        started_at: new Date().toISOString(),
+        is_batch: false,
+        batch_size: 1,
+      });
       remainingSlots--;
       dispatched++;
+      this.totalDispatched++;
 
       let shouldRefill = false;
       const task = this.processDelivery(d, settings)
         .then((didWork) => {
           shouldRefill = didWork;
+          if (didWork) {
+            this.totalCompleted++;
+            this.lastCompletedAt = new Date().toISOString();
+          }
         })
         .catch((err) => {
+          this.recordError(err);
           console.error(`[hookdash-worker] Delivery error for ${d.id}:`, err);
         })
         .finally(() => {
           this.inFlightIds.delete(d.id);
+          this.inFlightDetails.delete(d.id);
           this.inFlightPromises.delete(task);
           if (shouldRefill) {
             this.wake();
@@ -400,6 +518,11 @@ export class DeliveryWorker {
         });
 
       this.inFlightPromises.add(task);
+    }
+
+    if (dispatched > 0) {
+      this.lastDispatchAt = new Date().toISOString();
+      this.lastDispatchCount = dispatched;
     }
 
     return dispatched;

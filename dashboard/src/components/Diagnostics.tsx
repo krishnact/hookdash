@@ -1,0 +1,395 @@
+import { useState, useEffect, useCallback } from 'react';
+import { api } from '../api/client.ts';
+import { HelpTooltip } from './HelpTooltip.tsx';
+import {
+  AlertTriangleIcon,
+  PlayIcon,
+  RefreshIcon,
+  XIcon,
+} from './Icons.tsx';
+
+function formatMs(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return '—';
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const s = ms / 1000;
+  if (s < 60) return `${s.toFixed(1)}s`;
+  return `${(s / 60).toFixed(1)}m`;
+}
+
+function formatAge(iso: string | null | undefined): string {
+  if (!iso) return 'Never';
+  const diff = Date.now() - Date.parse(iso);
+  if (Number.isNaN(diff)) return iso;
+  if (diff < 1000) return 'just now';
+  if (diff < 60_000) return `${Math.floor(diff / 1000)}s ago`;
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
+  return new Date(iso).toLocaleString();
+}
+
+export function Diagnostics() {
+  const [data, setData] = useState<any | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await api.getDiagnostics();
+      setData(res);
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err.message || 'Failed to load diagnostics.' });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const handleWake = async () => {
+    try {
+      setBusy(true);
+      setFeedback(null);
+      const res = await api.wakeWorker();
+      setFeedback({
+        type: 'success',
+        message: `Worker woken: dispatched ${res.dispatched} item(s), ${res.in_flight_count} in flight.`,
+      });
+      await load();
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err.message || 'Failed to wake worker.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResetCircuit = async (id: string) => {
+    try {
+      setBusy(true);
+      setFeedback(null);
+      const res = await api.resetEndpointCircuit(id);
+      setFeedback({
+        type: 'success',
+        message: `Circuit reset to closed (dispatched ${res.dispatched} item(s)).`,
+      });
+      await load();
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err.message || 'Failed to reset circuit.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReleaseDeferred = async () => {
+    if (!window.confirm('Clear scheduled wait timers on pending (rate-limited/deferred) deliveries and wake worker?')) {
+      return;
+    }
+    try {
+      setBusy(true);
+      setFeedback(null);
+      const res = await api.releaseDeferred(false);
+      setFeedback({
+        type: 'success',
+        message: `Released ${res.released} deferred pending row(s); dispatched ${res.dispatched}.`,
+      });
+      await load();
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err.message || 'Failed to release deferred rows.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (loading || !data) {
+    return <div style={{ color: 'var(--text-secondary)' }}>Loading diagnostics...</div>;
+  }
+
+  const { worker, queue_summary: summary, endpoints, rate_limiter: rl } = data;
+
+  const renderBlocker = (ep: any) => {
+    switch (ep.blocker) {
+      case 'inactive':
+        return <span className="badge badge-failed"><span className="badge-dot" />Disabled</span>;
+      case 'circuit_open':
+        return (
+          <span className="badge badge-failed mono">
+            <span className="badge-dot" />Circuit open ({formatMs(ep.circuit_cooldown_remaining_ms)})
+          </span>
+        );
+      case 'in_flight':
+        return (
+          <span className="badge badge-retrying mono">
+            <span className="badge-dot" />In flight ({ep.in_flight_count})
+          </span>
+        );
+      case 'batch_waiting':
+        return (
+          <span className="badge badge-accent mono">
+            <span className="badge-dot" />Batch {ep.waiting_batch.queued}/{ep.waiting_batch.batch_size} ({formatMs(ep.waiting_batch.flush_in_ms)})
+          </span>
+        );
+      case 'due_ready':
+        return <span className="badge badge-pending"><span className="badge-dot" />Ready (should drain)</span>;
+      case 'deferred': {
+        const waitMs = ep.next_retry_at ? Math.max(0, Date.parse(ep.next_retry_at) - Date.now()) : 0;
+        return (
+          <span className="badge badge-pending mono">
+            <span className="badge-dot" />Deferred ({formatMs(waitMs)})
+          </span>
+        );
+      }
+      default:
+        return <span className="badge badge-neutral">Idle</span>;
+    }
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }} className="animate-fade-in">
+      {/* Critical Worker Alerts */}
+      {!worker.running && (
+        <div className="banner banner-error">
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+            <AlertTriangleIcon size={15} />
+            <strong>Delivery worker is not running.</strong> No queued deliveries will be processed.
+          </span>
+        </div>
+      )}
+
+      {worker.last_error && (
+        <div className="banner banner-error">
+          <span>
+            <strong>Last worker error</strong> ({formatAge(worker.last_error_at)}):{' '}
+            <code className="mono">{worker.last_error}</code>
+          </span>
+        </div>
+      )}
+
+      {feedback && (
+        <div className={`banner ${feedback.type === 'success' ? 'banner-success' : 'banner-error'}`}>
+          <span>{feedback.message}</span>
+          <button type="button" className="banner-close" onClick={() => setFeedback(null)} aria-label="Dismiss">
+            <XIcon size={14} />
+          </button>
+        </div>
+      )}
+
+      {/* Action Bar + Worker Summary */}
+      <div className="card">
+        <div className="card-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <h2 className="card-title">Delivery Worker Health</h2>
+            <span className={`badge ${worker.running ? 'badge-success' : 'badge-failed'}`}>
+              <span className="badge-dot" />
+              {worker.running ? 'Running' : 'Stopped'}
+            </span>
+            {rl && (
+              <span className={`badge ${rl.backend === 'redis' ? 'badge-success' : rl.redis_configured ? 'badge-pending' : 'badge-neutral'}`}>
+                RL: {rl.backend === 'redis' ? 'Redis' : rl.redis_configured ? 'Redis offline (Memory)' : 'Memory'}
+              </span>
+            )}
+          </div>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={load} disabled={busy}>
+              <RefreshIcon size={12} /> Refresh
+            </button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={handleWake} disabled={busy}>
+              <PlayIcon size={12} /> Wake Worker
+            </button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={handleReleaseDeferred} disabled={busy || summary.deferred_future === 0}>
+              Release Deferred
+            </button>
+          </div>
+        </div>
+
+        <div className="card-body">
+          <div className="kpi-grid-4">
+            <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
+              <div className="field-hint">Concurrency Slots</div>
+              <div className="mono" style={{ fontSize: '18px', fontWeight: 600, marginTop: '2px' }}>
+                {worker.in_flight_count} / {worker.concurrency}
+              </div>
+              <div className="field-hint">{worker.available_slots} free</div>
+            </div>
+            <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
+              <div className="field-hint">Last Worker Tick</div>
+              <div style={{ fontSize: '14px', fontWeight: 600, marginTop: '4px' }}>
+                {formatAge(worker.last_tick_at)}
+              </div>
+              <div className="field-hint">Fallback poll {formatMs(worker.poll_interval_ms)}</div>
+            </div>
+            <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
+              <div className="field-hint">Last Completed</div>
+              <div style={{ fontSize: '14px', fontWeight: 600, marginTop: '4px' }}>
+                {formatAge(worker.last_completed_at)}
+              </div>
+              <div className="field-hint mono">{worker.total_completed.toLocaleString()} done</div>
+            </div>
+            <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
+              <div className="field-hint">Worker Errors</div>
+              <div className="mono" style={{ fontSize: '18px', fontWeight: 600, marginTop: '2px', color: worker.total_errors > 0 ? '#f87171' : 'var(--text-primary)' }}>
+                {worker.total_errors}
+              </div>
+              <div className="field-hint mono">{worker.total_dispatched.toLocaleString()} dispatched</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Queue Blocker Breakdown */}
+      <div className="kpi-grid-4">
+        <div className="stat-card">
+          <span className="stat-label">
+            Due Now
+            <HelpTooltip label="Due Now" text="Queued deliveries that are eligible to send right now. If this stays high while in-flight slots are free, click Wake Worker." />
+          </span>
+          <span className="stat-value" style={{ color: summary.due_now > 0 ? '#fbbf24' : 'var(--text-primary)' }}>
+            {summary.due_now.toLocaleString()}
+          </span>
+          <span className="stat-meta">of {summary.total_queued.toLocaleString()} queued</span>
+        </div>
+
+        <div className="stat-card">
+          <span className="stat-label">
+            Deferred (Timer)
+            <HelpTooltip label="Deferred" text="Deliveries waiting for a future next_retry_at timestamp (either rate-limit deferral or exponential backoff retry)." />
+          </span>
+          <span className="stat-value" style={{ color: summary.deferred_future > 0 ? '#60a5fa' : 'var(--text-primary)' }}>
+            {summary.deferred_future.toLocaleString()}
+          </span>
+          <span className="stat-meta">
+            {summary.earliest_next_retry_at
+              ? `Next in ${formatMs(Math.max(0, Date.parse(summary.earliest_next_retry_at) - Date.now()))}`
+              : 'None scheduled'}
+          </span>
+        </div>
+
+        <div className="stat-card">
+          <span className="stat-label">
+            Circuit Open
+            <HelpTooltip label="Circuit Open" text="Queued deliveries paused because the target endpoint failed repeatedly and opened its circuit breaker." />
+          </span>
+          <span className="stat-value" style={{ color: summary.blocked_circuit_open > 0 ? '#f87171' : 'var(--text-primary)' }}>
+            {summary.blocked_circuit_open.toLocaleString()}
+          </span>
+          <span className="stat-meta">Paused during cooldown</span>
+        </div>
+
+        <div className="stat-card">
+          <span className="stat-label">
+            Disabled / Orphaned
+            <HelpTooltip label="Disabled / Orphaned" text="Queued rows pointing to a disabled endpoint (active=0) or deleted endpoint. Enable the endpoint to resume." />
+          </span>
+          <span className="stat-value" style={{ color: summary.blocked_endpoint_inactive + summary.orphaned_endpoint > 0 ? '#f87171' : 'var(--text-primary)' }}>
+            {(summary.blocked_endpoint_inactive + summary.orphaned_endpoint).toLocaleString()}
+          </span>
+          <span className="stat-meta">
+            {summary.blocked_endpoint_inactive} disabled · {summary.orphaned_endpoint} orphaned
+          </span>
+        </div>
+      </div>
+
+      {/* Per-Endpoint Breakdown */}
+      <div className="card">
+        <div className="card-header">
+          <div>
+            <h3 className="card-title">Per-Endpoint Queue Status</h3>
+            <p className="card-subtitle">Shows why each endpoint's queued deliveries are waiting</p>
+          </div>
+          <span className="badge badge-neutral mono">{endpoints.length} endpoints</span>
+        </div>
+        <div className="table-wrap">
+          <table className="data-table" style={{ minWidth: '760px' }}>
+            <thead>
+              <tr>
+                <th>Endpoint</th>
+                <th>Blocker</th>
+                <th>Pending</th>
+                <th>Retrying</th>
+                <th>Dead</th>
+                <th>Last Error</th>
+                <th style={{ textAlign: 'right' }}>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {endpoints.length === 0 ? (
+                <tr>
+                  <td colSpan={7}>
+                    <div className="empty-state">No endpoints configured yet.</div>
+                  </td>
+                </tr>
+              ) : (
+                endpoints.map((ep: any) => (
+                  <tr key={ep.id}>
+                    <td>
+                      <div style={{ fontWeight: 500, wordBreak: 'break-all' }}>{ep.url}</div>
+                      <div className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                        {ep.rate_limit_count ? `RL ${ep.rate_limit_count}/${ep.rate_limit_window_sec}s` : 'Unlimited'}
+                        {ep.batch_size ? ` · Batch ${ep.batch_size}/${ep.batch_window_ms}ms` : ''}
+                      </div>
+                    </td>
+                    <td>{renderBlocker(ep)}</td>
+                    <td className="mono">{ep.pending_count}</td>
+                    <td className="mono">{ep.retrying_count}</td>
+                    <td className="mono" style={{ color: ep.dead_count > 0 ? '#c4b5fd' : 'var(--text-muted)' }}>
+                      {ep.dead_count}
+                    </td>
+                    <td style={{ maxWidth: '240px', fontSize: '11.5px', color: ep.last_error ? '#fca5a5' : 'var(--text-muted)', wordBreak: 'break-word' }}>
+                      {ep.last_error || '—'}
+                    </td>
+                    <td style={{ textAlign: 'right' }}>
+                      {ep.circuit_state === 'open' && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-xs"
+                          onClick={() => handleResetCircuit(ep.id)}
+                          disabled={busy}
+                        >
+                          Reset Circuit
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Currently In-Flight Requests */}
+      {worker.in_flight && worker.in_flight.length > 0 && (
+        <div className="card">
+          <div className="card-header">
+            <h3 className="card-title">Currently In-Flight Requests</h3>
+            <span className="badge badge-retrying mono">{worker.in_flight.length}</span>
+          </div>
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Endpoint</th>
+                  <th>Batch</th>
+                  <th style={{ textAlign: 'right' }}>Elapsed</th>
+                </tr>
+              </thead>
+              <tbody>
+                {worker.in_flight.map((item: any) => (
+                  <tr key={item.id}>
+                    <td className="mono" style={{ fontSize: '12px' }}>{item.id}</td>
+                    <td style={{ wordBreak: 'break-all' }}>{item.endpoint_url}</td>
+                    <td className="mono">{item.is_batch ? `${item.batch_size} events` : 'Single'}</td>
+                    <td className="mono" style={{ textAlign: 'right', color: item.elapsed_ms > 10000 ? '#fbbf24' : 'var(--text-secondary)' }}>
+                      {formatMs(item.elapsed_ms)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

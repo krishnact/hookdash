@@ -53,6 +53,26 @@ export async function createServer(config: HookdashConfig) {
   app.decorate('rateLimiter', rateLimiter);
   app.decorate('retentionCleaner', retentionCleaner);
   app.decorate('getInFlightCount', () => 0);
+  app.decorate('getWorkerDiagnostics', () => ({
+    running: false,
+    started_at: null,
+    poll_interval_ms: config.delivery.poll_interval,
+    concurrency: config.delivery.concurrency,
+    in_flight_count: 0,
+    available_slots: config.delivery.concurrency,
+    last_tick_at: null,
+    last_dispatch_at: null,
+    last_dispatch_count: 0,
+    last_completed_at: null,
+    last_error: null,
+    last_error_at: null,
+    total_dispatched: 0,
+    total_completed: 0,
+    total_errors: 0,
+    in_flight: [] as any[],
+    waiting_batches: [] as any[],
+  }));
+  app.decorate('forceWakeWorker', () => ({ dispatched: 0, in_flight_count: 0 }));
 
   app.addHook('onClose', async () => {
     retentionCleaner.stop();
@@ -149,5 +169,7 @@ declare module 'fastify' {
     rateLimiter: EndpointRateLimiter;
     retentionCleaner: RetentionCleaner;
     getInFlightCount: () => number;
+    getWorkerDiagnostics: () => Record<string, any>;
+    forceWakeWorker: () => { dispatched: number; in_flight_count: number };
   }
 }

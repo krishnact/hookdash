@@ -6,6 +6,7 @@ import { EventDetail } from './components/EventDetail.tsx';
 import { SourceList } from './components/SourceList.tsx';
 import { EndpointList } from './components/EndpointList.tsx';
 import { Playground } from './components/Playground.tsx';
+import { Diagnostics } from './components/Diagnostics.tsx';
 import { RetrySettings } from './components/RetrySettings.tsx';
 import { api, connectSSE } from './api/client.ts';
 
@@ -31,6 +32,10 @@ const PAGE_META: Record<string, { title: string; subtitle: string }> = {
   playground: {
     title: 'Playground',
     subtitle: 'Send signed test webhooks through the live ingestion pipeline',
+  },
+  diagnostics: {
+    title: 'Diagnostics',
+    subtitle: 'Inspect worker health, queue blockers, and in-flight deliveries',
   },
   stats: {
     title: 'Analytics',
@@ -258,6 +263,8 @@ export default function App() {
           onNavigateToSources={() => handleNavigate('sources')}
         />
       )}
+
+      {!selectedEventId && currentPage === 'diagnostics' && <Diagnostics />}
 
       {!selectedEventId && currentPage === 'retry' && <RetrySettings />}
 

@@ -130,6 +130,17 @@ export const api = {
     auto_sign?: boolean;
   }) => request('/api/playground/send', { method: 'POST', body: JSON.stringify(data) }),
 
+  // Diagnostics
+  getDiagnostics: () => request('/api/diagnostics'),
+  wakeWorker: () => request('/api/diagnostics/wake', { method: 'POST' }),
+  resetEndpointCircuit: (id: string) =>
+    request(`/api/diagnostics/endpoints/${id}/reset-circuit`, { method: 'POST' }),
+  releaseDeferred: (includeRetrying = false) =>
+    request('/api/diagnostics/release-deferred', {
+      method: 'POST',
+      body: JSON.stringify({ include_retrying: includeRetrying }),
+    }),
+
   // Stats & Health
   getStats: () => request('/api/stats'),
   getHealth: () => request('/api/health'),

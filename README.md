@@ -294,6 +294,10 @@ Deliveries are processed **in parallel** by an **event-driven** bounded worker p
 | `GET` | `/api/stats` | Aggregate statistics |
 | `GET` | `/api/stream` | SSE real-time event stream |
 | `GET` | `/api/health` | Health check |
+| `GET` | `/api/diagnostics` | Worker health, in-flight deliveries, and per-endpoint queue blocker breakdown |
+| `POST` | `/api/diagnostics/wake` | Force immediate worker dispatch |
+| `POST` | `/api/diagnostics/endpoints/:id/reset-circuit` | Close an open circuit breaker and wake worker |
+| `POST` | `/api/diagnostics/release-deferred` | Clear scheduled deferral timers on pending rows |
 | `GET` | `/metrics` | Prometheus metrics exposition (`text/plain; version=0.0.4`). Set `HOOKDASH_METRICS_PUBLIC=true` to bypass Basic Auth. |
 
 ---
