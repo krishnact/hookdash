@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../api/client.ts';
+import { CodeEditor } from './CodeEditor.tsx';
 import { HelpTooltip } from './HelpTooltip.tsx';
 import { ClockIcon, EditIcon, PlayIcon, TrashIcon, XIcon } from './Icons.tsx';
 
@@ -433,12 +434,28 @@ export function CronJobs({ sources }: CronJobsProps) {
                 </div>
                 <div className="field">
                   <label className="field-label">Headers (JSON, optional)</label>
-                  <textarea className="input mono" rows={2} placeholder='{ "Authorization": "Bearer ..." }' value={headersStr} onChange={(e) => setHeadersStr(e.target.value)} style={{ fontSize: '11.5px' }} />
+                  <CodeEditor
+                    value={headersStr}
+                    onChange={setHeadersStr}
+                    language="json"
+                    minHeight="64px"
+                    height="78px"
+                    placeholder='{ "Authorization": "Bearer ..." }'
+                    ariaLabel="Cron HTTP headers JSON editor"
+                  />
                 </div>
                 {method !== 'GET' && (
                   <div className="field">
                     <label className="field-label">Payload (optional)</label>
-                    <textarea className="input mono" rows={3} placeholder='{ "event": "cron.tick" }' value={payloadStr} onChange={(e) => setPayloadStr(e.target.value)} style={{ fontSize: '11.5px' }} />
+                    <CodeEditor
+                      value={payloadStr}
+                      onChange={setPayloadStr}
+                      language="json"
+                      minHeight="84px"
+                      height="110px"
+                      placeholder='{ "event": "cron.tick" }'
+                      ariaLabel="Cron HTTP payload JSON editor"
+                    />
                   </div>
                 )}
               </>
@@ -457,7 +474,15 @@ export function CronJobs({ sources }: CronJobsProps) {
                 </div>
                 <div className="field">
                   <label className="field-label">Payload (optional)</label>
-                  <textarea className="input mono" rows={4} placeholder='{ "event": "cron.trigger" }' value={payloadStr} onChange={(e) => setPayloadStr(e.target.value)} style={{ fontSize: '11.5px' }} />
+                  <CodeEditor
+                    value={payloadStr}
+                    onChange={setPayloadStr}
+                    language="json"
+                    minHeight="96px"
+                    height="120px"
+                    placeholder='{ "event": "cron.trigger" }'
+                    ariaLabel="Cron webhook payload JSON editor"
+                  />
                 </div>
               </>
             )}

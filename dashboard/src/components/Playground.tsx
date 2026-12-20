@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../api/client.ts';
+import { CodeEditor } from './CodeEditor.tsx';
 import { PlayIcon, ShieldCheckIcon, XIcon } from './Icons.tsx';
 
 interface PlaygroundProps {
@@ -210,27 +211,27 @@ export function Playground({ sources, onInspectEvent, onNavigateToSources }: Pla
             </div>
 
             <div className="field">
-              <label htmlFor="pg-payload" className="field-label">Payload (JSON or raw text)</label>
-              <textarea
-                id="pg-payload"
-                className="input mono"
-                rows={10}
-                style={{ fontSize: '12px', resize: 'vertical', lineHeight: 1.5 }}
+              <label className="field-label">Payload (JSON or raw text)</label>
+              <CodeEditor
                 value={payloadStr}
-                onChange={(e) => setPayloadStr(e.target.value)}
+                onChange={setPayloadStr}
+                language="json"
+                minHeight="180px"
+                height="240px"
+                ariaLabel="Playground webhook payload JSON editor"
               />
             </div>
 
             <div className="field">
-              <label htmlFor="pg-headers" className="field-label">Extra Headers (JSON, optional)</label>
-              <textarea
-                id="pg-headers"
-                className="input mono"
-                rows={2}
-                placeholder='{ "x-request-id": "test-123" }'
-                style={{ fontSize: '12px', resize: 'vertical' }}
+              <label className="field-label">Extra Headers (JSON, optional)</label>
+              <CodeEditor
                 value={headersStr}
-                onChange={(e) => setHeadersStr(e.target.value)}
+                onChange={setHeadersStr}
+                language="json"
+                minHeight="68px"
+                height="84px"
+                placeholder='{ "x-request-id": "test-123" }'
+                ariaLabel="Playground extra headers JSON editor"
               />
             </div>
 

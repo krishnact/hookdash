@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../api/client.ts';
 import { copyToClipboard } from '../utils/clipboard.ts';
+import { CodeEditor } from './CodeEditor.tsx';
+import { TransformEditor } from './TransformEditor.tsx';
 import {
   CheckIcon,
   CopyIcon,
@@ -51,9 +53,6 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
   const [batchSizeStr, setBatchSizeStr] = useState('');
   const [batchWindowMsStr, setBatchWindowMsStr] = useState('');
   const [transformScript, setTransformScript] = useState('');
-  const [samplePayloadStr, setSamplePayloadStr] = useState('{\n  "event": "order.created",\n  "data": { "id": 123, "amount": 4900 }\n}');
-  const [previewResult, setPreviewResult] = useState<{ ok: boolean; output: string } | null>(null);
-  const [previewing, setPreviewing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [testingEndpointId, setTestingEndpointId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -115,7 +114,6 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
     setBatchSizeStr('');
     setBatchWindowMsStr('');
     setTransformScript('');
-    setPreviewResult(null);
   };
 
   const startEdit = (ep: any) => {
@@ -132,46 +130,7 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
     setBatchSizeStr(ep.batch_size ? String(ep.batch_size) : '');
     setBatchWindowMsStr(ep.batch_window_ms ? String(ep.batch_window_ms) : '');
     setTransformScript(ep.transform_script || '');
-    setPreviewResult(null);
     setFeedback(null);
-  };
-
-  const handlePreviewTransform = async () => {
-    if (!transformScript.trim()) {
-      setPreviewResult({ ok: false, output: 'Enter a transform script to preview.' });
-      return;
-    }
-    let parsedPayload: unknown = samplePayloadStr;
-    try {
-      parsedPayload = JSON.parse(samplePayloadStr);
-    } catch {
-      parsedPayload = samplePayloadStr;
-    }
-    try {
-      setPreviewing(true);
-      const res = await api.previewTransform({
-        script: transformScript,
-        payload: parsedPayload,
-      });
-      if (res.dropped) {
-        setPreviewResult({
-          ok: true,
-          output: `DROPPED (would not be forwarded)${res.drop_reason ? `\nReason: ${res.drop_reason}` : ''}\n\n// Completed in ${res.duration_ms}ms`,
-        });
-        return;
-      }
-      let formatted = res.body;
-      try {
-        formatted = JSON.stringify(JSON.parse(res.body), null, 2);
-      } catch {
-        // Keep raw output
-      }
-      setPreviewResult({ ok: true, output: `${formatted}\n\n// Completed in ${res.duration_ms}ms` });
-    } catch (err: any) {
-      setPreviewResult({ ok: false, output: err.message || 'Transform preview failed' });
-    } finally {
-      setPreviewing(false);
-    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -659,13 +618,14 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
 
             <div className="field">
               <label className="field-label">Custom Headers (JSON)</label>
-              <textarea
-                className="input mono"
-                placeholder='{ "x-custom-key": "value" }'
+              <CodeEditor
                 value={headersStr}
-                onChange={(e) => setHeadersStr(e.target.value)}
-                rows={2}
-                style={{ fontSize: '12px', resize: 'vertical' }}
+                onChange={setHeadersStr}
+                language="json"
+                minHeight="68px"
+                height="84px"
+                placeholder='{ "x-custom-key": "value" }'
+                ariaLabel="Custom endpoint headers JSON editor"
               />
             </div>
 
@@ -773,71 +733,11 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
               Leave blank to send one event per HTTP POST. Batches send <code className="mono">x-hookdash-batch: true</code>.
             </span>
 
-            <div className="field" style={{ borderTop: '1px solid var(--border-color)', paddingTop: '12px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                <label className="field-label">Payload Transform & Filter (JS, optional)</label>
-                <div style={{ display: 'flex', gap: '6px' }}>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-xs"
-                    onClick={() => {
-                      setTransformScript(
-                        "if (!matchField('data.amount', 'gte', 1000)) {\n  return { drop: true, reason: 'amount below 1000' };\n}\nreturn {\n  ...payload,\n  forwarded_by: 'hookdash',\n};",
-                      );
-                      setPreviewResult(null);
-                    }}
-                  >
-                    Filter example
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-xs"
-                    onClick={handlePreviewTransform}
-                    disabled={previewing || !transformScript.trim()}
-                  >
-                    {previewing ? 'Running...' : 'Preview'}
-                  </button>
-                </div>
-              </div>
-              <textarea
-                className="input mono"
-                placeholder={"if (matchField('data.currency', 'neq', 'usd')) {\n  return { drop: true, reason: 'non-USD event' };\n}\nreturn {\n  ...payload,\n  forwarded_by: 'hookdash',\n};"}
-                value={transformScript}
-                onChange={(e) => {
-                  setTransformScript(e.target.value);
-                  setPreviewResult(null);
-                }}
-                rows={4}
-                style={{ fontSize: '11.5px', resize: 'vertical' }}
-              />
-              <span className="field-hint">
-                Available: <code className="mono">payload</code>, <code className="mono">headers</code>, <code className="mono">event_type</code>, <code className="mono">source_name</code>, <code className="mono">getField(path, fallback)</code>, <code className="mono">matchField(path, op, val)</code>. Return <code className="mono">{'{ drop: true, reason }'}</code> to skip forwarding.
-              </span>
-              {transformScript.trim() && (
-                <textarea
-                  className="input mono"
-                  value={samplePayloadStr}
-                  onChange={(e) => setSamplePayloadStr(e.target.value)}
-                  rows={3}
-                  style={{ fontSize: '11px', resize: 'vertical', marginTop: '4px' }}
-                  aria-label="Sample payload for transform preview"
-                />
-              )}
-              {previewResult && (
-                <pre
-                  className="code-block"
-                  style={{
-                    fontSize: '11px',
-                    maxHeight: '160px',
-                    marginTop: '4px',
-                    borderColor: previewResult.ok ? 'var(--success-border)' : 'var(--error-border)',
-                    color: previewResult.ok ? '#a7f3d0' : '#fca5a5',
-                  }}
-                >
-                  {previewResult.output}
-                </pre>
-              )}
-            </div>
+            <TransformEditor
+              value={transformScript}
+              onChange={setTransformScript}
+              sourceName={sources.find((s) => s.id === sourceId)?.name}
+            />
 
             <div style={{ display: 'flex', gap: '8px', paddingTop: '4px' }}>
               <button type="submit" className="btn btn-primary" style={{ flex: 1 }} disabled={isSubmitting}>

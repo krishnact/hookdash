@@ -226,3 +226,47 @@ export function KeyIcon(props: IconProps) {
     </IconBase>
   );
 }
+
+export function MaximizeIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M15 3h6v6" />
+      <path d="M9 21H3v-6" />
+      <path d="m21 3-7 7" />
+      <path d="m3 21 7-7" />
+    </IconBase>
+  );
+}
+
+export function MinimizeIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M4 14h6v6" />
+      <path d="M20 10h-6V4" />
+      <path d="m14 10 7-7" />
+      <path d="m3 21 7-7" />
+    </IconBase>
+  );
+}
+
+export function GripVerticalIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="9" cy="6" r="1" />
+      <circle cx="15" cy="6" r="1" />
+      <circle cx="9" cy="12" r="1" />
+      <circle cx="15" cy="12" r="1" />
+      <circle cx="9" cy="18" r="1" />
+      <circle cx="15" cy="18" r="1" />
+    </IconBase>
+  );
+}
+
+export function CodeIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <polyline points="16 18 22 12 16 6" />
+      <polyline points="8 6 2 12 8 18" />
+    </IconBase>
+  );
+}
