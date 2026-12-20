@@ -54,6 +54,8 @@ export interface MetricsSnapshotContext {
   inFlightCount: number;
   dbSizeBytes: number | null;
   redisConnected: boolean;
+  spoolPendingFiles?: number;
+  spoolRejectedFiles?: number;
 }
 
 export async function renderPrometheusMetrics(ctx: MetricsSnapshotContext): Promise<string> {
@@ -147,6 +149,17 @@ export async function renderPrometheusMetrics(ctx: MetricsSnapshotContext): Prom
   lines.push('# HELP hookdash_rate_limiter_redis_connected Whether the Redis rate limiter client is connected (1=yes, 0=no).');
   lines.push('# TYPE hookdash_rate_limiter_redis_connected gauge');
   lines.push(`hookdash_rate_limiter_redis_connected ${ctx.redisConnected ? 1 : 0}`);
+
+  if (ctx.spoolPendingFiles !== undefined) {
+    lines.push('# HELP hookdash_spool_pending_files Number of incoming webhook files waiting in the disk write-ahead spool.');
+    lines.push('# TYPE hookdash_spool_pending_files gauge');
+    lines.push(`hookdash_spool_pending_files ${ctx.spoolPendingFiles}`);
+  }
+  if (ctx.spoolRejectedFiles !== undefined) {
+    lines.push('# HELP hookdash_spool_rejected_files Number of rejected webhook files preserved in spool/rejected.');
+    lines.push('# TYPE hookdash_spool_rejected_files gauge');
+    lines.push(`hookdash_spool_rejected_files ${ctx.spoolRejectedFiles}`);
+  }
 
   lines.push('# HELP hookdash_process_uptime_seconds Process uptime in seconds.');
   lines.push('# TYPE hookdash_process_uptime_seconds gauge');

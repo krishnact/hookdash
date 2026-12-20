@@ -288,6 +288,34 @@ Deliveries are processed **in parallel** by an **event-driven** bounded worker p
 | `DELETE` | `/api/settings/retention` | Reset retention settings to config defaults |
 | `POST` | `/api/settings/retention/run` | Trigger immediate cleanup (`{ "vacuum": true }` optional) |
 
+### Zero-Loss Disk Spool (WAL)
+
+Every incoming `POST /webhook/:source` request is:
+1. Written to `SPOOL_DIR/.tmp` and flushed with `fsync`.
+2. Atomically renamed into `SPOOL_DIR/pending/`.
+3. Read back from disk and verified with SHA-256 **before** responding `202 Accepted`.
+
+A background drainer replays `pending/` files into PostgreSQL 19 in FIFO order (idempotently via `ON CONFLICT (id) DO NOTHING`). If PostgreSQL is down for maintenance or restarts, incoming webhooks remain safely buffered on disk and drain automatically when PostgreSQL returns.
+
+### Scalable Worker Pods
+
+The outgoing delivery worker can run embedded (`hookdash start`) or isolated as horizontally scalable pods (`hookdash worker` / `node dist/worker.js`):
+
+```bash
+# Run API/dashboard without embedded worker
+HOOKDASH_EMBED_WORKER=false hookdash start
+
+# Run as many worker pods as needed (coordinated via PG FOR UPDATE SKIP LOCKED + LISTEN/NOTIFY)
+docker compose up -d --scale worker=5
+```
+
+### Cron Jobs
+
+Manage scheduled automations in the **Cron Jobs** tab or via `/api/cron-jobs` (`GET`, `POST`, `PUT /:id`, `DELETE /:id`, `POST /:id/run`, `GET /:id/runs`, `POST /validate`). Supports three target types:
+- `http` — Scheduled outbound HTTP request
+- `webhook` — Internal auto-signed trigger to a hookdash source
+- `sql` — Scheduled PostgreSQL script/automation
+
 ### Stats & Health
 
 | Method | Endpoint | Description |

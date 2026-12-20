@@ -1,0 +1,75 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { WebhookSpool, type SpoolEnvelope } from '../src/ingestion/spool.js';
+
+describe('WebhookSpool (durable disk WAL)', () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = mkdtempSync(join(tmpdir(), 'hookdash-spool-test-'));
+  });
+
+  afterEach(() => {
+    rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('writes, fsyncs, reads back with SHA-256 verification, and survives simulated DB outage', async () => {
+    let dbDown = true;
+    const ingested: string[] = [];
+
+    const spool = new WebhookSpool(tmpDir, async (env: SpoolEnvelope) => {
+      if (dbDown) {
+        throw new Error('ECONNREFUSED: PostgreSQL maintenance');
+      }
+      ingested.push(`${env.source_name}:${Buffer.from(env.body_base64, 'base64').toString('utf8')}`);
+      return 'accepted';
+    });
+
+    // Write 2 events while DB is down
+    const first = spool.writeAndVerify({
+      sourceName: 'stripe',
+      headers: { 'content-type': 'application/json' },
+      rawBody: Buffer.from('{"n":1}'),
+    });
+    const second = spool.writeAndVerify({
+      sourceName: 'github',
+      headers: { 'content-type': 'application/json' },
+      rawBody: Buffer.from('{"n":2}'),
+    });
+
+    expect(existsSync(first.filePath)).toBe(true);
+    expect(existsSync(second.filePath)).toBe(true);
+
+    // Drain attempt while DB is down -> keeps BOTH files on disk!
+    const failDrain = await spool.drainOnce();
+    expect(failDrain.drained).toBe(0);
+    expect(failDrain.remaining).toBe(2);
+    expect(spool.getStatus().last_drain_error).toContain('PostgreSQL maintenance');
+
+    // DB recovers -> drains both in exact FIFO order and deletes files
+    dbDown = false;
+    const okDrain = await spool.drainOnce();
+    expect(okDrain.drained).toBe(2);
+    expect(okDrain.remaining).toBe(0);
+    expect(ingested).toEqual(['stripe:{"n":1}', 'github:{"n":2}']);
+    expect(existsSync(first.filePath)).toBe(false);
+    expect(existsSync(second.filePath)).toBe(false);
+  });
+
+  it('moves rejected events to rejected/ without blocking subsequent valid events', async () => {
+    const spool = new WebhookSpool(tmpDir, async (env: SpoolEnvelope) => {
+      return env.source_name === 'bad' ? 'rejected' : 'accepted';
+    });
+
+    spool.writeAndVerify({ sourceName: 'bad', headers: {}, rawBody: Buffer.from('x') });
+    spool.writeAndVerify({ sourceName: 'good', headers: {}, rawBody: Buffer.from('y') });
+
+    const res = await spool.drainOnce();
+    expect(res.rejected).toBe(1);
+    expect(res.drained).toBe(1);
+    expect(res.remaining).toBe(0);
+    expect(spool.getStatus().rejected_files).toBe(1);
+  });
+});

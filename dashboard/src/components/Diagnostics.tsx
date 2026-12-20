@@ -357,6 +357,61 @@ export function Diagnostics() {
         </div>
       </div>
 
+      {/* Durable Disk Spool (WAL) Status */}
+      {data.spool && (
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h3 className="card-title">Durable Disk Spool (WAL)</h3>
+              <p className="card-subtitle mono" style={{ fontSize: '11px' }}>{data.spool.spool_dir}</p>
+            </div>
+            <span className={`badge ${data.spool.pending_files > 0 ? 'badge-pending' : 'badge-success'}`}>
+              <span className="badge-dot" />
+              {data.spool.pending_files > 0 ? `${data.spool.pending_files} waiting for DB` : 'Synced'}
+            </span>
+          </div>
+          <div className="card-body">
+            {data.spool.last_drain_error && (
+              <div className="banner banner-error" style={{ marginBottom: '12px' }}>
+                <span>Last drain error: <code className="mono">{data.spool.last_drain_error}</code></span>
+              </div>
+            )}
+            <div className="kpi-grid-4">
+              <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
+                <div className="field-hint">Pending on Disk</div>
+                <div className="mono" style={{ fontSize: '18px', fontWeight: 600, marginTop: '2px', color: data.spool.pending_files > 0 ? '#fbbf24' : 'var(--text-primary)' }}>
+                  {data.spool.pending_files}
+                </div>
+                <div className="field-hint">
+                  {data.spool.oldest_pending_age_ms !== null ? `Oldest ${formatMs(data.spool.oldest_pending_age_ms)}` : 'All drained'}
+                </div>
+              </div>
+              <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
+                <div className="field-hint">Spooled (Session)</div>
+                <div className="mono" style={{ fontSize: '18px', fontWeight: 600, marginTop: '2px' }}>
+                  {data.spool.written_total.toLocaleString()}
+                </div>
+                <div className="field-hint">fsync + SHA-256 verified</div>
+              </div>
+              <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
+                <div className="field-hint">Drained to PG</div>
+                <div className="mono" style={{ fontSize: '18px', fontWeight: 600, marginTop: '2px', color: '#34d399' }}>
+                  {data.spool.drained_total.toLocaleString()}
+                </div>
+                <div className="field-hint">{formatAge(data.spool.last_drain_at)}</div>
+              </div>
+              <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
+                <div className="field-hint">Rejected</div>
+                <div className="mono" style={{ fontSize: '18px', fontWeight: 600, marginTop: '2px', color: data.spool.rejected_files > 0 ? '#f87171' : 'var(--text-primary)' }}>
+                  {data.spool.rejected_files}
+                </div>
+                <div className="field-hint">Saved in spool/rejected</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Active Worker Pods */}
       {data.worker_pods && data.worker_pods.length > 0 && (
         <div className="card">

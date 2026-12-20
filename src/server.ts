@@ -10,6 +10,7 @@ import type { HookdashConfig } from './types/index.js';
 import { initDatabase, resolveDatabaseUrl, seedFromConfig } from './db/connection.js';
 import { RetentionCleaner } from './db/retention.js';
 import { CronScheduler } from './cron/scheduler.js';
+import { WebhookSpool } from './ingestion/spool.js';
 import { loadAuthConfig, createAuthHook } from './auth.js';
 import { EndpointRateLimiter } from './delivery/rate-limiter.js';
 import { renderPrometheusMetrics } from './metrics.js';
@@ -50,12 +51,16 @@ export async function createServer(config: HookdashConfig) {
   const rateLimiter = new EndpointRateLimiter(config.redis);
   const retentionCleaner = new RetentionCleaner(db, config);
   const cronScheduler = new CronScheduler(db, app);
+  const webhookSpool = new WebhookSpool();
+  webhookSpool.setRateLimiter(rateLimiter);
+  webhookSpool.start();
 
   app.decorate('hookdashConfig', config);
   app.decorate('db', db);
   app.decorate('rateLimiter', rateLimiter);
   app.decorate('retentionCleaner', retentionCleaner);
   app.decorate('cronScheduler', cronScheduler);
+  app.decorate('webhookSpool', webhookSpool);
   app.decorate('getInFlightCount', () => 0);
   app.decorate('getWorkerDiagnostics', () => ({
     running: false,
@@ -79,6 +84,7 @@ export async function createServer(config: HookdashConfig) {
   app.decorate('forceWakeWorker', async () => ({ dispatched: 0, in_flight_count: 0 }));
 
   app.addHook('onClose', async () => {
+    webhookSpool.stop();
     cronScheduler.stop();
     retentionCleaner.stop();
     await stopSsePgListener();
@@ -97,11 +103,14 @@ export async function createServer(config: HookdashConfig) {
   // ─── Prometheus Metrics ───────────────────────────────
   app.get('/metrics', async (_request, reply) => {
     const status = await retentionCleaner.getStatus();
+    const spoolStatus = webhookSpool.getStatus();
     const body = await renderPrometheusMetrics({
       db,
       inFlightCount: app.getInFlightCount(),
       dbSizeBytes: status.db_size_bytes,
       redisConnected: rateLimiter.getStatus().redis_connected,
+      spoolPendingFiles: spoolStatus.pending_files,
+      spoolRejectedFiles: spoolStatus.rejected_files,
     });
     return reply.header('Content-Type', 'text/plain; version=0.0.4; charset=utf-8').send(body);
   });
@@ -172,6 +181,7 @@ declare module 'fastify' {
     rateLimiter: EndpointRateLimiter;
     retentionCleaner: RetentionCleaner;
     cronScheduler: CronScheduler;
+    webhookSpool: WebhookSpool;
     getInFlightCount: () => number;
     getWorkerDiagnostics: () => Record<string, any>;
     forceWakeWorker: () => Promise<{ dispatched: number; in_flight_count: number }>;

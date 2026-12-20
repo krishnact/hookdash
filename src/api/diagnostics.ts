@@ -180,6 +180,7 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
       timestamp: nowIso,
       worker: effectiveWorkerDiag,
       worker_pods: workerPods,
+      spool: fastify.webhookSpool?.getStatus() ?? null,
       queue_summary: summary,
       rate_limiter: fastify.rateLimiter?.getStatus() ?? null,
       endpoints,
