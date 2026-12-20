@@ -60,6 +60,25 @@ export const api = {
   replayEvent: (id: string) => request(`/api/events/${id}/replay`, { method: 'POST' }),
   deleteEvent: (id: string) => request(`/api/events/${id}`, { method: 'DELETE' }),
 
+  // Sources
+  getSources: () => request('/api/sources'),
+  createSource: (data: {
+    name: string;
+    provider: string;
+    signing_secret?: string | null;
+    active?: boolean;
+  }) => request('/api/sources', { method: 'POST', body: JSON.stringify(data) }),
+  updateSource: (
+    id: string,
+    data: {
+      name?: string;
+      provider?: string;
+      signing_secret?: string | null;
+      active?: boolean;
+    },
+  ) => request(`/api/sources/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteSource: (id: string) => request(`/api/sources/${id}`, { method: 'DELETE' }),
+
   // Endpoints
   getEndpoints: () => request('/api/endpoints'),
   createEndpoint: (data: any) => request('/api/endpoints', { method: 'POST', body: JSON.stringify(data) }),

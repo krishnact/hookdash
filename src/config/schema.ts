@@ -1,5 +1,8 @@
 import { z } from 'zod';
 
+export const SUPPORTED_PROVIDERS = ['stripe', 'github', 'twilio', 'shopify', 'generic'] as const;
+export const SOURCE_NAME_REGEX = /^[a-z0-9-]+$/;
+
 const endpointConfigSchema = z.object({
   url: z.string().url(),
   events: z.array(z.string()).optional(),
@@ -9,8 +12,8 @@ const endpointConfigSchema = z.object({
 });
 
 const sourceConfigSchema = z.object({
-  name: z.string().min(1).regex(/^[a-z0-9-]+$/, 'Source name must be lowercase alphanumeric with hyphens'),
-  provider: z.enum(['stripe', 'github', 'twilio', 'shopify', 'generic']).default('generic'),
+  name: z.string().min(1).regex(SOURCE_NAME_REGEX, 'Source name must be lowercase alphanumeric with hyphens'),
+  provider: z.enum(SUPPORTED_PROVIDERS).default('generic'),
   signing_secret: z.string().optional(),
   endpoints: z.array(endpointConfigSchema).min(1),
 });

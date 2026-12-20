@@ -3,9 +3,10 @@ import { api } from '../api/client.ts';
 
 interface EndpointListProps {
   sources: any[];
+  onNavigateToSources?: () => void;
 }
 
-export function EndpointList({ sources }: EndpointListProps) {
+export function EndpointList({ sources, onNavigateToSources }: EndpointListProps) {
   const [endpoints, setEndpoints] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -263,6 +264,27 @@ export function EndpointList({ sources }: EndpointListProps) {
                   <option key={s.id} value={s.id}>{s.name} ({s.provider})</option>
                 ))}
               </select>
+              {sources.length === 0 && onNavigateToSources && (
+                <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                  No sources yet.{' '}
+                  <button
+                    type="button"
+                    onClick={onNavigateToSources}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      padding: 0,
+                      color: 'var(--accent-color)',
+                      cursor: 'pointer',
+                      fontSize: '11px',
+                      textDecoration: 'underline',
+                    }}
+                  >
+                    Create one in Sources
+                  </button>
+                  .
+                </span>
+              )}
             </div>
           </div>
 

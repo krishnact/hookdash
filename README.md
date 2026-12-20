@@ -175,6 +175,7 @@ The dashboard is available at `http://localhost:9090` and provides:
 - **Event Detail** — View full payload, headers, and delivery timeline
 - **Replay** — One-click re-delivery of any event
 - **Stats** — Success rates, event volume, top sources
+- **Source Manager** — Create, edit, and manage webhook sources without YAML editing
 - **Endpoint Manager** — Configure and test forwarding destinations
 - **Real-time Updates** — Live event stream via SSE
 
@@ -205,6 +206,16 @@ All API endpoints are available at `/api/`.
 | `from` | string | ISO date, events after |
 | `to` | string | ISO date, events before |
 | `search` | string | Search in event body |
+
+### Sources
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/sources` | List sources |
+| `GET` | `/api/sources/:id` | Get source detail |
+| `POST` | `/api/sources` | Create source |
+| `PUT` | `/api/sources/:id` | Update source |
+| `DELETE` | `/api/sources/:id` | Delete source |
 
 ### Endpoints
 
@@ -353,7 +364,7 @@ npm run build
 
 ## 🗺 Roadmap
 
-- [ ] Web UI for creating sources (no YAML editing)
+- [x] Web UI for creating sources (no YAML editing)
 - [ ] Webhook forwarding transforms (modify payload before delivery)
 - [ ] Rate limiting per source
 - [ ] Authentication for dashboard (API key / basic auth)

@@ -3,11 +3,12 @@ import { Layout } from './components/Layout.tsx';
 import { StatsCards } from './components/StatsCards.tsx';
 import { EventList } from './components/EventList.tsx';
 import { EventDetail } from './components/EventDetail.tsx';
+import { SourceList } from './components/SourceList.tsx';
 import { EndpointList } from './components/EndpointList.tsx';
 import { api, connectSSE } from './api/client.ts';
 
 export default function App() {
-  const [currentPage, setCurrentPage] = useState('events'); // events | endpoints | stats
+  const [currentPage, setCurrentPage] = useState('events'); // events | sources | endpoints | stats
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   
   // SSE Connection
@@ -31,22 +32,12 @@ export default function App() {
   // Load basic components context
   const loadSharedData = async () => {
     try {
-      const statsRes = await api.getStats();
+      const [statsRes, sourcesRes] = await Promise.all([
+        api.getStats(),
+        api.getSources(),
+      ]);
       setStats(statsRes);
-      
-      const endpointsRes = await api.getEndpoints();
-      // Extract unique source definitions from endpoints
-      const uniqueSourcesMap = new Map();
-      endpointsRes.forEach((ep: any) => {
-        if (ep.source_id && ep.source_name) {
-          uniqueSourcesMap.set(ep.source_id, {
-            id: ep.source_id,
-            name: ep.source_name,
-            provider: ep.source_provider,
-          });
-        }
-      });
-      setSources(Array.from(uniqueSourcesMap.values()));
+      setSources(sourcesRes);
     } catch (err) {
       console.error('Failed to load dashboard context data:', err);
     }
@@ -148,12 +139,17 @@ export default function App() {
         </>
       )}
 
-      {/* 3. Endpoint Configuration Panel */}
-      {!selectedEventId && currentPage === 'endpoints' && (
-        <EndpointList sources={sources} />
+      {/* 3. Source Configuration Panel */}
+      {!selectedEventId && currentPage === 'sources' && (
+        <SourceList onSourcesChange={loadSharedData} />
       )}
 
-      {/* 4. Deep Metrics panel */}
+      {/* 4. Endpoint Configuration Panel */}
+      {!selectedEventId && currentPage === 'endpoints' && (
+        <EndpointList sources={sources} onNavigateToSources={() => handleNavigate('sources')} />
+      )}
+
+      {/* 5. Deep Metrics panel */}
       {!selectedEventId && currentPage === 'stats' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
           <StatsCards stats={stats} />

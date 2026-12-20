@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { eventRoutes } from './events.js';
+import { sourceRoutes } from './sources.js';
 import { endpointRoutes } from './endpoints.js';
 import { statsRoutes } from './stats.js';
 import { sseRoutes } from './sse.js';
@@ -7,6 +8,7 @@ import { sseRoutes } from './sse.js';
 export const apiRoutes: FastifyPluginAsync = async (fastify) => {
   // Register sub-routes
   await fastify.register(eventRoutes, { prefix: '/events' });
+  await fastify.register(sourceRoutes, { prefix: '/sources' });
   await fastify.register(endpointRoutes, { prefix: '/endpoints' });
   await fastify.register(statsRoutes, { prefix: '/stats' });
   await fastify.register(sseRoutes);

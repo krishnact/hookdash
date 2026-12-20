@@ -57,6 +57,28 @@ export function Layout({ currentPage, onNavigate, sseConnected, children }: Layo
           </button>
 
           <button
+            onClick={() => onNavigate('sources')}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '12px',
+              width: '100%',
+              padding: '12px 16px',
+              background: currentPage === 'sources' ? 'rgba(59, 130, 246, 0.1)' : 'transparent',
+              border: 'none',
+              borderRadius: '8px',
+              color: currentPage === 'sources' ? 'var(--text-primary)' : 'var(--text-secondary)',
+              fontSize: '14px',
+              fontWeight: currentPage === 'sources' ? 500 : 400,
+              cursor: 'pointer',
+              textAlign: 'left',
+              transition: 'all 0.2s',
+            }}
+          >
+            <span>🔌</span> Sources
+          </button>
+
+          <button
             onClick={() => onNavigate('endpoints')}
             style={{
               display: 'flex',

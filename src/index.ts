@@ -66,7 +66,7 @@ program
       console.log('');
 
       if (config.sources.length === 0) {
-        console.log('  ℹ  No sources configured. Create a hookdash.config.yml to get started.');
+        console.log('  ℹ  No sources configured in YAML. Create sources in the dashboard or add them to hookdash.config.yml.');
         console.log('     See: https://github.com/hookdash/hookdash#configuration');
         console.log('');
       }
