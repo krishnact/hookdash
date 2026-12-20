@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../api/client.ts';
+import { copyToClipboard } from '../utils/clipboard.ts';
 
 interface EndpointListProps {
   sources: any[];
@@ -20,6 +21,17 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
   const [maxRetries, setMaxRetries] = useState(8);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [testingEndpointId, setTestingEndpointId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const handleCopyUrl = async (id: string, text: string) => {
+    const ok = await copyToClipboard(text);
+    if (ok) {
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 2000);
+    } else {
+      setError('Could not copy URL to clipboard. Please select and copy it manually.');
+    }
+  };
 
   const fetchEndpoints = async () => {
     try {
@@ -163,7 +175,17 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
                 endpoints.map((ep) => (
                   <tr key={ep.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.03)', fontSize: '14px' }}>
                     <td style={{ padding: '16px' }}>
-                      <div style={{ fontWeight: 500 }}>{ep.url}</div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <span style={{ fontWeight: 500 }}>{ep.url}</span>
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          style={{ padding: '2px 8px', fontSize: '11px' }}
+                          onClick={() => handleCopyUrl(ep.id, ep.url)}
+                        >
+                          {copiedId === ep.id ? 'Copied!' : 'Copy'}
+                        </button>
+                      </div>
                       <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px', display: 'flex', gap: '12px' }}>
                         <span>Timeout: {ep.timeout_ms}ms</span>
                         <span>Max Retries: {ep.max_retries}</span>

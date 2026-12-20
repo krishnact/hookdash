@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../api/client.ts';
+import { copyToClipboard } from '../utils/clipboard.ts';
 
 export interface SourceItem {
   id: string;
@@ -116,12 +117,12 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
   };
 
   const handleCopyUrl = async (id: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
+    const ok = await copyToClipboard(text);
+    if (ok) {
       setCopiedId(id);
       setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 2000);
-    } catch {
-      setFeedback({ type: 'error', message: 'Could not copy to clipboard. Copy the URL manually.' });
+    } else {
+      setFeedback({ type: 'error', message: 'Could not copy to clipboard. Please select and copy manually.' });
     }
   };
 
@@ -527,6 +528,15 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
                 style={{ fontSize: '12px' }}
               >
                 Generate
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => handleCopyUrl('form-secret', signingSecret)}
+                disabled={clearSecret || !signingSecret}
+                style={{ fontSize: '12px', opacity: clearSecret || !signingSecret ? 0.5 : 1 }}
+              >
+                {copiedId === 'form-secret' ? 'Copied!' : 'Copy'}
               </button>
             </div>
             {editingSource?.has_signing_secret && (
