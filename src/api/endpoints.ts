@@ -49,6 +49,20 @@ function parseBatchConfig(
   return { ok: true, size, windowMs };
 }
 
+import { DRAIN_POLICIES } from '../config/schema.js';
+import type { DrainPolicy } from '../types/index.js';
+
+function parseDrainPolicy(
+  raw: unknown,
+): { ok: true; value: DrainPolicy } | { ok: false; error: string } {
+  if (raw === undefined || raw === null || raw === '') return { ok: true, value: 'fifo' };
+  const normalized = String(raw).trim().toLowerCase();
+  if ((DRAIN_POLICIES as readonly string[]).includes(normalized)) {
+    return { ok: true, value: normalized as DrainPolicy };
+  }
+  return { ok: false, error: 'drain_policy must be one of: fifo, lifo, random.' };
+}
+
 function parseMaxInFlight(
   raw: unknown,
 ): { ok: true; value: number | null } | { ok: false; error: string } {
@@ -68,6 +82,7 @@ function serializeEndpoint(ep: any) {
     rate_limit_count: ep.rate_limit_count ?? null,
     rate_limit_window_sec: ep.rate_limit_window_sec ?? null,
     max_in_flight: ep.max_in_flight ?? null,
+    drain_policy: (ep.drain_policy ?? 'fifo') as DrainPolicy,
     batch_size: ep.batch_size ?? null,
     batch_window_ms: ep.batch_window_ms ?? null,
     transform_script: ep.transform_script ?? null,
@@ -150,6 +165,9 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     const maxInFlight = parseMaxInFlight(body.max_in_flight);
     if (!maxInFlight.ok) return reply.status(400).send({ error: maxInFlight.error });
 
+    const drainPolicy = parseDrainPolicy(body.drain_policy);
+    if (!drainPolicy.ok) return reply.status(400).send({ error: drainPolicy.error });
+
     const batch = parseBatchConfig(body.batch_size, body.batch_window_ms);
     if (!batch.ok) return reply.status(400).send({ error: batch.error });
 
@@ -170,8 +188,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     await db.query(
       `INSERT INTO endpoints (
          id, url, source_id, event_filter, headers, timeout_ms, max_retries,
-         rate_limit_count, rate_limit_window_sec, max_in_flight, batch_size, batch_window_ms, transform_script, active
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+         rate_limit_count, rate_limit_window_sec, max_in_flight, drain_policy, batch_size, batch_window_ms, transform_script, active
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
       [
         id,
         body.url,
@@ -183,6 +201,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         rateLimit.count,
         rateLimit.windowSec,
         maxInFlight.value,
+        drainPolicy.value,
         batch.size,
         batch.windowMs,
         transformScript,
@@ -225,6 +244,13 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       nextMaxInFlight = parsedMax.value;
     }
 
+    let nextDrainPolicy: DrainPolicy = (existing.drain_policy ?? 'fifo') as DrainPolicy;
+    if ('drain_policy' in body) {
+      const parsedPolicy = parseDrainPolicy(body.drain_policy);
+      if (!parsedPolicy.ok) return reply.status(400).send({ error: parsedPolicy.error });
+      nextDrainPolicy = parsedPolicy.value;
+    }
+
     let nextBatchSize: number | null = existing.batch_size ?? null;
     let nextBatchWindowMs: number | null = existing.batch_window_ms ?? null;
     if ('batch_size' in body || 'batch_window_ms' in body) {
@@ -259,13 +285,13 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       `UPDATE endpoints
        SET url = $1, source_id = $2, event_filter = $3, headers = $4,
            timeout_ms = $5, max_retries = $6, rate_limit_count = $7,
-           rate_limit_window_sec = $8, max_in_flight = $9, batch_size = $10, batch_window_ms = $11,
-           transform_script = $12, active = $13
-       WHERE id = $14`,
+           rate_limit_window_sec = $8, max_in_flight = $9, drain_policy = $10, batch_size = $11, batch_window_ms = $12,
+           transform_script = $13, active = $14
+       WHERE id = $15`,
       [
         nextUrl, nextSourceId, nextEventFilter, nextHeaders,
         nextTimeout, nextMaxRetries, nextRateLimitCount,
-        nextRateLimitWindow, nextMaxInFlight, nextBatchSize, nextBatchWindowMs,
+        nextRateLimitWindow, nextMaxInFlight, nextDrainPolicy, nextBatchSize, nextBatchWindowMs,
         nextTransformScript, nextActive, id,
       ],
     );

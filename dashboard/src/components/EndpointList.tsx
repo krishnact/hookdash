@@ -50,6 +50,7 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
   const [rateLimitCountStr, setRateLimitCountStr] = useState('');
   const [rateLimitWindowStr, setRateLimitWindowStr] = useState('');
   const [maxInFlightStr, setMaxInFlightStr] = useState('');
+  const [drainPolicy, setDrainPolicy] = useState<'fifo' | 'lifo' | 'random'>('fifo');
   const [batchSizeStr, setBatchSizeStr] = useState('');
   const [batchWindowMsStr, setBatchWindowMsStr] = useState('');
   const [transformScript, setTransformScript] = useState('');
@@ -111,6 +112,7 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
     setRateLimitCountStr('');
     setRateLimitWindowStr('');
     setMaxInFlightStr('');
+    setDrainPolicy('fifo');
     setBatchSizeStr('');
     setBatchWindowMsStr('');
     setTransformScript('');
@@ -127,6 +129,7 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
     setRateLimitCountStr(ep.rate_limit_count ? String(ep.rate_limit_count) : '');
     setRateLimitWindowStr(ep.rate_limit_window_sec ? String(ep.rate_limit_window_sec) : '');
     setMaxInFlightStr(ep.max_in_flight ? String(ep.max_in_flight) : '');
+    setDrainPolicy(ep.drain_policy === 'lifo' || ep.drain_policy === 'random' ? ep.drain_policy : 'fifo');
     setBatchSizeStr(ep.batch_size ? String(ep.batch_size) : '');
     setBatchWindowMsStr(ep.batch_window_ms ? String(ep.batch_window_ms) : '');
     setTransformScript(ep.transform_script || '');
@@ -224,6 +227,7 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
       rate_limit_count,
       rate_limit_window_sec,
       max_in_flight,
+      drain_policy: drainPolicy,
       batch_size,
       batch_window_ms,
       transform_script: transformScript.trim() ? transformScript : null,
@@ -433,6 +437,13 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
                           </div>
                           <div className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                             <span>{ep.timeout_ms}ms timeout · {ep.max_retries} retries</span>
+                            <span
+                              className="badge badge-neutral mono"
+                              style={{ fontSize: '10px', padding: '0px 6px', textTransform: 'uppercase' }}
+                              title="Queue drain policy"
+                            >
+                              {ep.drain_policy ?? 'fifo'}
+                            </span>
                             <span
                               className="badge badge-neutral mono"
                               style={{ fontSize: '10px', padding: '0px 6px' }}
@@ -687,21 +698,35 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
               Leave both blank for unlimited. Deferred deliveries don't consume retries.
             </span>
 
-            <div className="field">
-              <label className="field-label">Max In-Flight Requests (Per Receiver)</label>
-              <input
-                type="number"
-                className="input mono"
-                placeholder={defaultMaxInFlight > 0 ? `Default (${defaultMaxInFlight})` : 'Unlimited'}
-                value={maxInFlightStr}
-                onChange={(e) => setMaxInFlightStr(e.target.value)}
-                min={1}
-                max={500}
-              />
-              <span className="field-hint">
-                Caps concurrent requests to this receiver so a slow endpoint cannot choke other receivers. Leave blank to inherit the global default.
-              </span>
+            <div className="form-grid-2">
+              <div className="field">
+                <label className="field-label">Max In-Flight (Per Receiver)</label>
+                <input
+                  type="number"
+                  className="input mono"
+                  placeholder={defaultMaxInFlight > 0 ? `Default (${defaultMaxInFlight})` : 'Unlimited'}
+                  value={maxInFlightStr}
+                  onChange={(e) => setMaxInFlightStr(e.target.value)}
+                  min={1}
+                  max={500}
+                />
+              </div>
+              <div className="field">
+                <label className="field-label">Queue Drain Policy</label>
+                <select
+                  className="input mono"
+                  value={drainPolicy}
+                  onChange={(e) => setDrainPolicy(e.target.value as 'fifo' | 'lifo' | 'random')}
+                >
+                  <option value="fifo">FIFO (oldest first)</option>
+                  <option value="lifo">LIFO (newest first)</option>
+                  <option value="random">RANDOM</option>
+                </select>
+              </div>
             </div>
+            <span className="field-hint" style={{ marginTop: '-6px' }}>
+              Caps concurrent requests to this receiver and controls delivery ordering when queued. Default: <code className="mono">FIFO</code>.
+            </span>
 
             <div className="form-grid-2">
               <div className="field">

@@ -94,7 +94,7 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
         `SELECT
            e.id, e.url, e.active, e.circuit_state, e.circuit_failure_count,
            e.circuit_last_failure_at, e.rate_limit_count, e.rate_limit_window_sec,
-           e.max_in_flight, e.batch_size, e.batch_window_ms,
+           e.max_in_flight, e.drain_policy, e.batch_size, e.batch_window_ms,
            COUNT(CASE WHEN d.status = 'pending' THEN 1 END)::int AS pending_count,
            COUNT(CASE WHEN d.status = 'retrying' THEN 1 END)::int AS retrying_count,
            COUNT(CASE WHEN d.status = 'dead' THEN 1 END)::int AS dead_count,
@@ -171,6 +171,7 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
         rate_limit_count: ep.rate_limit_count ?? null,
         rate_limit_window_sec: ep.rate_limit_window_sec ?? null,
         max_in_flight: ep.max_in_flight ?? null,
+        drain_policy: ep.drain_policy ?? 'fifo',
         effective_max_in_flight: effectiveMaxInFlight,
         batch_size: ep.batch_size ?? null,
         batch_window_ms: ep.batch_window_ms ?? null,

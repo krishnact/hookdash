@@ -1,6 +1,7 @@
 // ─── Event Status ───────────────────────────────────────────────
 export type DeliveryStatus = 'pending' | 'success' | 'failed' | 'retrying' | 'dead';
 export type CircuitState = 'closed' | 'open' | 'half-open';
+export type DrainPolicy = 'fifo' | 'lifo' | 'random';
 
 // ─── Database Models ────────────────────────────────────────────
 export interface Source {
@@ -25,6 +26,7 @@ export interface Endpoint {
   rate_limit_count: number | null;
   rate_limit_window_sec: number | null;
   max_in_flight: number | null;
+  drain_policy: DrainPolicy;
   batch_size: number | null;
   batch_window_ms: number | null;
   transform_script: string | null;
@@ -118,6 +120,7 @@ export interface EndpointConfig {
   max_retries?: number;
   rate_limit?: RateLimitConfig;
   max_in_flight?: number;
+  drain_policy?: DrainPolicy;
   batch?: BatchConfig;
   transform?: string;
 }

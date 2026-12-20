@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS endpoints (
   rate_limit_count INTEGER,
   rate_limit_window_sec INTEGER,
   max_in_flight INTEGER,
+  drain_policy TEXT NOT NULL DEFAULT 'fifo',
   batch_size INTEGER,
   batch_window_ms INTEGER,
   transform_script TEXT,
@@ -167,4 +168,4 @@ CREATE TABLE IF NOT EXISTS schema_version (
 );
 `;
 
-export const CURRENT_SCHEMA_VERSION = 5;
+export const CURRENT_SCHEMA_VERSION = 6;

@@ -567,8 +567,16 @@ export class DeliveryWorker {
     // Fetch candidate due rows (excluding saturated endpoints + reclaiming stale locks) using SKIP LOCKED
     const dueDeliveries = await withTransaction(async (client) => {
       const res = await client.query(
-        `WITH candidates AS (
-           SELECT d.id
+        `WITH ranked AS (
+           SELECT d.id,
+                  ROW_NUMBER() OVER (
+                    PARTITION BY d.endpoint_id
+                    ORDER BY
+                      CASE WHEN e.drain_policy = 'fifo' THEN COALESCE(d.next_retry_at, d.created_at) END ASC NULLS LAST,
+                      CASE WHEN e.drain_policy = 'lifo' THEN COALESCE(d.next_retry_at, d.created_at) END DESC NULLS LAST,
+                      CASE WHEN e.drain_policy = 'random' THEN random() END ASC NULLS LAST,
+                      d.created_at ASC
+                  ) AS rn
            FROM deliveries d
            JOIN endpoints e ON d.endpoint_id = e.id
            WHERE e.active = 1
@@ -583,7 +591,12 @@ export class DeliveryWorker {
              )
              AND (d.locked_at IS NULL OR d.locked_at < $3::timestamptz)
              AND NOT (d.endpoint_id = ANY($6::text[]))
-           ORDER BY COALESCE(d.next_retry_at, d.created_at) ASC, d.created_at ASC
+         ),
+         candidates AS (
+           SELECT d.id, r.rn
+           FROM deliveries d
+           JOIN ranked r ON d.id = r.id
+           ORDER BY r.rn ASC
            LIMIT $4
            FOR UPDATE OF d SKIP LOCKED
          ),
@@ -592,13 +605,14 @@ export class DeliveryWorker {
            SET locked_by = $5, locked_at = NOW()
            FROM candidates c
            WHERE d.id = c.id
-           RETURNING d.*
+           RETURNING d.*, c.rn
          )
          SELECT c.*, e.url AS endpoint_url, e.headers AS endpoint_headers, e.timeout_ms AS endpoint_timeout,
                 e.max_retries AS endpoint_max_retries,
                 e.rate_limit_count AS endpoint_rate_limit_count,
                 e.rate_limit_window_sec AS endpoint_rate_limit_window_sec,
                 e.max_in_flight AS endpoint_max_in_flight,
+                e.drain_policy AS endpoint_drain_policy,
                 e.batch_size AS endpoint_batch_size,
                 e.batch_window_ms AS endpoint_batch_window_ms,
                 e.transform_script AS endpoint_transform_script,
@@ -611,7 +625,7 @@ export class DeliveryWorker {
          JOIN endpoints e ON c.endpoint_id = e.id
          JOIN events ev ON c.event_id = ev.id
          JOIN sources s ON ev.source_id = s.id
-         ORDER BY COALESCE(c.next_retry_at, c.created_at) ASC, c.created_at ASC`,
+         ORDER BY c.rn ASC`,
         [nowIso, circuitCutoff, staleLockCutoff, fetchLimit, this.workerId, saturatedEndpointIds],
       );
       return res.rows;

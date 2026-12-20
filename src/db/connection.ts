@@ -140,6 +140,8 @@ async function runMigrations(
     );
     CREATE INDEX IF NOT EXISTS idx_source_auth_tokens_token ON source_auth_tokens(token_id);
   `);
+  // v6: per-endpoint queue drain policy (fifo | lifo | random)
+  await pgPool.query("ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS drain_policy TEXT NOT NULL DEFAULT 'fifo'");
 }
 
 /**
@@ -195,8 +197,8 @@ export async function seedFromConfig(config: HookdashConfig): Promise<void> {
           await client.query(
             `INSERT INTO endpoints (
                id, url, source_id, event_filter, headers, timeout_ms, max_retries,
-               rate_limit_count, rate_limit_window_sec, max_in_flight, batch_size, batch_window_ms, transform_script
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+               rate_limit_count, rate_limit_window_sec, max_in_flight, drain_policy, batch_size, batch_window_ms, transform_script
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
             [
               generateId('ep_'),
               endpoint.url,
@@ -208,6 +210,7 @@ export async function seedFromConfig(config: HookdashConfig): Promise<void> {
               endpoint.rate_limit?.count ?? null,
               endpoint.rate_limit?.window_sec ?? null,
               endpoint.max_in_flight ?? null,
+              endpoint.drain_policy ?? 'fifo',
               endpoint.batch?.size ?? null,
               endpoint.batch?.window_ms ?? null,
               endpoint.transform ?? null,

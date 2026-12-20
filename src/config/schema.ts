@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 export const SUPPORTED_PROVIDERS = ['stripe', 'github', 'twilio', 'shopify', 'generic'] as const;
+export const DRAIN_POLICIES = ['fifo', 'lifo', 'random'] as const;
 export const SOURCE_NAME_REGEX = /^[a-z0-9-]+$/;
 
 export const rateLimitSchema = z.object({
@@ -21,6 +22,7 @@ const endpointConfigSchema = z.object({
   max_retries: z.number().int().min(0).max(50).optional(),
   rate_limit: rateLimitSchema.optional(),
   max_in_flight: z.number().int().min(1).max(500).optional(),
+  drain_policy: z.enum(DRAIN_POLICIES).default('fifo').optional(),
   batch: batchConfigSchema.optional(),
   transform: z.string().max(10000).optional(),
 });
