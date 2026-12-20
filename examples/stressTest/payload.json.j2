@@ -1,0 +1,17 @@
+{
+  "event": {{ choice(["lead_created", "lead_updated", "quote_requested"]) | tojson }},
+  "event_id": {{ uuid4() | tojson }},
+  "sequence": {{ seq }},
+  "created_at": {{ now_iso() | tojson }},
+  "partner_id": {{ choice([6352, 6416, 7795]) }},
+  "source_id": {{ randint(1, 100) }},
+  "payload": {
+    "first_name": {{ choice(["Alex", "Jordan", "Taylor", "Casey"]) | tojson }},
+    "last_name": {{ choice(["Smith", "Lee", "Patel", "Johnson"]) | tojson }},
+    "email": {{ (random_string(12) ~ "@example.invalid") | tojson }},
+    "zip": {{ choice(["30097", "30309", "90210", "10001"]) | tojson }},
+    "score": {{ randint(1, 100) }},
+    "price": {{ "%.2f" | format(random_float(1, 100)) }},
+    "data": {{ random_string(512) | tojson }}
+  }
+}
