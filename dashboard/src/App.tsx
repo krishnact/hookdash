@@ -28,7 +28,7 @@ const PAGE_META: Record<string, { title: string; subtitle: string }> = {
   },
   endpoints: {
     title: 'Endpoints',
-    subtitle: 'Manage forwarding targets, filters, circuit state, and Redis rate limits',
+    subtitle: 'Manage targets, event filters, rate limits, batching, and payload transforms',
   },
   playground: {
     title: 'Playground',
@@ -40,7 +40,7 @@ const PAGE_META: Record<string, { title: string; subtitle: string }> = {
   },
   diagnostics: {
     title: 'Diagnostics',
-    subtitle: 'Inspect worker health, queue blockers, and in-flight deliveries',
+    subtitle: 'Load balancer drain control, worker pods, disk spool, and queue blockers',
   },
   stats: {
     title: 'Analytics',
@@ -48,7 +48,7 @@ const PAGE_META: Record<string, { title: string; subtitle: string }> = {
   },
   retry: {
     title: 'Settings',
-    subtitle: 'Retry backoff, worker concurrency, circuit breaker, and SQLite retention',
+    subtitle: 'Retry backoff, worker concurrency, circuit breaker, and PostgreSQL 19 retention',
   },
 };
 

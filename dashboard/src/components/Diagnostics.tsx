@@ -35,7 +35,10 @@ interface DiagnosticsProps {
   onSystemStatusChange?: (status: any) => void;
 }
 
+type DiagnosticsTab = 'overview' | 'queue' | 'workers';
+
 export function Diagnostics({ onSystemStatusChange }: DiagnosticsProps = {}) {
+  const [activeTab, setActiveTab] = useState<DiagnosticsTab>('overview');
   const [data, setData] = useState<any | null>(null);
   const [sysStatus, setSysStatus] = useState<any | null>(null);
   const [drainReason, setDrainReason] = useState('');
@@ -243,8 +246,53 @@ export function Diagnostics({ onSystemStatusChange }: DiagnosticsProps = {}) {
         </div>
       )}
 
+      {/* Focused Diagnostics Tabs */}
+      <div className="settings-tabs" role="tablist" aria-label="Diagnostics sections">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'overview'}
+          className={`settings-tab ${activeTab === 'overview' ? 'settings-tab-active' : ''}`}
+          onClick={() => setActiveTab('overview')}
+        >
+          Overview
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'queue'}
+          className={`settings-tab ${activeTab === 'queue' ? 'settings-tab-active' : ''}`}
+          onClick={() => setActiveTab('queue')}
+        >
+          Queue & Endpoints
+          {summary.total_queued > 0 && (
+            <span className="badge badge-pending mono" style={{ fontSize: '10px', padding: '0 6px' }}>
+              {summary.total_queued.toLocaleString()}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'workers'}
+          className={`settings-tab ${activeTab === 'workers' ? 'settings-tab-active' : ''}`}
+          onClick={() => setActiveTab('workers')}
+        >
+          Workers & Spool
+          {(data.spool?.pending_files ?? 0) > 0 ? (
+            <span className="badge badge-pending mono" style={{ fontSize: '10px', padding: '0 6px' }}>
+              {data.spool.pending_files} spool
+            </span>
+          ) : data.worker_pods?.length > 0 ? (
+            <span className="badge badge-success mono" style={{ fontSize: '10px', padding: '0 6px' }}>
+              {data.worker_pods.length}
+            </span>
+          ) : null}
+        </button>
+      </div>
+
       {/* Load Balancer & Traffic Control (Caddy / Drain Mode) */}
-      {sysStatus && (
+      {activeTab === 'overview' && sysStatus && (
         <div className="card">
           <div className="card-header">
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
@@ -360,6 +408,7 @@ export function Diagnostics({ onSystemStatusChange }: DiagnosticsProps = {}) {
       )}
 
       {/* Action Bar + Worker Summary */}
+      {activeTab === 'overview' && (
       <div className="card">
         <div className="card-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
@@ -420,8 +469,10 @@ export function Diagnostics({ onSystemStatusChange }: DiagnosticsProps = {}) {
           </div>
         </div>
       </div>
+      )}
 
       {/* Queue Blocker Breakdown */}
+      {activeTab === 'overview' && (
       <div className="kpi-grid-4">
         <div className="stat-card">
           <span className="stat-label">
@@ -473,8 +524,10 @@ export function Diagnostics({ onSystemStatusChange }: DiagnosticsProps = {}) {
           </span>
         </div>
       </div>
+      )}
 
       {/* Per-Endpoint Breakdown */}
+      {activeTab === 'queue' && (
       <div className="card">
         <div className="card-header">
           <div>
@@ -541,9 +594,10 @@ export function Diagnostics({ onSystemStatusChange }: DiagnosticsProps = {}) {
           </table>
         </div>
       </div>
+      )}
 
       {/* Durable Disk Spool (WAL) Status */}
-      {data.spool && (
+      {activeTab === 'workers' && data.spool && (
         <div className="card">
           <div className="card-header">
             <div>
@@ -598,15 +652,20 @@ export function Diagnostics({ onSystemStatusChange }: DiagnosticsProps = {}) {
       )}
 
       {/* Active Worker Pods */}
-      {data.worker_pods && data.worker_pods.length > 0 && (
+      {activeTab === 'workers' && (
         <div className="card">
           <div className="card-header">
             <div>
               <h3 className="card-title">Active Worker Pods</h3>
               <p className="card-subtitle">Scale horizontally with <code className="mono">docker compose up --scale worker=N</code></p>
             </div>
-            <span className="badge badge-success mono">{data.worker_pods.length} online</span>
+            <span className={`badge ${data.worker_pods?.length > 0 ? 'badge-success' : 'badge-neutral'} mono`}>
+              {data.worker_pods?.length ?? 0} online
+            </span>
           </div>
+          {!data.worker_pods || data.worker_pods.length === 0 ? (
+            <div className="empty-state">No active worker pod heartbeats detected in the last 30 seconds.</div>
+          ) : (
           <div className="table-wrap">
             <table className="data-table">
               <thead>
@@ -633,11 +692,12 @@ export function Diagnostics({ onSystemStatusChange }: DiagnosticsProps = {}) {
               </tbody>
             </table>
           </div>
+          )}
         </div>
       )}
 
       {/* Currently In-Flight Requests */}
-      {worker.in_flight && worker.in_flight.length > 0 && (
+      {activeTab === 'queue' && worker.in_flight && worker.in_flight.length > 0 && (
         <div className="card">
           <div className="card-header">
             <h3 className="card-title">Currently In-Flight Requests</h3>

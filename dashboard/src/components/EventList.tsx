@@ -160,6 +160,7 @@ export function EventList({
   const [payloadPathDraft, setPayloadPathDraft] = useState('');
   const [payloadOpDraft, setPayloadOpDraft] = useState<PayloadOp>('eq');
   const [payloadValueDraft, setPayloadValueDraft] = useState('');
+  const [filtersExpanded, setFiltersExpanded] = useState(false);
 
   // Selection state (supports explicit IDs across pages AND "all matching current filters")
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -208,6 +209,7 @@ export function EventList({
   };
 
   const hasFilters = Boolean(search || source || status || eventType || fromIso || toIso || payloadRules.length > 0);
+  const advancedFilterCount = (fromIso || toIso ? 1 : 0) + payloadRules.length;
   const totalPages = Math.max(1, Math.ceil(total / perPage));
 
   const addPayloadRule = () => {
@@ -503,18 +505,73 @@ export function EventList({
             }}
           />
 
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={clearFilters}
-            disabled={!hasFilters}
-          >
-            <XIcon size={12} />
-            Clear
-          </button>
+          <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+            <button
+              type="button"
+              className={`btn btn-sm ${filtersExpanded || advancedFilterCount > 0 ? 'btn-secondary' : 'btn-ghost'}`}
+              style={
+                advancedFilterCount > 0
+                  ? { borderColor: 'var(--accent-border)', color: '#93c5fd' }
+                  : undefined
+              }
+              onClick={() => setFiltersExpanded((prev) => !prev)}
+            >
+              <ClockIcon size={12} />
+              More{advancedFilterCount > 0 ? ` (${advancedFilterCount})` : ''}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={clearFilters}
+              disabled={!hasFilters}
+            >
+              <XIcon size={12} />
+              Clear
+            </button>
+          </div>
         </div>
 
-        {/* Arrival Date/Time Range & Quick Presets */}
+        {/* Active advanced filter chips (visible even when drawer is collapsed) */}
+        {!filtersExpanded && advancedFilterCount > 0 && (
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px', alignItems: 'center' }}>
+            {(fromIso || toIso) && (
+              <span className="badge badge-accent mono" style={{ fontSize: '11px', gap: '6px', paddingRight: '5px' }}>
+                Arrived:{' '}
+                {datePreset !== 'custom' && datePreset !== 'all'
+                  ? DATE_PRESETS.find((p) => p.id === datePreset)?.label
+                  : `${fromIso ? new Date(fromIso).toLocaleDateString() : 'Any'} → ${toIso ? new Date(toIso).toLocaleDateString() : 'Now'}`}
+                <button
+                  type="button"
+                  onClick={clearDateRange}
+                  aria-label="Clear arrival date filter"
+                  style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', display: 'inline-flex', padding: 0, opacity: 0.8 }}
+                >
+                  <XIcon size={11} />
+                </button>
+              </span>
+            )}
+            {payloadRules.map((rule, idx) => (
+              <span
+                key={`chip-${rule.path}-${rule.op}-${idx}`}
+                className="badge badge-accent mono"
+                style={{ fontSize: '11px', gap: '6px', paddingRight: '5px' }}
+              >
+                {formatPayloadRule(rule)}
+                <button
+                  type="button"
+                  onClick={() => removePayloadRule(idx)}
+                  aria-label={`Remove filter ${rule.path}`}
+                  style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', display: 'inline-flex', padding: 0, opacity: 0.8 }}
+                >
+                  <XIcon size={11} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* Collapsible Arrival Date/Time Range & Payload Field Filters */}
+        {filtersExpanded && (
         <div
           style={{
             marginTop: '10px',
@@ -731,6 +788,7 @@ export function EventList({
             )}
           </div>
         </div>
+        )}
       </div>
 
       {/* Bulk Action Bar */}

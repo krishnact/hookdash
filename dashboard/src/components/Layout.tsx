@@ -25,15 +25,30 @@ interface LayoutProps {
   children: React.ReactNode;
 }
 
-const NAV_ITEMS = [
-  { id: 'events', label: 'Events', icon: ActivityIcon },
-  { id: 'sources', label: 'Sources', icon: PlugIcon },
-  { id: 'endpoints', label: 'Endpoints', icon: SendIcon },
-  { id: 'playground', label: 'Playground', icon: PlayIcon },
-  { id: 'cron', label: 'Cron Jobs', icon: ClockIcon },
-  { id: 'diagnostics', label: 'Diagnostics', icon: AlertTriangleIcon },
-  { id: 'stats', label: 'Analytics', icon: BarChartIcon },
-  { id: 'retry', label: 'Settings', icon: SettingsIcon },
+const NAV_GROUPS = [
+  {
+    label: 'Monitor',
+    items: [
+      { id: 'events', label: 'Events', icon: ActivityIcon },
+      { id: 'stats', label: 'Analytics', icon: BarChartIcon },
+    ],
+  },
+  {
+    label: 'Routing & Automation',
+    items: [
+      { id: 'sources', label: 'Sources', icon: PlugIcon },
+      { id: 'endpoints', label: 'Endpoints', icon: SendIcon },
+      { id: 'playground', label: 'Playground', icon: PlayIcon },
+      { id: 'cron', label: 'Cron Jobs', icon: ClockIcon },
+    ],
+  },
+  {
+    label: 'Operations',
+    items: [
+      { id: 'diagnostics', label: 'Diagnostics', icon: AlertTriangleIcon },
+      { id: 'retry', label: 'Settings', icon: SettingsIcon },
+    ],
+  },
 ] as const;
 
 export function Layout({
@@ -62,23 +77,35 @@ export function Layout({
         </div>
 
         <nav className="sidebar-nav" aria-label="Primary Navigation">
-          <div className="nav-section-label">Workspace</div>
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = currentPage === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onNavigate(item.id)}
-                className={`nav-btn ${active ? 'nav-btn-active' : ''}`}
-                aria-current={active ? 'page' : undefined}
-              >
-                <Icon size={15} />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
+          {NAV_GROUPS.map((group) => (
+            <div key={group.label} className="nav-group">
+              <div className="nav-section-label">{group.label}</div>
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active = currentPage === item.id;
+                const showAlertDot = item.id === 'diagnostics' && isSystemDown;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onNavigate(item.id)}
+                    className={`nav-btn ${active ? 'nav-btn-active' : ''}`}
+                    aria-current={active ? 'page' : undefined}
+                  >
+                    <Icon size={15} />
+                    <span style={{ flex: 1, textAlign: 'left' }}>{item.label}</span>
+                    {showAlertDot && (
+                      <span
+                        className="badge-dot"
+                        style={{ background: 'var(--error-color)', flexShrink: 0 }}
+                        title="Instance returning HTTP 503"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </nav>
 
         <div className="sidebar-status">
