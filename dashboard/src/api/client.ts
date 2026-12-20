@@ -69,6 +69,17 @@ export const api = {
   getEvent: (id: string) => request(`/api/events/${id}`),
   replayEvent: (id: string) => request(`/api/events/${id}/replay`, { method: 'POST' }),
   deleteEvent: (id: string) => request(`/api/events/${id}`, { method: 'DELETE' }),
+  bulkCancelEvents: (data: {
+    ids?: string[];
+    all_matching?: boolean;
+    filters?: Record<string, string>;
+    mode?: 'mark_dead' | 'delete_deliveries' | 'delete_events';
+  }) => request('/api/events/bulk/cancel', { method: 'POST', body: JSON.stringify(data) }),
+  bulkRetryEvents: (data: {
+    ids?: string[];
+    all_matching?: boolean;
+    filters?: Record<string, string>;
+  }) => request('/api/events/bulk/retry', { method: 'POST', body: JSON.stringify(data) }),
 
   // Sources
   getSources: () => request('/api/sources'),

@@ -1,8 +1,100 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { nanoid } from 'nanoid';
+import { z } from 'zod';
 import type { EventWithSource, PaginatedResponse, Delivery } from '../types/index.js';
 import { deliveryEvents } from '../delivery/worker.js';
 import { withTransaction } from '../db/connection.js';
+
+export interface EventFilterInput {
+  source?: string;
+  event_type?: string;
+  status?: string;
+  from?: string;
+  to?: string;
+  search?: string;
+}
+
+const filtersSchema = z
+  .object({
+    source: z.string().optional(),
+    event_type: z.string().optional(),
+    status: z.string().optional(),
+    from: z.string().optional(),
+    to: z.string().optional(),
+    search: z.string().optional(),
+  })
+  .optional();
+
+const bulkCancelSchema = z.object({
+  ids: z.array(z.string().min(1)).max(10_000).optional(),
+  all_matching: z.boolean().optional(),
+  filters: filtersSchema,
+  mode: z.enum(['mark_dead', 'delete_deliveries', 'delete_events']).default('mark_dead'),
+});
+
+const bulkRetrySchema = z.object({
+  ids: z.array(z.string().min(1)).max(10_000).optional(),
+  all_matching: z.boolean().optional(),
+  filters: filtersSchema,
+});
+
+export function buildEventFilterClause(
+  query: EventFilterInput,
+  initialParams: unknown[] = [],
+): { whereClause: string; params: unknown[] } {
+  const conditions: string[] = [];
+  const params: unknown[] = [...initialParams];
+  const addParam = (value: unknown): string => {
+    params.push(value);
+    return `$${params.length}`;
+  };
+
+  if (query.source) {
+    conditions.push(`s.name = ${addParam(query.source)}`);
+  }
+  if (query.event_type) {
+    conditions.push(`e.event_type = ${addParam(query.event_type)}`);
+  }
+  if (query.status) {
+    conditions.push(
+      `EXISTS (SELECT 1 FROM deliveries d WHERE d.event_id = e.id AND d.status = ${addParam(query.status)})`,
+    );
+  }
+  if (query.from) {
+    conditions.push(`e.received_at >= ${addParam(query.from)}::timestamptz`);
+  }
+  if (query.to) {
+    conditions.push(`e.received_at <= ${addParam(query.to)}::timestamptz`);
+  }
+  if (query.search) {
+    const p = addParam(`%${query.search}%`);
+    conditions.push(`(e.body ILIKE ${p} OR e.event_type ILIKE ${p} OR e.id ILIKE ${p})`);
+  }
+
+  return {
+    whereClause: conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '',
+    params,
+  };
+}
+
+function buildTargetEventsSql(
+  input: { ids?: string[]; all_matching?: boolean; filters?: EventFilterInput },
+): { sql: string; params: unknown[] } | null {
+  if (input.all_matching) {
+    const { whereClause, params } = buildEventFilterClause(input.filters ?? {});
+    return {
+      sql: `SELECT e.id, e.source_id FROM events e JOIN sources s ON e.source_id = s.id ${whereClause}`,
+      params,
+    };
+  }
+  if (input.ids && input.ids.length > 0) {
+    return {
+      sql: `SELECT e.id, e.source_id FROM events e WHERE e.id = ANY($1::text[])`,
+      params: [input.ids],
+    };
+  }
+  return null;
+}
 
 export const eventRoutes: FastifyPluginAsync = async (fastify) => {
   const { db } = fastify;
@@ -14,34 +106,7 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
     const perPage = Math.min(100, Math.max(1, parseInt(query.per_page) || 20));
     const offset = (page - 1) * perPage;
 
-    const conditions: string[] = [];
-    const params: unknown[] = [];
-    const addParam = (value: unknown): string => {
-      params.push(value);
-      return `$${params.length}`;
-    };
-
-    if (query.source) {
-      conditions.push(`s.name = ${addParam(query.source)}`);
-    }
-    if (query.event_type) {
-      conditions.push(`e.event_type = ${addParam(query.event_type)}`);
-    }
-    if (query.status) {
-      conditions.push(`EXISTS (SELECT 1 FROM deliveries d WHERE d.event_id = e.id AND d.status = ${addParam(query.status)})`);
-    }
-    if (query.from) {
-      conditions.push(`e.received_at >= ${addParam(query.from)}::timestamptz`);
-    }
-    if (query.to) {
-      conditions.push(`e.received_at <= ${addParam(query.to)}::timestamptz`);
-    }
-    if (query.search) {
-      const p = addParam(`%${query.search}%`);
-      conditions.push(`(e.body ILIKE ${p} OR e.event_type ILIKE ${p} OR e.id ILIKE ${p})`);
-    }
-
-    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const { whereClause, params } = buildEventFilterClause(query);
 
     const totalRes = await db.query<{ count: string }>(
       `SELECT COUNT(DISTINCT e.id)::text AS count
@@ -60,7 +125,9 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
               s.name AS source_name, s.provider AS source_provider,
               COUNT(d.id)::int AS delivery_count,
               COUNT(CASE WHEN d.status = 'success' THEN 1 END)::int AS success_count,
-              COUNT(CASE WHEN d.status IN ('failed', 'retrying', 'dead') THEN 1 END)::int AS failed_count
+              COUNT(CASE WHEN d.status IN ('failed', 'retrying', 'dead') THEN 1 END)::int AS failed_count,
+              COUNT(CASE WHEN d.status = 'pending' THEN 1 END)::int AS pending_count,
+              COUNT(CASE WHEN d.status = 'dead' THEN 1 END)::int AS dead_count
        FROM events e
        JOIN sources s ON e.source_id = s.id
        LEFT JOIN deliveries d ON d.event_id = e.id
@@ -84,6 +151,188 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
       total_pages: Math.ceil(total / perPage),
     };
     return response;
+  });
+
+  // POST /api/events/bulk/cancel — Remove selected (or all filter-matching) events from further processing
+  fastify.post('/bulk/cancel', async (request, reply) => {
+    const parsed = bulkCancelSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply.status(400).send({ error: parsed.error.errors.map((e) => e.message).join('; ') });
+    }
+
+    const target = buildTargetEventsSql(parsed.data);
+    if (!target) {
+      return reply.status(400).send({ error: 'Provide either non-empty ids or all_matching=true.' });
+    }
+
+    const { mode } = parsed.data;
+    const result = await withTransaction(async (client) => {
+      if (mode === 'delete_events') {
+        const delRes = await client.query<{ id: string }>(
+          `WITH target AS (${target.sql})
+           DELETE FROM events e
+           USING target t
+           WHERE e.id = t.id
+           RETURNING e.id`,
+          target.params,
+        );
+        const count = delRes.rowCount ?? 0;
+        return {
+          matched_events: count,
+          affected_events: count,
+          affected_deliveries: count,
+          skipped_in_flight: 0,
+        };
+      }
+
+      const metaRes = await client.query<{ matched_events: number; skipped_in_flight: number }>(
+        `WITH target AS (${target.sql})
+         SELECT
+           (SELECT COUNT(*)::int FROM target) AS matched_events,
+           (SELECT COUNT(*)::int
+            FROM deliveries d
+            JOIN target t ON d.event_id = t.id
+            WHERE d.status IN ('pending', 'retrying')
+              AND d.locked_at IS NOT NULL
+              AND d.locked_at >= NOW() - INTERVAL '5 minutes') AS skipped_in_flight`,
+        target.params,
+      );
+      const matchedEvents = metaRes.rows[0]?.matched_events ?? 0;
+      const skippedInFlight = metaRes.rows[0]?.skipped_in_flight ?? 0;
+
+      if (mode === 'delete_deliveries') {
+        const delRes = await client.query<{ event_id: string }>(
+          `WITH target AS (${target.sql})
+           DELETE FROM deliveries d
+           USING target t
+           WHERE d.event_id = t.id
+             AND d.status IN ('pending', 'retrying')
+             AND (d.locked_at IS NULL OR d.locked_at < NOW() - INTERVAL '5 minutes')
+           RETURNING d.event_id`,
+          target.params,
+        );
+        const affectedEvents = new Set(delRes.rows.map((r) => r.event_id)).size;
+        return {
+          matched_events: matchedEvents,
+          affected_events: affectedEvents,
+          affected_deliveries: delRes.rowCount ?? 0,
+          skipped_in_flight: skippedInFlight,
+        };
+      }
+
+      // Default: mark_dead (preserves event payload & delivery history, stops further processing)
+      const updRes = await client.query<{ event_id: string }>(
+        `WITH target AS (${target.sql})
+         UPDATE deliveries d
+         SET status = 'dead',
+             next_retry_at = NULL,
+             locked_by = NULL,
+             locked_at = NULL,
+             last_error = 'Cancelled manually from dashboard',
+             completed_at = NOW()
+         FROM target t
+         WHERE d.event_id = t.id
+           AND d.status IN ('pending', 'retrying')
+           AND (d.locked_at IS NULL OR d.locked_at < NOW() - INTERVAL '5 minutes')
+         RETURNING d.event_id`,
+        target.params,
+      );
+      const affectedEvents = new Set(updRes.rows.map((r) => r.event_id)).size;
+      return {
+        matched_events: matchedEvents,
+        affected_events: affectedEvents,
+        affected_deliveries: updRes.rowCount ?? 0,
+        skipped_in_flight: skippedInFlight,
+      };
+    });
+
+    return {
+      success: true,
+      mode,
+      ...result,
+    };
+  });
+
+  // POST /api/events/bulk/retry — Immediately retry selected (or all filter-matching) events
+  fastify.post('/bulk/retry', async (request, reply) => {
+    const parsed = bulkRetrySchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply.status(400).send({ error: parsed.error.errors.map((e) => e.message).join('; ') });
+    }
+
+    const target = buildTargetEventsSql(parsed.data);
+    if (!target) {
+      return reply.status(400).send({ error: 'Provide either non-empty ids or all_matching=true.' });
+    }
+
+    const result = await withTransaction(async (client) => {
+      const matchedRes = await client.query<{ count: number }>(
+        `WITH target AS (${target.sql}) SELECT COUNT(*)::int AS count FROM target`,
+        target.params,
+      );
+      const matchedEvents = matchedRes.rows[0]?.count ?? 0;
+
+      // 1. Reset existing non-success, unlocked deliveries so workers pick them up immediately
+      const requeueRes = await client.query<{ event_id: string }>(
+        `WITH target AS (${target.sql})
+         UPDATE deliveries d
+         SET status = 'pending',
+             next_retry_at = NULL,
+             locked_by = NULL,
+             locked_at = NULL,
+             completed_at = NULL,
+             last_error = NULL
+         FROM target t
+         WHERE d.event_id = t.id
+           AND d.status IN ('pending', 'retrying', 'failed', 'dead')
+           AND (d.locked_at IS NULL OR d.locked_at < NOW() - INTERVAL '5 minutes')
+         RETURNING d.event_id`,
+        target.params,
+      );
+      const requeuedDeliveries = requeueRes.rowCount ?? 0;
+
+      // 2. For matched events with NO pending/retrying delivery (e.g. succeeded or previously cleared),
+      //    insert fresh pending deliveries in a single set-based query for active matching endpoints.
+      const insertRes = await client.query(
+        `WITH target AS (${target.sql})
+         INSERT INTO deliveries (id, event_id, endpoint_id, status, attempts)
+         SELECT 'del_' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 16),
+                t.id,
+                ep.id,
+                'pending',
+                0
+         FROM target t
+         JOIN endpoints ep ON (ep.source_id = t.source_id OR ep.source_id IS NULL) AND ep.active = 1
+         WHERE NOT EXISTS (
+           SELECT 1 FROM deliveries d
+           WHERE d.event_id = t.id
+             AND d.status IN ('pending', 'retrying')
+         )`,
+        target.params,
+      );
+      const createdDeliveries = insertRes.rowCount ?? 0;
+
+      if (requeuedDeliveries > 0 || createdDeliveries > 0) {
+        await client.query("SELECT pg_notify('hookdash_queue_wake', 'bulk-retry')");
+      }
+
+      return {
+        matched_events: matchedEvents,
+        requeued_deliveries: requeuedDeliveries,
+        created_deliveries: createdDeliveries,
+        total_queued: requeuedDeliveries + createdDeliveries,
+      };
+    });
+
+    if (result.total_queued > 0) {
+      deliveryEvents.emit('queue:wake');
+      await fastify.forceWakeWorker?.().catch(() => {});
+    }
+
+    return {
+      success: true,
+      ...result,
+    };
   });
 
   // GET /api/events/:id

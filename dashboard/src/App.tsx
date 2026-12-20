@@ -258,6 +258,10 @@ export default function App() {
             onPageChange={setPage}
             onFilterChange={setFilters}
             onSelectEvent={handleSelectEvent}
+            onEventsChanged={() => {
+              loadSharedData();
+              loadEvents();
+            }}
           />
         </>
       )}

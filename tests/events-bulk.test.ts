@@ -1,0 +1,157 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import Fastify, { type FastifyInstance } from 'fastify';
+
+const mockClientQuery = vi.fn();
+
+vi.mock('../src/db/connection.js', () => ({
+  withTransaction: async (fn: (client: { query: typeof mockClientQuery }) => Promise<unknown>) =>
+    fn({ query: mockClientQuery }),
+}));
+
+import { buildEventFilterClause, eventRoutes } from '../src/api/events.js';
+
+describe('events bulk cancel/retry API & filter builder', () => {
+  let app: FastifyInstance;
+  let forceWakeMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(async () => {
+    mockClientQuery.mockReset();
+    forceWakeMock = vi.fn().mockResolvedValue({ dispatched: 2, in_flight_count: 2 });
+
+    app = Fastify();
+    app.decorate('db', { query: vi.fn() } as any);
+    app.decorate('forceWakeWorker', forceWakeMock);
+    await app.register(eventRoutes, { prefix: '/api/events' });
+    await app.ready();
+  });
+
+  afterEach(async () => {
+    await app.close();
+  });
+
+  it('builds consistent parameterized WHERE clauses for all filters', () => {
+    const { whereClause, params } = buildEventFilterClause({
+      source: 'stripe',
+      event_type: 'invoice.paid',
+      status: 'pending',
+      search: 'cus_123',
+      from: '2026-12-01T00:00:00Z',
+      to: '2026-12-20T00:00:00Z',
+    });
+
+    expect(whereClause).toContain('s.name = $1');
+    expect(whereClause).toContain('e.event_type = $2');
+    expect(whereClause).toContain('d.status = $3');
+    expect(whereClause).toContain('e.received_at >= $4::timestamptz');
+    expect(whereClause).toContain('e.received_at <= $5::timestamptz');
+    expect(whereClause).toContain('e.body ILIKE $6');
+    expect(params).toEqual([
+      'stripe',
+      'invoice.paid',
+      'pending',
+      '2026-12-01T00:00:00Z',
+      '2026-12-20T00:00:00Z',
+      '%cus_123%',
+    ]);
+  });
+
+  it('validates that bulk endpoints require either ids or all_matching=true', async () => {
+    const cancelRes = await app.inject({
+      method: 'POST',
+      url: '/api/events/bulk/cancel',
+      payload: {},
+    });
+    expect(cancelRes.statusCode).toBe(400);
+
+    const retryRes = await app.inject({
+      method: 'POST',
+      url: '/api/events/bulk/retry',
+      payload: { ids: [] },
+    });
+    expect(retryRes.statusCode).toBe(400);
+  });
+
+  it('cancels matching events across pages (mark_dead) and reports skipped in-flight rows', async () => {
+    mockClientQuery
+      .mockResolvedValueOnce({ rows: [{ matched_events: 50, skipped_in_flight: 2 }] })
+      .mockResolvedValueOnce({
+        rowCount: 48,
+        rows: [{ event_id: 'evt_1' }, { event_id: 'evt_2' }],
+      });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/events/bulk/cancel',
+      payload: {
+        all_matching: true,
+        filters: { source: 'stripe', status: 'pending' },
+        mode: 'mark_dead',
+      },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      success: true,
+      mode: 'mark_dead',
+      matched_events: 50,
+      affected_events: 2,
+      affected_deliveries: 48,
+      skipped_in_flight: 2,
+    });
+
+    const [metaSql, metaParams] = mockClientQuery.mock.calls[0];
+    expect(metaSql).toContain('s.name = $1');
+    expect(metaSql).toContain('d.status = $2');
+    expect(metaParams).toEqual(['stripe', 'pending']);
+
+    const [updSql] = mockClientQuery.mock.calls[1];
+    expect(updSql).toContain("SET status = 'dead'");
+    expect(updSql).toContain("d.locked_at < NOW() - INTERVAL '5 minutes'");
+  });
+
+  it('deletes events permanently when mode=delete_events', async () => {
+    mockClientQuery.mockResolvedValueOnce({
+      rowCount: 2,
+      rows: [{ id: 'evt_a' }, { id: 'evt_b' }],
+    });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/events/bulk/cancel',
+      payload: {
+        ids: ['evt_a', 'evt_b'],
+        mode: 'delete_events',
+      },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().affected_events).toBe(2);
+    expect(mockClientQuery.mock.calls[0][0]).toContain('DELETE FROM events e');
+  });
+
+  it('retries selected events immediately, inserts fresh deliveries if needed, and wakes worker', async () => {
+    mockClientQuery
+      .mockResolvedValueOnce({ rows: [{ count: 3 }] }) // matched count
+      .mockResolvedValueOnce({ rowCount: 2, rows: [{ event_id: 'evt_1' }, { event_id: 'evt_2' }] }) // requeue
+      .mockResolvedValueOnce({ rowCount: 1 }) // insert fresh delivery for evt_3
+      .mockResolvedValueOnce({ rows: [] }); // pg_notify
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/events/bulk/retry',
+      payload: { ids: ['evt_1', 'evt_2', 'evt_3'] },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      success: true,
+      matched_events: 3,
+      requeued_deliveries: 2,
+      created_deliveries: 1,
+      total_queued: 3,
+    });
+    expect(forceWakeMock).toHaveBeenCalledTimes(1);
+    expect(mockClientQuery.mock.calls[1][0]).toContain('next_retry_at = NULL');
+    expect(mockClientQuery.mock.calls[3][0]).toContain('pg_notify');
+  });
+});
