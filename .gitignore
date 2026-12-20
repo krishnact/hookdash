@@ -5,6 +5,9 @@ dashboard/node_modules/
 *.db
 *.db-journal
 *.db-wal
+*.db-shm
+data/
+spool/
 .env
 hookdash.config.yml
 .DS_Store

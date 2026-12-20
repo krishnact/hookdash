@@ -51,5 +51,8 @@ chmod 600 "$TMP_FILE"
 mv "$TMP_FILE" "$ENV_FILE"
 trap - EXIT
 
+mkdir -p "$REPO_ROOT/data/postgres" "$REPO_ROOT/data/redis" "$REPO_ROOT/data/spool"
+
 echo "Created $ENV_FILE from $EXAMPLE_FILE with generated secrets."
+echo "Created local data directories under $REPO_ROOT/data/{postgres,redis,spool}."
 echo "Reminder: set SERVER_BIND_IP in $ENV_FILE to your host IP (not 127.0.0.1 or 0.0.0.0)."

@@ -412,6 +412,11 @@ If an endpoint fails 5 times consecutively, hookdash **opens the circuit** and s
 
 ### Using Docker Compose
 
+All persistent data is stored in portable local folders under `./data/` (configurable via `DATA_DIR` in `.env` — no Docker named volumes):
+- `./data/postgres` — PostgreSQL 19 data directory
+- `./data/redis` — Redis AOF persistence
+- `./data/spool` — Durable disk write-ahead spool (`pending/`, `rejected/`)
+
 ```bash
 # Clone the repo
 git clone https://github.com/me-npm/hookdash.git

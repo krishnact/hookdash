@@ -83,7 +83,7 @@ export class WebhookSpool {
   private handler: SpoolDrainHandler;
 
   constructor(spoolDir?: string, customHandler?: SpoolDrainHandler) {
-    this.spoolDir = resolve(spoolDir || process.env.SPOOL_DIR || './spool');
+    this.spoolDir = resolve(spoolDir || process.env.SPOOL_DIR || './data/spool');
     this.pendingDir = join(this.spoolDir, 'pending');
     this.rejectedDir = join(this.spoolDir, 'rejected');
     this.tmpDir = join(this.spoolDir, '.tmp');

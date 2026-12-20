@@ -41,5 +41,13 @@ $outputLines = foreach ($line in Get-Content -LiteralPath $ExampleFile) {
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllLines($EnvFile, [string[]]$outputLines, $utf8NoBom)
 
+foreach ($sub in @('postgres', 'redis', 'spool')) {
+    $dir = Join-Path $RepoRoot (Join-Path 'data' $sub)
+    if (-not (Test-Path -LiteralPath $dir)) {
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    }
+}
+
 Write-Output "Created $EnvFile from $ExampleFile with generated secrets."
+Write-Output "Created local data directories under $RepoRoot\data\{postgres,redis,spool}."
 Write-Output "Reminder: set SERVER_BIND_IP in $EnvFile to your host IP (not 127.0.0.1 or 0.0.0.0)."

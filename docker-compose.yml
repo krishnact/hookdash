@@ -6,7 +6,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hookdash}
       POSTGRES_DB: ${POSTGRES_DB:-hookdash}
     volumes:
-      - pg19-data:/var/lib/postgresql
+      - ${DATA_DIR:-./data}/postgres:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-hookdash} -d $${POSTGRES_DB:-hookdash}"]
       interval: 5s
@@ -18,7 +18,7 @@ services:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
-      - redis-data:/data
+      - ${DATA_DIR:-./data}/redis:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -46,7 +46,7 @@ services:
       - "127.0.0.1:${HOOKDASH_PORT:-9090}:9090"
       - "${SERVER_BIND_IP:?Set SERVER_BIND_IP in .env}:${HOOKDASH_PORT:-9090}:9090"
     volumes:
-      - hookdash-spool:/app/spool
+      - ${DATA_DIR:-./data}/spool:/app/spool
       - ./hookdash.config.yml:/app/hookdash.config.yml:ro
     restart: unless-stopped
 
@@ -71,8 +71,3 @@ services:
     deploy:
       replicas: ${WORKER_REPLICAS:-2}
     restart: unless-stopped
-
-volumes:
-  pg19-data:
-  redis-data:
-  hookdash-spool:
