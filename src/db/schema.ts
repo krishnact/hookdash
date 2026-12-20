@@ -9,6 +9,8 @@ CREATE TABLE IF NOT EXISTS sources (
   name TEXT NOT NULL UNIQUE,
   provider TEXT NOT NULL DEFAULT 'generic',
   signing_secret TEXT,
+  rate_limit_count INTEGER,
+  rate_limit_window_sec INTEGER,
   active INTEGER DEFAULT 1,
   created_at TEXT DEFAULT (datetime('now'))
 );
@@ -82,4 +84,4 @@ CREATE TABLE IF NOT EXISTS schema_version (
 );
 `;
 
-export const CURRENT_SCHEMA_VERSION = 4;
+export const CURRENT_SCHEMA_VERSION = 5;

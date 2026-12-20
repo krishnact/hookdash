@@ -76,6 +76,8 @@ export const api = {
     name: string;
     provider: string;
     signing_secret?: string | null;
+    rate_limit_count?: number | null;
+    rate_limit_window_sec?: number | null;
     active?: boolean;
   }) => request('/api/sources', { method: 'POST', body: JSON.stringify(data) }),
   updateSource: (
@@ -84,6 +86,8 @@ export const api = {
       name?: string;
       provider?: string;
       signing_secret?: string | null;
+      rate_limit_count?: number | null;
+      rate_limit_window_sec?: number | null;
       active?: boolean;
     },
   ) => request(`/api/sources/${id}`, { method: 'PUT', body: JSON.stringify(data) }),

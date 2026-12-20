@@ -98,6 +98,19 @@ function runMigrations(
       database.exec('ALTER TABLE endpoints ADD COLUMN transform_script TEXT');
     }
   }
+
+  if (fromVersion < 5) {
+    const columns = database
+      .prepare('PRAGMA table_info(sources)')
+      .all() as { name: string }[];
+    const columnNames = new Set(columns.map((c) => c.name));
+    if (!columnNames.has('rate_limit_count')) {
+      database.exec('ALTER TABLE sources ADD COLUMN rate_limit_count INTEGER');
+    }
+    if (!columnNames.has('rate_limit_window_sec')) {
+      database.exec('ALTER TABLE sources ADD COLUMN rate_limit_window_sec INTEGER');
+    }
+  }
 }
 
 /**
@@ -117,11 +130,13 @@ export function seedFromConfig(config: HookdashConfig): void {
   const database = getDatabase(config);
 
   const upsertSource = database.prepare(`
-    INSERT INTO sources (id, name, provider, signing_secret, active)
-    VALUES (lower(hex(randomblob(8))), ?, ?, ?, 1)
+    INSERT INTO sources (id, name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active)
+    VALUES (lower(hex(randomblob(8))), ?, ?, ?, ?, ?, 1)
     ON CONFLICT(name) DO UPDATE SET
       provider = excluded.provider,
       signing_secret = excluded.signing_secret,
+      rate_limit_count = excluded.rate_limit_count,
+      rate_limit_window_sec = excluded.rate_limit_window_sec,
       active = 1
   `);
 
@@ -139,7 +154,13 @@ export function seedFromConfig(config: HookdashConfig): void {
 
   const seedTransaction = database.transaction(() => {
     for (const source of config.sources) {
-      upsertSource.run(source.name, source.provider, source.signing_secret ?? null);
+      upsertSource.run(
+        source.name,
+        source.provider,
+        source.signing_secret ?? null,
+        source.rate_limit?.count ?? null,
+        source.rate_limit?.window_sec ?? null,
+      );
       const sourceRow = getSource.get(source.name) as { id: string };
 
       for (const endpoint of source.endpoints) {

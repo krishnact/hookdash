@@ -39,6 +39,23 @@ export default async function ingestionRoutes(fastify: FastifyInstance): Promise
         });
       }
 
+      // ── 2b. Per-source ingestion rate limit (Redis / memory) ──
+      if (source.rate_limit_count && source.rate_limit_window_sec && fastify.rateLimiter) {
+        const limitResult = await fastify.rateLimiter.consume(
+          `source:${source.id}`,
+          source.rate_limit_count,
+          source.rate_limit_window_sec,
+        );
+        if (!limitResult.allowed) {
+          const retryAfterSec = Math.max(1, Math.ceil(limitResult.retryAfterMs / 1000));
+          reply.header('Retry-After', String(retryAfterSec));
+          return reply.status(429).send({
+            error: `Rate limit exceeded for source "${sourceName}" (${source.rate_limit_count} per ${source.rate_limit_window_sec}s).`,
+            retry_after_ms: limitResult.retryAfterMs,
+          });
+        }
+      }
+
       // ── 3. Normalize headers ──────────────────────────────────
       const headers = normalizeHeaders(
         request.headers as Record<string, string | string[] | undefined>,

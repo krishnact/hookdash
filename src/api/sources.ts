@@ -11,8 +11,15 @@ const createSourceSchema = z.object({
     .regex(SOURCE_NAME_REGEX, 'Source name must be lowercase alphanumeric with hyphens'),
   provider: z.enum(SUPPORTED_PROVIDERS).default('generic'),
   signing_secret: z.string().nullable().optional(),
+  rate_limit_count: z.number().int().min(1).max(100000).nullable().optional(),
+  rate_limit_window_sec: z.number().int().min(1).max(86400).nullable().optional(),
   active: z.boolean().optional(),
-});
+}).refine(
+  (d) =>
+    (d.rate_limit_count == null && d.rate_limit_window_sec == null) ||
+    (d.rate_limit_count != null && d.rate_limit_window_sec != null),
+  { message: 'Both rate_limit_count and rate_limit_window_sec must be provided together (or both omitted/null).' },
+);
 
 const updateSourceSchema = z.object({
   name: z
@@ -23,6 +30,8 @@ const updateSourceSchema = z.object({
     .optional(),
   provider: z.enum(SUPPORTED_PROVIDERS).optional(),
   signing_secret: z.string().nullable().optional(),
+  rate_limit_count: z.number().int().min(1).max(100000).nullable().optional(),
+  rate_limit_window_sec: z.number().int().min(1).max(86400).nullable().optional(),
   active: z.boolean().optional(),
 });
 
@@ -31,6 +40,8 @@ interface SourceRow {
   name: string;
   provider: string;
   has_signing_secret: number;
+  rate_limit_count: number | null;
+  rate_limit_window_sec: number | null;
   active: number;
   created_at: string;
   endpoint_count: number;
@@ -43,6 +54,8 @@ const SOURCE_SELECT_SQL = `
     s.name,
     s.provider,
     CASE WHEN s.signing_secret IS NOT NULL AND s.signing_secret != '' THEN 1 ELSE 0 END AS has_signing_secret,
+    s.rate_limit_count,
+    s.rate_limit_window_sec,
     s.active,
     s.created_at,
     (SELECT COUNT(ep.id) FROM endpoints ep WHERE ep.source_id = s.id) AS endpoint_count,
@@ -56,6 +69,8 @@ function serializeSource(row: SourceRow) {
     name: row.name,
     provider: row.provider,
     has_signing_secret: row.has_signing_secret === 1,
+    rate_limit_count: row.rate_limit_count ?? null,
+    rate_limit_window_sec: row.rate_limit_window_sec ?? null,
     active: row.active,
     created_at: row.created_at,
     endpoint_count: row.endpoint_count,
@@ -107,7 +122,7 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(400).send({ error: message });
     }
 
-    const { name, provider, signing_secret, active } = parsed.data;
+    const { name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active } = parsed.data;
     const id = `src_${nanoid(12)}`;
     const normalizedSecret =
       signing_secret && signing_secret.length > 0 ? signing_secret : null;
@@ -115,9 +130,17 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
 
     try {
       db.prepare(
-        `INSERT INTO sources (id, name, provider, signing_secret, active)
-         VALUES (?, ?, ?, ?, ?)`,
-      ).run(id, name, provider, normalizedSecret, activeInt);
+        `INSERT INTO sources (id, name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        id,
+        name,
+        provider,
+        normalizedSecret,
+        rate_limit_count ?? null,
+        rate_limit_window_sec ?? null,
+        activeInt,
+      );
     } catch (err) {
       if (isUniqueConstraintError(err)) {
         return reply
@@ -139,13 +162,15 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
     const { id } = request.params as { id: string };
 
     const existing = db
-      .prepare('SELECT id, name, provider, signing_secret, active FROM sources WHERE id = ?')
+      .prepare('SELECT id, name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active FROM sources WHERE id = ?')
       .get(id) as
       | {
           id: string;
           name: string;
           provider: string;
           signing_secret: string | null;
+          rate_limit_count: number | null;
+          rate_limit_window_sec: number | null;
           active: number;
         }
       | undefined;
@@ -160,7 +185,7 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(400).send({ error: message });
     }
 
-    const { name, provider, signing_secret, active } = parsed.data;
+    const { name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active } = parsed.data;
 
     const nextName = name ?? existing.name;
     const nextProvider = provider ?? existing.provider;
@@ -170,12 +195,26 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
       nextSecret = signing_secret && signing_secret.length > 0 ? signing_secret : null;
     }
 
+    let nextRateLimitCount = existing.rate_limit_count;
+    let nextRateLimitWindow = existing.rate_limit_window_sec;
+    if (rate_limit_count !== undefined || rate_limit_window_sec !== undefined) {
+      const hasCount = rate_limit_count != null;
+      const hasWindow = rate_limit_window_sec != null;
+      if (hasCount !== hasWindow) {
+        return reply.status(400).send({
+          error: 'Both rate_limit_count and rate_limit_window_sec must be provided together (or both omitted/null).',
+        });
+      }
+      nextRateLimitCount = rate_limit_count ?? null;
+      nextRateLimitWindow = rate_limit_window_sec ?? null;
+    }
+
     try {
       db.prepare(
         `UPDATE sources
-         SET name = ?, provider = ?, signing_secret = ?, active = ?
+         SET name = ?, provider = ?, signing_secret = ?, rate_limit_count = ?, rate_limit_window_sec = ?, active = ?
          WHERE id = ?`,
-      ).run(nextName, nextProvider, nextSecret, nextActive, id);
+      ).run(nextName, nextProvider, nextSecret, nextRateLimitCount, nextRateLimitWindow, nextActive, id);
     } catch (err) {
       if (isUniqueConstraintError(err)) {
         return reply

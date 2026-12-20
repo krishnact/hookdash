@@ -422,7 +422,7 @@ npm run build
 
 - [x] Web UI for creating sources (no YAML editing)
 - [x] Webhook forwarding transforms (modify payload before delivery)
-- [ ] Rate limiting per source
+- [x] Rate limiting per source
 - [ ] Authentication for dashboard (API key / basic auth)
 - [ ] Metrics export (Prometheus)
 - [ ] Webhook playground (send test events from dashboard)

@@ -15,6 +15,8 @@ export interface SourceItem {
   name: string;
   provider: string;
   has_signing_secret: boolean;
+  rate_limit_count: number | null;
+  rate_limit_window_sec: number | null;
   active: number;
   created_at: string;
   endpoint_count: number;
@@ -80,6 +82,8 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
   const [signingSecret, setSigningSecret] = useState('');
   const [showSecret, setShowSecret] = useState(false);
   const [clearSecret, setClearSecret] = useState(false);
+  const [rateLimitCountStr, setRateLimitCountStr] = useState('');
+  const [rateLimitWindowStr, setRateLimitWindowStr] = useState('');
   const [active, setActive] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -110,6 +114,8 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
     setSigningSecret('');
     setShowSecret(false);
     setClearSecret(false);
+    setRateLimitCountStr('');
+    setRateLimitWindowStr('');
     setActive(true);
   };
 
@@ -120,6 +126,8 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
     setSigningSecret('');
     setShowSecret(false);
     setClearSecret(false);
+    setRateLimitCountStr(source.rate_limit_count ? String(source.rate_limit_count) : '');
+    setRateLimitWindowStr(source.rate_limit_window_sec ? String(source.rate_limit_window_sec) : '');
     setActive(source.active === 1);
     setFeedback(null);
   };
@@ -151,6 +159,31 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
       return;
     }
 
+    const hasCount = rateLimitCountStr.trim() !== '';
+    const hasWindow = rateLimitWindowStr.trim() !== '';
+    if (hasCount !== hasWindow) {
+      setFeedback({
+        type: 'error',
+        message: 'Set both Rate Limit Count and Window (sec), or leave both blank.',
+      });
+      return;
+    }
+
+    let rate_limit_count: number | null = null;
+    let rate_limit_window_sec: number | null = null;
+    if (hasCount && hasWindow) {
+      rate_limit_count = parseInt(rateLimitCountStr, 10);
+      rate_limit_window_sec = parseInt(rateLimitWindowStr, 10);
+      if (Number.isNaN(rate_limit_count) || rate_limit_count < 1 || rate_limit_count > 100000) {
+        setFeedback({ type: 'error', message: 'Rate Limit Count must be between 1 and 100000.' });
+        return;
+      }
+      if (Number.isNaN(rate_limit_window_sec) || rate_limit_window_sec < 1 || rate_limit_window_sec > 86400) {
+        setFeedback({ type: 'error', message: 'Window (sec) must be between 1 and 86400.' });
+        return;
+      }
+    }
+
     try {
       setIsSubmitting(true);
       setFeedback(null);
@@ -160,10 +193,14 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
           name: string;
           provider: string;
           signing_secret?: string | null;
+          rate_limit_count: number | null;
+          rate_limit_window_sec: number | null;
           active: boolean;
         } = {
           name: trimmedName,
           provider,
+          rate_limit_count,
+          rate_limit_window_sec,
           active,
         };
 
@@ -187,6 +224,8 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
           name: trimmedName,
           provider,
           signing_secret: signingSecret.length > 0 ? signingSecret : null,
+          rate_limit_count,
+          rate_limit_window_sec,
           active,
         });
         resetForm();
@@ -289,6 +328,7 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
                   <th>Source / URL</th>
                   <th>Provider</th>
                   <th>Auth</th>
+                  <th>Rate Limit</th>
                   <th>Usage</th>
                   <th>Status</th>
                   <th style={{ textAlign: 'right' }}>Actions</th>
@@ -297,7 +337,7 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
               <tbody>
                 {sources.length === 0 ? (
                   <tr>
-                    <td colSpan={6}>
+                    <td colSpan={7}>
                       <div className="empty-state">
                         <span style={{ color: 'var(--text-secondary)', fontWeight: 500 }}>No sources yet</span>
                         <span style={{ fontSize: '12px' }}>Use the panel on the right to create your first webhook source.</span>
@@ -338,6 +378,15 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
                             </span>
                           ) : (
                             <span style={{ color: 'var(--text-muted)', fontSize: '12px' }}>Open</span>
+                          )}
+                        </td>
+                        <td>
+                          {src.rate_limit_count && src.rate_limit_window_sec ? (
+                            <span className="badge badge-accent mono">
+                              {src.rate_limit_count}/{src.rate_limit_window_sec}s
+                            </span>
+                          ) : (
+                            <span style={{ color: 'var(--text-muted)', fontSize: '12px' }}>Unlimited</span>
                           )}
                         </td>
                         <td className="mono" style={{ fontSize: '11.5px', color: 'var(--text-secondary)' }}>
@@ -508,6 +557,38 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
               )}
               <span className="field-hint">Never returned by the API after saving.</span>
             </div>
+
+            <div className="form-grid-2">
+              <div className="field">
+                <label htmlFor="source-rl-count" className="field-label">Rate Limit Count</label>
+                <input
+                  id="source-rl-count"
+                  type="number"
+                  className="input mono"
+                  placeholder="e.g. 100"
+                  value={rateLimitCountStr}
+                  onChange={(e) => setRateLimitCountStr(e.target.value)}
+                  min={1}
+                  max={100000}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="source-rl-window" className="field-label">Window (sec)</label>
+                <input
+                  id="source-rl-window"
+                  type="number"
+                  className="input mono"
+                  placeholder="e.g. 60"
+                  value={rateLimitWindowStr}
+                  onChange={(e) => setRateLimitWindowStr(e.target.value)}
+                  min={1}
+                  max={86400}
+                />
+              </div>
+            </div>
+            <span className="field-hint" style={{ marginTop: '-8px' }}>
+              Ingestion cap per source (returns HTTP 429 with <code className="mono">Retry-After</code>). Leave blank for unlimited.
+            </span>
 
             <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: 'var(--text-secondary)', cursor: 'pointer' }}>
               <input

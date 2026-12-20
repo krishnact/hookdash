@@ -8,6 +8,8 @@ export interface Source {
   name: string;
   provider: string;
   signing_secret: string | null;
+  rate_limit_count: number | null;
+  rate_limit_window_sec: number | null;
   active: number; // SQLite boolean
   created_at: string;
 }
@@ -89,6 +91,7 @@ export interface SourceConfig {
   name: string;
   provider: string;
   signing_secret?: string;
+  rate_limit?: RateLimitConfig;
   endpoints: EndpointConfig[];
 }
 

@@ -22,6 +22,7 @@ const sourceConfigSchema = z.object({
   name: z.string().min(1).regex(SOURCE_NAME_REGEX, 'Source name must be lowercase alphanumeric with hyphens'),
   provider: z.enum(SUPPORTED_PROVIDERS).default('generic'),
   signing_secret: z.string().optional(),
+  rate_limit: rateLimitSchema.optional(),
   endpoints: z.array(endpointConfigSchema).min(1),
 });
 
