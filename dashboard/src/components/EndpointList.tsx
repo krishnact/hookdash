@@ -41,6 +41,10 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
   const [maxRetries, setMaxRetries] = useState(8);
   const [rateLimitCountStr, setRateLimitCountStr] = useState('');
   const [rateLimitWindowStr, setRateLimitWindowStr] = useState('');
+  const [transformScript, setTransformScript] = useState('');
+  const [samplePayloadStr, setSamplePayloadStr] = useState('{\n  "event": "order.created",\n  "data": { "id": 123, "amount": 4900 }\n}');
+  const [previewResult, setPreviewResult] = useState<{ ok: boolean; output: string } | null>(null);
+  const [previewing, setPreviewing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [testingEndpointId, setTestingEndpointId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -97,6 +101,8 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
     setMaxRetries(nextMaxRetries);
     setRateLimitCountStr('');
     setRateLimitWindowStr('');
+    setTransformScript('');
+    setPreviewResult(null);
   };
 
   const startEdit = (ep: any) => {
@@ -109,7 +115,40 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
     setMaxRetries(ep.max_retries ?? defaultMaxRetries);
     setRateLimitCountStr(ep.rate_limit_count ? String(ep.rate_limit_count) : '');
     setRateLimitWindowStr(ep.rate_limit_window_sec ? String(ep.rate_limit_window_sec) : '');
+    setTransformScript(ep.transform_script || '');
+    setPreviewResult(null);
     setFeedback(null);
+  };
+
+  const handlePreviewTransform = async () => {
+    if (!transformScript.trim()) {
+      setPreviewResult({ ok: false, output: 'Enter a transform script to preview.' });
+      return;
+    }
+    let parsedPayload: unknown = samplePayloadStr;
+    try {
+      parsedPayload = JSON.parse(samplePayloadStr);
+    } catch {
+      parsedPayload = samplePayloadStr;
+    }
+    try {
+      setPreviewing(true);
+      const res = await api.previewTransform({
+        script: transformScript,
+        payload: parsedPayload,
+      });
+      let formatted = res.body;
+      try {
+        formatted = JSON.stringify(JSON.parse(res.body), null, 2);
+      } catch {
+        // Keep raw output
+      }
+      setPreviewResult({ ok: true, output: `${formatted}\n\n// Completed in ${res.duration_ms}ms` });
+    } catch (err: any) {
+      setPreviewResult({ ok: false, output: err.message || 'Transform preview failed' });
+    } finally {
+      setPreviewing(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -168,6 +207,7 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
       max_retries: maxRetries,
       rate_limit_count,
       rate_limit_window_sec,
+      transform_script: transformScript.trim() ? transformScript : null,
     };
 
     try {
@@ -323,8 +363,13 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
                               {copiedId === ep.id ? <CheckIcon size={11} /> : <CopyIcon size={11} />}
                             </button>
                           </div>
-                          <div className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
-                            {ep.timeout_ms}ms timeout · {ep.max_retries} retries
+                          <div className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                            <span>{ep.timeout_ms}ms timeout · {ep.max_retries} retries</span>
+                            {ep.transform_script && (
+                              <span className="badge badge-retrying" style={{ fontSize: '10px', padding: '0px 6px' }}>
+                                Transform
+                              </span>
+                            )}
                           </div>
                           {ep.event_filter && ep.event_filter.length > 0 && (
                             <div style={{ marginTop: '4px', display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
@@ -558,6 +603,58 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
             <span className="field-hint" style={{ marginTop: '-6px' }}>
               Leave both blank for unlimited. Deferred deliveries don't consume retries.
             </span>
+
+            <div className="field" style={{ borderTop: '1px solid var(--border-color)', paddingTop: '12px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <label className="field-label">Payload Transform (JS, optional)</label>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  onClick={handlePreviewTransform}
+                  disabled={previewing || !transformScript.trim()}
+                >
+                  {previewing ? 'Running...' : 'Preview'}
+                </button>
+              </div>
+              <textarea
+                className="input mono"
+                placeholder={"return {\n  ...payload,\n  forwarded_by: 'hookdash',\n};"}
+                value={transformScript}
+                onChange={(e) => {
+                  setTransformScript(e.target.value);
+                  setPreviewResult(null);
+                }}
+                rows={4}
+                style={{ fontSize: '11.5px', resize: 'vertical' }}
+              />
+              <span className="field-hint">
+                Available: <code className="mono">payload</code>, <code className="mono">headers</code>, <code className="mono">event_type</code>, <code className="mono">source_name</code>. Runs in a sandboxed 50ms VM.
+              </span>
+              {transformScript.trim() && (
+                <textarea
+                  className="input mono"
+                  value={samplePayloadStr}
+                  onChange={(e) => setSamplePayloadStr(e.target.value)}
+                  rows={3}
+                  style={{ fontSize: '11px', resize: 'vertical', marginTop: '4px' }}
+                  aria-label="Sample payload for transform preview"
+                />
+              )}
+              {previewResult && (
+                <pre
+                  className="code-block"
+                  style={{
+                    fontSize: '11px',
+                    maxHeight: '160px',
+                    marginTop: '4px',
+                    borderColor: previewResult.ok ? 'var(--success-border)' : 'var(--error-border)',
+                    color: previewResult.ok ? '#a7f3d0' : '#fca5a5',
+                  }}
+                >
+                  {previewResult.output}
+                </pre>
+              )}
+            </div>
 
             <div style={{ display: 'flex', gap: '8px', paddingTop: '4px' }}>
               <button type="submit" className="btn btn-primary" style={{ flex: 1 }} disabled={isSubmitting}>

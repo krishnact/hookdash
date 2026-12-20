@@ -6,6 +6,7 @@ import { CircuitBreaker } from './circuit-breaker.js';
 import { getNextRetryDelay, shouldRetry } from './retry.js';
 import { getDeliverySettings, settingsEvents } from './settings.js';
 import { EndpointRateLimiter } from './rate-limiter.js';
+import { applyTransform } from './transform.js';
 
 export const deliveryEvents = new EventEmitter();
 
@@ -169,11 +170,15 @@ export class DeliveryWorker {
                e.max_retries as endpoint_max_retries,
                e.rate_limit_count as endpoint_rate_limit_count,
                e.rate_limit_window_sec as endpoint_rate_limit_window_sec,
+               e.transform_script as endpoint_transform_script,
                ev.body as event_body, ev.headers as event_headers,
-               ev.content_type as event_content_type
+               ev.event_type as event_type,
+               ev.content_type as event_content_type,
+               s.name as source_name
         FROM deliveries d
         JOIN endpoints e ON d.endpoint_id = e.id
         JOIN events ev ON d.event_id = ev.id
+        JOIN sources s ON ev.source_id = s.id
         WHERE (
           (d.status = 'pending' AND (d.next_retry_at IS NULL OR d.next_retry_at <= ?))
           OR (d.status = 'retrying' AND d.next_retry_at <= ?)
@@ -247,11 +252,15 @@ export class DeliveryWorker {
                e.max_retries as endpoint_max_retries,
                e.rate_limit_count as endpoint_rate_limit_count,
                e.rate_limit_window_sec as endpoint_rate_limit_window_sec,
+               e.transform_script as endpoint_transform_script,
                ev.body as event_body, ev.headers as event_headers,
-               ev.content_type as event_content_type
+               ev.event_type as event_type,
+               ev.content_type as event_content_type,
+               s.name as source_name
         FROM deliveries d
         JOIN endpoints e ON d.endpoint_id = e.id
         JOIN events ev ON d.event_id = ev.id
+        JOIN sources s ON ev.source_id = s.id
         WHERE (
           (d.status = 'pending' AND (d.next_retry_at IS NULL OR d.next_retry_at <= ?))
           OR (d.status = 'retrying' AND d.next_retry_at <= ?)
@@ -358,16 +367,49 @@ export class DeliveryWorker {
     const controller = new AbortController();
     const id = setTimeout(() => controller.abort(), timeout);
 
+    let outgoingBody: string = d.event_body;
+    let outgoingHeaders: Record<string, string> = headers;
     let status: Delivery['status'] = 'failed';
     let statusCode: number | null = null;
     let responseBody = '';
     let errorMsg: string | null = null;
 
+    if (d.endpoint_transform_script && typeof d.endpoint_transform_script === 'string' && d.endpoint_transform_script.trim().length > 0) {
+      try {
+        const transformed = applyTransform(d.endpoint_transform_script, {
+          body: outgoingBody,
+          headers: outgoingHeaders,
+          eventType: d.event_type ?? null,
+          sourceName: d.source_name ?? '',
+        });
+        outgoingBody = transformed.body;
+        outgoingHeaders = transformed.headers;
+      } catch (err) {
+        errorMsg = `Transform error: ${(err as Error).message}`;
+        const attempts = d.attempts + 1;
+        const completedAt = new Date().toISOString();
+        this.getUpdateDeliveryStmt().run('dead', attempts, null, null, '', errorMsg, completedAt, d.id);
+        deliveryEvents.emit('delivery:update', {
+          id: d.id,
+          event_id: d.event_id,
+          endpoint_id: d.endpoint_id,
+          endpoint_url: d.endpoint_url,
+          status: 'dead',
+          attempts,
+          next_retry_at: null,
+          last_status_code: null,
+          last_error: errorMsg,
+          completed_at: completedAt,
+        });
+        return;
+      }
+    }
+
     try {
       const response = await fetch(d.endpoint_url, {
         method: 'POST',
-        headers,
-        body: d.event_body,
+        headers: outgoingHeaders,
+        body: outgoingBody,
         signal: controller.signal,
       });
 

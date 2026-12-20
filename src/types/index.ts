@@ -22,6 +22,7 @@ export interface Endpoint {
   max_retries: number;
   rate_limit_count: number | null;
   rate_limit_window_sec: number | null;
+  transform_script: string | null;
   active: number;
   circuit_state: CircuitState;
   circuit_failure_count: number;
@@ -103,6 +104,7 @@ export interface EndpointConfig {
   timeout_ms?: number;
   max_retries?: number;
   rate_limit?: RateLimitConfig;
+  transform?: string;
 }
 
 export interface RedisConfig {

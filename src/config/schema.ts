@@ -15,6 +15,7 @@ const endpointConfigSchema = z.object({
   timeout_ms: z.number().int().positive().optional(),
   max_retries: z.number().int().min(0).max(50).optional(),
   rate_limit: rateLimitSchema.optional(),
+  transform: z.string().max(10000).optional(),
 });
 
 const sourceConfigSchema = z.object({

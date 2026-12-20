@@ -95,6 +95,13 @@ export const api = {
   updateEndpoint: (id: string, data: any) => request(`/api/endpoints/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteEndpoint: (id: string) => request(`/api/endpoints/${id}`, { method: 'DELETE' }),
   testEndpoint: (id: string) => request(`/api/endpoints/${id}/test`, { method: 'POST' }),
+  previewTransform: (data: {
+    script: string;
+    payload: unknown;
+    headers?: Record<string, string>;
+    event_type?: string | null;
+    source_name?: string;
+  }) => request('/api/endpoints/transform/preview', { method: 'POST', body: JSON.stringify(data) }),
 
   // Retry & Delivery Settings
   getRetrySettings: () => request('/api/settings/retry'),

@@ -88,6 +88,16 @@ function runMigrations(
       'CREATE INDEX IF NOT EXISTS idx_deliveries_due ON deliveries(status, next_retry_at, created_at)',
     );
   }
+
+  if (fromVersion < 4) {
+    const columns = database
+      .prepare('PRAGMA table_info(endpoints)')
+      .all() as { name: string }[];
+    const columnNames = new Set(columns.map((c) => c.name));
+    if (!columnNames.has('transform_script')) {
+      database.exec('ALTER TABLE endpoints ADD COLUMN transform_script TEXT');
+    }
+  }
 }
 
 /**
@@ -118,8 +128,8 @@ export function seedFromConfig(config: HookdashConfig): void {
   const getSource = database.prepare('SELECT id FROM sources WHERE name = ?');
 
   const upsertEndpoint = database.prepare(`
-    INSERT INTO endpoints (id, url, source_id, event_filter, headers, timeout_ms, max_retries, rate_limit_count, rate_limit_window_sec)
-    VALUES (lower(hex(randomblob(8))), ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO endpoints (id, url, source_id, event_filter, headers, timeout_ms, max_retries, rate_limit_count, rate_limit_window_sec, transform_script)
+    VALUES (lower(hex(randomblob(8))), ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT DO NOTHING
   `);
 
@@ -144,6 +154,7 @@ export function seedFromConfig(config: HookdashConfig): void {
             endpoint.max_retries ?? config.delivery.default_max_retries,
             endpoint.rate_limit?.count ?? null,
             endpoint.rate_limit?.window_sec ?? null,
+            endpoint.transform ?? null,
           );
         }
       }

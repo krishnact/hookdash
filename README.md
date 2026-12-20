@@ -253,6 +253,7 @@ All API endpoints are available at `/api/`.
 | `PUT` | `/api/endpoints/:id` | Update endpoint (omitted fields are preserved) |
 | `DELETE` | `/api/endpoints/:id` | Delete endpoint |
 | `POST` | `/api/endpoints/:id/test` | Test endpoint connectivity |
+| `POST` | `/api/endpoints/transform/preview` | Preview a JS payload transform against sample data |
 
 **Rate limit fields for `POST /api/endpoints` and `PUT /api/endpoints/:id`:**
 
@@ -420,7 +421,7 @@ npm run build
 ## 🗺 Roadmap
 
 - [x] Web UI for creating sources (no YAML editing)
-- [ ] Webhook forwarding transforms (modify payload before delivery)
+- [x] Webhook forwarding transforms (modify payload before delivery)
 - [ ] Rate limiting per source
 - [ ] Authentication for dashboard (API key / basic auth)
 - [ ] Metrics export (Prometheus)

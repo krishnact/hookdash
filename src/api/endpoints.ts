@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { nanoid } from 'nanoid';
 import { getDeliverySettings } from '../delivery/settings.js';
+import { applyTransform, validateTransformScript } from '../delivery/transform.js';
 
 function parseRateLimit(
   rawCount: unknown,
@@ -40,6 +41,7 @@ function serializeEndpoint(ep: any) {
     headers: ep.headers ? JSON.parse(ep.headers) : null,
     rate_limit_count: ep.rate_limit_count ?? null,
     rate_limit_window_sec: ep.rate_limit_window_sec ?? null,
+    transform_script: ep.transform_script ?? null,
   };
 }
 
@@ -58,6 +60,51 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     return endpoints.map(serializeEndpoint);
   });
 
+  // POST /api/endpoints/transform/preview
+  fastify.post('/transform/preview', async (request, reply) => {
+    const body = (request.body ?? {}) as {
+      script?: string;
+      payload?: unknown;
+      headers?: Record<string, string>;
+      event_type?: string | null;
+      source_name?: string;
+    };
+
+    if (!body.script || typeof body.script !== 'string' || !body.script.trim()) {
+      return reply.status(400).send({ error: 'script is required' });
+    }
+
+    const validationError = validateTransformScript(body.script);
+    if (validationError) {
+      return reply.status(400).send({ error: validationError });
+    }
+
+    const rawBody =
+      typeof body.payload === 'string'
+        ? body.payload
+        : JSON.stringify(body.payload ?? { event: 'test.event', data: { amount: 4200 } });
+
+    try {
+      const result = applyTransform(body.script, {
+        body: rawBody,
+        headers: body.headers && typeof body.headers === 'object' ? body.headers : { 'content-type': 'application/json' },
+        eventType: body.event_type ?? 'test.event',
+        sourceName: body.source_name ?? 'sample',
+      });
+      return {
+        success: true,
+        body: result.body,
+        headers: result.headers,
+        duration_ms: result.durationMs,
+      };
+    } catch (err) {
+      return reply.status(400).send({
+        success: false,
+        error: (err as Error).message,
+      });
+    }
+  });
+
   // POST /api/endpoints
   fastify.post('/', async (request, reply) => {
     const body = (request.body ?? {}) as any;
@@ -71,6 +118,17 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(400).send({ error: rateLimit.error });
     }
 
+    const transformScript =
+      typeof body.transform_script === 'string' && body.transform_script.trim().length > 0
+        ? body.transform_script
+        : null;
+    if (transformScript) {
+      const syntaxError = validateTransformScript(transformScript);
+      if (syntaxError) {
+        return reply.status(400).send({ error: syntaxError });
+      }
+    }
+
     const id = `ep_${nanoid(12)}`;
     const eventFilter = body.event_filter ? JSON.stringify(body.event_filter) : null;
     const customHeaders = body.headers ? JSON.stringify(body.headers) : null;
@@ -79,8 +137,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     db.prepare(`
       INSERT INTO endpoints (
         id, url, source_id, event_filter, headers, timeout_ms, max_retries,
-        rate_limit_count, rate_limit_window_sec, active
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        rate_limit_count, rate_limit_window_sec, transform_script, active
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       body.url,
@@ -91,6 +149,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       body.max_retries ?? defaults.default_max_retries,
       rateLimit.count,
       rateLimit.windowSec,
+      transformScript,
       body.active !== undefined ? (body.active ? 1 : 0) : 1
     );
 
@@ -139,6 +198,19 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
           ? JSON.stringify(body.headers)
           : null
         : existing.headers;
+    let nextTransformScript: string | null = existing.transform_script ?? null;
+    if ('transform_script' in body) {
+      if (typeof body.transform_script === 'string' && body.transform_script.trim().length > 0) {
+        const syntaxError = validateTransformScript(body.transform_script);
+        if (syntaxError) {
+          return reply.status(400).send({ error: syntaxError });
+        }
+        nextTransformScript = body.transform_script;
+      } else {
+        nextTransformScript = null;
+      }
+    }
+
     const nextTimeout = body.timeout_ms !== undefined ? body.timeout_ms : existing.timeout_ms;
     const nextMaxRetries = body.max_retries !== undefined ? body.max_retries : existing.max_retries;
     const nextActive = body.active !== undefined ? (body.active ? 1 : 0) : existing.active;
@@ -153,6 +225,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
           max_retries = ?,
           rate_limit_count = ?,
           rate_limit_window_sec = ?,
+          transform_script = ?,
           active = ?
       WHERE id = ?
     `).run(
@@ -164,6 +237,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       nextMaxRetries,
       nextRateLimitCount,
       nextRateLimitWindow,
+      nextTransformScript,
       nextActive,
       id
     );
