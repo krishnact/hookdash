@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { api } from '../api/client.ts';
 import { RetentionSettings } from './RetentionSettings.tsx';
+import { HelpTooltip } from './HelpTooltip.tsx';
 import { XIcon } from './Icons.tsx';
 
 interface DeliverySettings {
@@ -23,6 +24,8 @@ interface SettingsStateResponse {
   updated_at: string | null;
 }
 
+type SettingsTab = 'retry' | 'worker' | 'retention';
+
 function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return '—';
   if (ms < 1000) return `${Math.round(ms)}ms`;
@@ -35,6 +38,8 @@ function formatDuration(ms: number): string {
 }
 
 export function RetrySettings() {
+  const [activeTab, setActiveTab] = useState<SettingsTab>('retry');
+  const [savedForm, setSavedForm] = useState<DeliverySettings | null>(null);
   const [form, setForm] = useState<DeliverySettings | null>(null);
   const [defaults, setDefaults] = useState<DeliverySettings | null>(null);
   const [isCustomized, setIsCustomized] = useState(false);
@@ -46,6 +51,7 @@ export function RetrySettings() {
 
   const applyResponse = (res: SettingsStateResponse) => {
     setForm(res.settings);
+    setSavedForm(res.settings);
     setDefaults(res.defaults);
     setIsCustomized(res.is_customized);
     setUpdatedAt(res.updated_at);
@@ -58,7 +64,7 @@ export function RetrySettings() {
         const res = (await api.getRetrySettings()) as SettingsStateResponse;
         applyResponse(res);
       } catch (err: any) {
-        setFeedback({ type: 'error', message: err.message || 'Failed to load retry settings.' });
+        setFeedback({ type: 'error', message: err.message || 'Failed to load settings.' });
       } finally {
         setLoading(false);
       }
@@ -72,6 +78,11 @@ export function RetrySettings() {
       return { ...prev, [key]: Number.isNaN(parsed) ? 0 : parsed };
     });
   };
+
+  const isDirty = useMemo(() => {
+    if (!form || !savedForm) return false;
+    return JSON.stringify(form) !== JSON.stringify(savedForm);
+  }, [form, savedForm]);
 
   const schedulePreview = useMemo(() => {
     if (!form) return [];
@@ -112,7 +123,7 @@ export function RetrySettings() {
       setFeedback(null);
       const res = (await api.updateRetrySettings({ ...form })) as SettingsStateResponse;
       applyResponse(res);
-      setFeedback({ type: 'success', message: 'Delivery & retry settings saved and applied live.' });
+      setFeedback({ type: 'success', message: 'Settings saved and applied live.' });
     } catch (err: any) {
       setFeedback({ type: 'error', message: err.message || 'Failed to save settings.' });
     } finally {
@@ -121,7 +132,7 @@ export function RetrySettings() {
   };
 
   const handleReset = async () => {
-    if (!window.confirm('Reset retry and delivery settings to config defaults?')) return;
+    if (!window.confirm('Reset retry and worker settings to config defaults?')) return;
     try {
       setResetting(true);
       setFeedback(null);
@@ -139,9 +150,75 @@ export function RetrySettings() {
     return <div style={{ color: 'var(--text-secondary)' }}>Loading settings...</div>;
   }
 
+  const tabs: { id: SettingsTab; label: string }[] = [
+    { id: 'retry', label: 'Retry & Backoff' },
+    { id: 'worker', label: 'Worker & Circuit' },
+    { id: 'retention', label: 'Data Retention' },
+  ];
+
+  const renderFooter = () => (
+    <div className="card-footer">
+      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+        {isDirty ? (
+          <span className="card-footer-warning">Unsaved changes</span>
+        ) : updatedAt ? (
+          <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+            Last saved {new Date(updatedAt.includes('T') ? updatedAt : `${updatedAt}Z`).toLocaleTimeString()}
+          </span>
+        ) : (
+          <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>Applied live without restart</span>
+        )}
+      </div>
+      <div style={{ display: 'flex', gap: '8px' }}>
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          onClick={handleReset}
+          disabled={saving || resetting || !isCustomized}
+        >
+          {resetting ? 'Resetting...' : 'Reset Defaults'}
+        </button>
+        <button type="submit" className="btn btn-primary btn-sm" disabled={saving || resetting}>
+          {saving ? 'Saving...' : 'Save Changes'}
+        </button>
+      </div>
+    </div>
+  );
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }} className="animate-fade-in">
-      {feedback && (
+      {/* Sub-navigation bar */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+        <div className="settings-tabs" role="tablist" aria-label="Settings sections">
+          {tabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
+              className={`settings-tab ${activeTab === tab.id ? 'settings-tab-active' : ''}`}
+              onClick={() => {
+                setActiveTab(tab.id);
+                setFeedback(null);
+              }}
+            >
+              <span>{tab.label}</span>
+              {isDirty && tab.id !== 'retention' && (
+                <span
+                  style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--warning-color)' }}
+                  aria-label="Has unsaved changes"
+                />
+              )}
+            </button>
+          ))}
+        </div>
+
+        <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+          Hover or click <strong style={{ color: 'var(--text-secondary)' }}>?</strong> next to any field for help
+        </span>
+      </div>
+
+      {feedback && activeTab !== 'retention' && (
         <div className={`banner ${feedback.type === 'success' ? 'banner-success' : 'banner-error'}`}>
           <span>{feedback.message}</span>
           <button type="button" className="banner-close" onClick={() => setFeedback(null)} aria-label="Dismiss">
@@ -150,34 +227,35 @@ export function RetrySettings() {
         </div>
       )}
 
-      {/* Side-by-side Retry Form + Live Schedule Preview */}
-      <div className="split-layout-settings">
-        <form onSubmit={handleSave} className="card">
-          <div className="card-header">
-            <div>
-              <h2 className="card-title">Retry Policy &amp; Worker Tuning</h2>
-              <p className="card-subtitle">Saved in SQLite and applied live without restarting</p>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+      {/* TAB 1: Retry & Backoff */}
+      {activeTab === 'retry' && (
+        <div className="split-layout-settings">
+          <form onSubmit={handleSave} className="card">
+            <div className="card-header">
+              <div>
+                <h2 className="card-title">Retry &amp; Exponential Backoff</h2>
+                <p className="card-subtitle">Controls how failed webhook deliveries are retried before entering Dead Letter</p>
+              </div>
               <span className={`badge ${isCustomized ? 'badge-accent' : 'badge-neutral'}`}>
                 {isCustomized ? 'Customized' : 'Defaults'}
               </span>
-              {updatedAt && (
-                <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                  {new Date(updatedAt.includes('T') ? updatedAt : `${updatedAt}Z`).toLocaleTimeString()}
-                </span>
-              )}
             </div>
-          </div>
 
-          <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-            <div>
-              <div style={{ fontSize: '11px', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)', marginBottom: '10px' }}>
-                Exponential Backoff
-              </div>
-              <div className="form-grid-3">
+            <div className="card-body" style={{ padding: '20px' }}>
+              <div className="form-grid-2" style={{ gap: '18px' }}>
                 <div className="field">
-                  <label htmlFor="retry-base-delay" className="field-label">Base Delay (ms)</label>
+                  <div className="setting-row-head">
+                    <span className="setting-label-group">
+                      <label htmlFor="retry-base-delay" className="field-label">Base Delay (ms)</label>
+                      <HelpTooltip
+                        label="Base Delay"
+                        text="Starting delay used to calculate exponential backoff after a failed delivery attempt (5xx, 429, or network error)."
+                        defaultValue={`${defaults?.retry_base_delay_ms}ms`}
+                        range="100ms – 1h"
+                      />
+                    </span>
+                    <span className="setting-unit">{formatDuration(form.retry_base_delay_ms)}</span>
+                  </div>
                   <input
                     id="retry-base-delay"
                     type="number"
@@ -189,11 +267,21 @@ export function RetrySettings() {
                     onChange={(e) => updateField('retry_base_delay_ms', e.target.value)}
                     required
                   />
-                  <span className="field-hint">{formatDuration(form.retry_base_delay_ms)} · def {defaults?.retry_base_delay_ms}</span>
                 </div>
 
                 <div className="field">
-                  <label htmlFor="retry-multiplier" className="field-label">Multiplier</label>
+                  <div className="setting-row-head">
+                    <span className="setting-label-group">
+                      <label htmlFor="retry-multiplier" className="field-label">Backoff Multiplier</label>
+                      <HelpTooltip
+                        label="Backoff Multiplier"
+                        text="Exponential growth factor applied on each retry (base × multiplier^attempt). Use 2 to double the wait each time, or 1 for fixed spacing."
+                        defaultValue={`${defaults?.retry_backoff_multiplier}`}
+                        range="1 – 10"
+                      />
+                    </span>
+                    <span className="setting-unit">{form.retry_backoff_multiplier}×</span>
+                  </div>
                   <input
                     id="retry-multiplier"
                     type="number"
@@ -205,11 +293,21 @@ export function RetrySettings() {
                     onChange={(e) => updateField('retry_backoff_multiplier', e.target.value, true)}
                     required
                   />
-                  <span className="field-hint">base × mult^n · def {defaults?.retry_backoff_multiplier}</span>
                 </div>
 
                 <div className="field">
-                  <label htmlFor="retry-max-delay" className="field-label">Max Delay Cap (ms)</label>
+                  <div className="setting-row-head">
+                    <span className="setting-label-group">
+                      <label htmlFor="retry-max-delay" className="field-label">Max Delay Cap (ms)</label>
+                      <HelpTooltip
+                        label="Max Delay Cap"
+                        text="Upper limit on wait time between retries so exponential growth never schedules attempts too far in the future."
+                        defaultValue={defaults ? formatDuration(defaults.retry_max_delay_ms) : '1h'}
+                        range="≥ Base Delay – 24h"
+                      />
+                    </span>
+                    <span className="setting-unit">{formatDuration(form.retry_max_delay_ms)}</span>
+                  </div>
                   <input
                     id="retry-max-delay"
                     type="number"
@@ -221,11 +319,21 @@ export function RetrySettings() {
                     onChange={(e) => updateField('retry_max_delay_ms', e.target.value)}
                     required
                   />
-                  <span className="field-hint">{formatDuration(form.retry_max_delay_ms)} · def {defaults ? formatDuration(defaults.retry_max_delay_ms) : ''}</span>
                 </div>
 
                 <div className="field">
-                  <label htmlFor="retry-jitter" className="field-label">Jitter Factor (0–1)</label>
+                  <div className="setting-row-head">
+                    <span className="setting-label-group">
+                      <label htmlFor="retry-jitter" className="field-label">Jitter Factor</label>
+                      <HelpTooltip
+                        label="Jitter Factor"
+                        text="Adds a random extra delay (0% to this percentage of the calculated wait) so many failed deliveries don't retry all at once."
+                        defaultValue={`${defaults?.retry_jitter_factor}`}
+                        range="0 – 1"
+                      />
+                    </span>
+                    <span className="setting-unit">+{Math.round(form.retry_jitter_factor * 100)}%</span>
+                  </div>
                   <input
                     id="retry-jitter"
                     type="number"
@@ -237,11 +345,21 @@ export function RetrySettings() {
                     onChange={(e) => updateField('retry_jitter_factor', e.target.value, true)}
                     required
                   />
-                  <span className="field-hint">+{Math.round(form.retry_jitter_factor * 100)}% random · def {defaults?.retry_jitter_factor}</span>
                 </div>
 
                 <div className="field">
-                  <label htmlFor="default-max-retries" className="field-label">Default Max Retries</label>
+                  <div className="setting-row-head">
+                    <span className="setting-label-group">
+                      <label htmlFor="default-max-retries" className="field-label">Default Max Retries</label>
+                      <HelpTooltip
+                        label="Default Max Retries"
+                        text="Pre-filled retry limit for newly created endpoints. After this many attempts, a failing delivery moves to the Dead Letter Queue."
+                        defaultValue={`${defaults?.default_max_retries}`}
+                        range="0 – 50"
+                      />
+                    </span>
+                    <span className="setting-unit">{form.default_max_retries === 0 ? 'No retry' : `${form.default_max_retries} max`}</span>
+                  </div>
                   <input
                     id="default-max-retries"
                     type="number"
@@ -252,18 +370,92 @@ export function RetrySettings() {
                     onChange={(e) => updateField('default_max_retries', e.target.value)}
                     required
                   />
-                  <span className="field-hint">For new endpoints · def {defaults?.default_max_retries}</span>
                 </div>
               </div>
             </div>
 
-            <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '16px' }}>
-              <div style={{ fontSize: '11px', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)', marginBottom: '10px' }}>
-                Worker &amp; Circuit Breaker
+            {renderFooter()}
+          </form>
+
+          {/* Clean Live Backoff Schedule Preview */}
+          <div className="card sticky-panel">
+            <div className="card-header">
+              <div>
+                <h3 className="card-title">Schedule Preview</h3>
+                <p className="card-subtitle">Estimated wait after each failed attempt</p>
               </div>
-              <div className="form-grid-3">
+              {form.default_max_retries > 20 && (
+                <span className="badge badge-neutral">First 20</span>
+              )}
+            </div>
+
+            {schedulePreview.length === 0 ? (
+              <div className="empty-state" style={{ padding: '28px 16px' }}>
+                Failed deliveries move directly to the Dead Letter Queue without retrying.
+              </div>
+            ) : (
+              <div className="table-wrap" style={{ maxHeight: '360px' }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Attempt</th>
+                      <th>Wait</th>
+                      <th style={{ textAlign: 'right' }}>Total Elapsed</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {schedulePreview.map((row) => (
+                      <tr key={row.attempt}>
+                        <td className="mono" style={{ color: 'var(--text-secondary)' }}>#{row.attempt}</td>
+                        <td className="mono" style={{ color: '#60a5fa', fontSize: '12px' }}>
+                          {form.retry_jitter_factor > 0
+                            ? `${formatDuration(row.minDelayMs)} – ${formatDuration(row.maxDelayMs)}`
+                            : formatDuration(row.minDelayMs)}
+                        </td>
+                        <td className="mono" style={{ textAlign: 'right', color: 'var(--text-muted)', fontSize: '12px' }}>
+                          {form.retry_jitter_factor > 0
+                            ? `${formatDuration(row.cumulativeMinMs)} – ${formatDuration(row.cumulativeMaxMs)}`
+                            : formatDuration(row.cumulativeMinMs)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: Worker & Circuit Breaker */}
+      {activeTab === 'worker' && (
+        <div style={{ maxWidth: '820px' }}>
+          <form onSubmit={handleSave} className="card">
+            <div className="card-header">
+              <div>
+                <h2 className="card-title">Worker &amp; Circuit Breaker</h2>
+                <p className="card-subtitle">Controls delivery parallelism, timeouts, and automatic protection for failing endpoints</p>
+              </div>
+              <span className={`badge ${isCustomized ? 'badge-accent' : 'badge-neutral'}`}>
+                {isCustomized ? 'Customized' : 'Defaults'}
+              </span>
+            </div>
+
+            <div className="card-body" style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
+              <div className="form-grid-2" style={{ gap: '18px' }}>
                 <div className="field">
-                  <label htmlFor="worker-concurrency" className="field-label">Parallel Concurrency</label>
+                  <div className="setting-row-head">
+                    <span className="setting-label-group">
+                      <label htmlFor="worker-concurrency" className="field-label">Parallel Concurrency</label>
+                      <HelpTooltip
+                        label="Parallel Concurrency"
+                        text="Maximum number of outbound webhook requests (or batches) running at the same time. Set to 1 for strictly sequential delivery."
+                        defaultValue={`${defaults?.concurrency}`}
+                        range="1 – 500"
+                      />
+                    </span>
+                    <span className="setting-unit">{form.concurrency === 1 ? 'sequential' : `${form.concurrency} parallel`}</span>
+                  </div>
                   <input
                     id="worker-concurrency"
                     type="number"
@@ -274,27 +466,21 @@ export function RetrySettings() {
                     onChange={(e) => updateField('concurrency', e.target.value)}
                     required
                   />
-                  <span className="field-hint">1 = sequential · def {defaults?.concurrency}</span>
                 </div>
 
                 <div className="field">
-                  <label htmlFor="poll-interval" className="field-label">Fallback Poll (ms)</label>
-                  <input
-                    id="poll-interval"
-                    type="number"
-                    className="input mono"
-                    min={100}
-                    max={60000}
-                    step={100}
-                    value={form.poll_interval}
-                    onChange={(e) => updateField('poll_interval', e.target.value)}
-                    required
-                  />
-                  <span className="field-hint">Retries/probes · def {defaults?.poll_interval}ms</span>
-                </div>
-
-                <div className="field">
-                  <label htmlFor="default-timeout" className="field-label">Request Timeout (ms)</label>
+                  <div className="setting-row-head">
+                    <span className="setting-label-group">
+                      <label htmlFor="default-timeout" className="field-label">Request Timeout (ms)</label>
+                      <HelpTooltip
+                        label="Request Timeout"
+                        text="Default HTTP timeout applied to newly created endpoints. Deliveries taking longer are aborted and scheduled for retry."
+                        defaultValue={defaults ? formatDuration(defaults.default_timeout) : '30s'}
+                        range="1s – 2m"
+                      />
+                    </span>
+                    <span className="setting-unit">{formatDuration(form.default_timeout)}</span>
+                  </div>
                   <input
                     id="default-timeout"
                     type="number"
@@ -306,11 +492,47 @@ export function RetrySettings() {
                     onChange={(e) => updateField('default_timeout', e.target.value)}
                     required
                   />
-                  <span className="field-hint">{formatDuration(form.default_timeout)} · def {defaults ? formatDuration(defaults.default_timeout) : ''}</span>
                 </div>
 
                 <div className="field">
-                  <label htmlFor="circuit-threshold" className="field-label">Circuit Threshold</label>
+                  <div className="setting-row-head">
+                    <span className="setting-label-group">
+                      <label htmlFor="poll-interval" className="field-label">Fallback Poll Interval (ms)</label>
+                      <HelpTooltip
+                        label="Fallback Poll Interval"
+                        text="New webhooks wake the worker immediately. This timer is only a fallback to pick up due retries, rate-limit expirations, and circuit probes."
+                        defaultValue={defaults ? formatDuration(defaults.poll_interval) : '1s'}
+                        range="100ms – 60s"
+                      />
+                    </span>
+                    <span className="setting-unit">{formatDuration(form.poll_interval)}</span>
+                  </div>
+                  <input
+                    id="poll-interval"
+                    type="number"
+                    className="input mono"
+                    min={100}
+                    max={60000}
+                    step={100}
+                    value={form.poll_interval}
+                    onChange={(e) => updateField('poll_interval', e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div className="field">
+                  <div className="setting-row-head">
+                    <span className="setting-label-group">
+                      <label htmlFor="circuit-threshold" className="field-label">Circuit Failure Threshold</label>
+                      <HelpTooltip
+                        label="Circuit Failure Threshold"
+                        text="Number of consecutive failures before hookdash pauses deliveries to that endpoint (opens the circuit) to avoid overloading a broken server."
+                        defaultValue={`${defaults?.circuit_failure_threshold}`}
+                        range="1 – 100"
+                      />
+                    </span>
+                    <span className="setting-unit">{form.circuit_failure_threshold} fails</span>
+                  </div>
                   <input
                     id="circuit-threshold"
                     type="number"
@@ -321,11 +543,21 @@ export function RetrySettings() {
                     onChange={(e) => updateField('circuit_failure_threshold', e.target.value)}
                     required
                   />
-                  <span className="field-hint">Consecutive failures · def {defaults?.circuit_failure_threshold}</span>
                 </div>
 
                 <div className="field">
-                  <label htmlFor="circuit-cooldown" className="field-label">Circuit Cooldown (ms)</label>
+                  <div className="setting-row-head">
+                    <span className="setting-label-group">
+                      <label htmlFor="circuit-cooldown" className="field-label">Circuit Cooldown (ms)</label>
+                      <HelpTooltip
+                        label="Circuit Cooldown"
+                        text="How long an open circuit stays paused before sending a single probe request (half-open state). If the probe succeeds, normal delivery resumes."
+                        defaultValue={defaults ? formatDuration(defaults.circuit_cooldown_ms) : '1m'}
+                        range="1s – 1h"
+                      />
+                    </span>
+                    <span className="setting-unit">{formatDuration(form.circuit_cooldown_ms)}</span>
+                  </div>
                   <input
                     id="circuit-cooldown"
                     type="number"
@@ -337,80 +569,17 @@ export function RetrySettings() {
                     onChange={(e) => updateField('circuit_cooldown_ms', e.target.value)}
                     required
                   />
-                  <span className="field-hint">{formatDuration(form.circuit_cooldown_ms)} · def {defaults ? formatDuration(defaults.circuit_cooldown_ms) : ''}</span>
                 </div>
               </div>
             </div>
 
-            <div style={{ display: 'flex', gap: '8px', paddingTop: '2px' }}>
-              <button type="submit" className="btn btn-primary btn-sm" disabled={saving || resetting}>
-                {saving ? 'Saving...' : 'Save Retry Settings'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={handleReset}
-                disabled={saving || resetting || !isCustomized}
-              >
-                {resetting ? 'Resetting...' : 'Reset Defaults'}
-              </button>
-            </div>
-          </div>
-        </form>
-
-        {/* Live Backoff Schedule Preview */}
-        <div className="card sticky-panel">
-          <div className="card-header">
-            <div>
-              <h3 className="card-title">Backoff Preview</h3>
-              <p className="card-subtitle mono" style={{ fontSize: '11px' }}>
-                min(base × mult^n, max) + jitter
-              </p>
-            </div>
-            {form.default_max_retries > 20 && (
-              <span className="badge badge-neutral">First 20 of {form.default_max_retries}</span>
-            )}
-          </div>
-
-          {schedulePreview.length === 0 ? (
-            <div className="empty-state" style={{ padding: '24px' }}>
-              With max retries set to 0, failed deliveries move straight to the Dead Letter Queue.
-            </div>
-          ) : (
-            <div className="table-wrap" style={{ maxHeight: '360px' }}>
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Attempt</th>
-                    <th>Delay</th>
-                    <th style={{ textAlign: 'right' }}>Elapsed</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {schedulePreview.map((row) => (
-                    <tr key={row.attempt}>
-                      <td className="mono" style={{ color: 'var(--text-secondary)' }}>#{row.attempt}</td>
-                      <td className="mono" style={{ color: '#60a5fa', fontSize: '12px' }}>
-                        {form.retry_jitter_factor > 0
-                          ? `${formatDuration(row.minDelayMs)} – ${formatDuration(row.maxDelayMs)}`
-                          : formatDuration(row.minDelayMs)}
-                      </td>
-                      <td className="mono" style={{ textAlign: 'right', color: 'var(--text-muted)', fontSize: '12px' }}>
-                        {form.retry_jitter_factor > 0
-                          ? `${formatDuration(row.cumulativeMinMs)} – ${formatDuration(row.cumulativeMaxMs)}`
-                          : formatDuration(row.cumulativeMinMs)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+            {renderFooter()}
+          </form>
         </div>
-      </div>
+      )}
 
-      {/* Automatic SQLite Data Retention */}
-      <RetentionSettings />
+      {/* TAB 3: Data Retention */}
+      {activeTab === 'retention' && <RetentionSettings />}
     </div>
   );
 }

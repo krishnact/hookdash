@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../api/client.ts';
+import { HelpTooltip } from './HelpTooltip.tsx';
 import { DatabaseIcon, TrashIcon, XIcon } from './Icons.tsx';
 
 interface RetentionConfig {
@@ -127,84 +128,109 @@ export function RetentionSettings() {
   }
 
   return (
-    <div className="card">
-      <div className="card-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <DatabaseIcon size={15} style={{ color: 'var(--text-secondary)' }} />
-          <div>
-            <h2 className="card-title">Data Retention &amp; SQLite Cleanup</h2>
-            <p className="card-subtitle">Prunes expired events in batches without deleting pending or retrying rows</p>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', maxWidth: '860px' }}>
+      {feedback && (
+        <div className={`banner ${feedback.type === 'success' ? 'banner-success' : 'banner-error'}`}>
+          <span>{feedback.message}</span>
+          <button type="button" className="banner-close" onClick={() => setFeedback(null)} aria-label="Dismiss">
+            <XIcon size={14} />
+          </button>
+        </div>
+      )}
+
+      {status && (
+        <div className="kpi-grid-4">
+          <div className="stat-card">
+            <span className="stat-label">
+              SQLite Size
+              <HelpTooltip
+                label="SQLite Size"
+                text="Combined size of the main SQLite database file and its WAL log on disk. Run Cleanup & Compact DB to shrink after large deletions."
+              />
+            </span>
+            <span className="stat-value mono" style={{ fontSize: '20px' }}>{formatBytes(status.db_size_bytes)}</span>
+          </div>
+          <div className="stat-card">
+            <span className="stat-label">Stored Events</span>
+            <span className="stat-value mono" style={{ fontSize: '20px' }}>{status.total_events.toLocaleString()}</span>
+          </div>
+          <div className="stat-card">
+            <span className="stat-label">Last Cleanup</span>
+            <span style={{ fontSize: '12.5px', fontWeight: 500, color: 'var(--text-primary)' }}>
+              {status.last_run_at ? new Date(status.last_run_at).toLocaleString() : 'Not run yet'}
+            </span>
+            {status.last_run_at && (
+              <span className="stat-meta">{status.last_deleted_events} pruned</span>
+            )}
+          </div>
+          <div className="stat-card">
+            <span className="stat-label">Last VACUUM</span>
+            <span style={{ fontSize: '12.5px', fontWeight: 500, color: 'var(--text-primary)' }}>
+              {status.last_vacuumed_at ? new Date(status.last_vacuumed_at).toLocaleString() : 'Never'}
+            </span>
           </div>
         </div>
-        <span className={`badge ${isCustomized ? 'badge-accent' : 'badge-neutral'}`}>
-          {isCustomized ? 'Customized' : 'Defaults'}
-        </span>
-      </div>
+      )}
 
-      <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-        {feedback && (
-          <div className={`banner ${feedback.type === 'success' ? 'banner-success' : 'banner-error'}`}>
-            <span>{feedback.message}</span>
-            <button type="button" className="banner-close" onClick={() => setFeedback(null)} aria-label="Dismiss">
-              <XIcon size={14} />
-            </button>
-          </div>
-        )}
-
-        {status && (
-          <div className="kpi-grid-4">
-            <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
-              <div className="field-hint">SQLite Size</div>
-              <div className="mono" style={{ fontSize: '16px', fontWeight: 600, marginTop: '2px' }}>
-                {formatBytes(status.db_size_bytes)}
-              </div>
-            </div>
-            <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
-              <div className="field-hint">Stored Events</div>
-              <div className="mono" style={{ fontSize: '16px', fontWeight: 600, marginTop: '2px' }}>
-                {status.total_events.toLocaleString()}
-              </div>
-            </div>
-            <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
-              <div className="field-hint">Last Cleanup</div>
-              <div style={{ fontSize: '12px', fontWeight: 500, marginTop: '4px' }}>
-                {status.last_run_at
-                  ? `${new Date(status.last_run_at).toLocaleString()} (${status.last_deleted_events} pruned)`
-                  : 'Not run yet'}
-              </div>
-            </div>
-            <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
-              <div className="field-hint">Last VACUUM</div>
-              <div style={{ fontSize: '12px', fontWeight: 500, marginTop: '4px' }}>
-                {status.last_vacuumed_at ? new Date(status.last_vacuumed_at).toLocaleString() : 'Never'}
-              </div>
+      <form onSubmit={handleSave} className="card">
+        <div className="card-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <DatabaseIcon size={15} style={{ color: 'var(--text-secondary)' }} />
+            <div>
+              <h2 className="card-title">Retention Policy</h2>
+              <p className="card-subtitle">Automatically delete old completed events to keep SQLite lean</p>
             </div>
           </div>
-        )}
+          <span className={`badge ${isCustomized ? 'badge-accent' : 'badge-neutral'}`}>
+            {isCustomized ? 'Customized' : 'Defaults'}
+          </span>
+        </div>
 
-        <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          <div style={{ display: 'flex', gap: '20px', flexWrap: 'wrap' }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '12.5px', cursor: 'pointer' }}>
+        <div className="card-body" style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '18px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '13px', cursor: 'pointer', alignSelf: 'flex-start' }}>
               <input
                 type="checkbox"
                 checked={form.enabled}
                 onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
               />
-              Enable automatic cleanup
+              <span>Enable automatic cleanup</span>
+              <HelpTooltip
+                label="Enable automatic cleanup"
+                text="When enabled, hookdash periodically prunes expired events in the background. Pending and retrying events are never deleted."
+                defaultValue={defaults?.enabled ? 'On' : 'Off'}
+              />
             </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '12.5px', cursor: 'pointer' }}>
+
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '13px', cursor: 'pointer', alignSelf: 'flex-start' }}>
               <input
                 type="checkbox"
                 checked={form.keep_dead_letter}
                 onChange={(e) => setForm({ ...form, keep_dead_letter: e.target.checked })}
               />
-              Preserve dead-letter events
+              <span>Preserve dead-letter events</span>
+              <HelpTooltip
+                label="Preserve dead-letter events"
+                text="When checked, events that failed all retries remain stored even after the retention period so you can still inspect and replay them."
+                defaultValue={defaults?.keep_dead_letter ? 'On' : 'Off'}
+              />
             </label>
           </div>
 
-          <div className="form-grid-3">
+          <div className="form-grid-3" style={{ gap: '16px' }}>
             <div className="field">
-              <label htmlFor="retention-days" className="field-label">Retention Days</label>
+              <div className="setting-row-head">
+                <span className="setting-label-group">
+                  <label htmlFor="retention-days" className="field-label">Retention Days</label>
+                  <HelpTooltip
+                    label="Retention Days"
+                    text="How many days to keep completed webhook events and their delivery logs before automatic deletion."
+                    defaultValue={`${defaults?.retention_days} days`}
+                    range="1 – 3650"
+                  />
+                </span>
+                <span className="setting-unit">{form.retention_days}d</span>
+              </div>
               <input
                 id="retention-days"
                 type="number"
@@ -215,11 +241,21 @@ export function RetentionSettings() {
                 onChange={(e) => setForm({ ...form, retention_days: parseInt(e.target.value, 10) || 1 })}
                 required
               />
-              <span className="field-hint">Default: {defaults?.retention_days} days</span>
             </div>
 
             <div className="field">
-              <label htmlFor="cleanup-interval" className="field-label">Cleanup Interval (min)</label>
+              <div className="setting-row-head">
+                <span className="setting-label-group">
+                  <label htmlFor="cleanup-interval" className="field-label">Cleanup Interval (min)</label>
+                  <HelpTooltip
+                    label="Cleanup Interval"
+                    text="How often the background retention job wakes up to check for expired events."
+                    defaultValue={`${defaults?.cleanup_interval_minutes}m`}
+                    range="5m – 24h"
+                  />
+                </span>
+                <span className="setting-unit">{form.cleanup_interval_minutes}m</span>
+              </div>
               <input
                 id="cleanup-interval"
                 type="number"
@@ -230,11 +266,21 @@ export function RetentionSettings() {
                 onChange={(e) => setForm({ ...form, cleanup_interval_minutes: parseInt(e.target.value, 10) || 5 })}
                 required
               />
-              <span className="field-hint">Default: {defaults?.cleanup_interval_minutes}m</span>
             </div>
 
             <div className="field">
-              <label htmlFor="cleanup-batch-size" className="field-label">Batch Size</label>
+              <div className="setting-row-head">
+                <span className="setting-label-group">
+                  <label htmlFor="cleanup-batch-size" className="field-label">Batch Size</label>
+                  <HelpTooltip
+                    label="Batch Size"
+                    text="Maximum rows deleted per transaction. Smaller batches keep webhook ingestion and deliveries responsive during large cleanups."
+                    defaultValue={`${defaults?.batch_size}`}
+                    range="50 – 5000"
+                  />
+                </span>
+                <span className="setting-unit">{form.batch_size} rows</span>
+              </div>
               <input
                 id="cleanup-batch-size"
                 type="number"
@@ -245,47 +291,50 @@ export function RetentionSettings() {
                 onChange={(e) => setForm({ ...form, batch_size: parseInt(e.target.value, 10) || 50 })}
                 required
               />
-              <span className="field-hint">Rows/batch · def {defaults?.batch_size}</span>
             </div>
           </div>
+        </div>
 
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap', paddingTop: '2px' }}>
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-              <button type="submit" className="btn btn-primary btn-sm" disabled={saving || running}>
-                {saving ? 'Saving...' : 'Save Retention Settings'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={handleReset}
-                disabled={saving || running || !isCustomized}
-              >
-                Reset Defaults
-              </button>
-            </div>
-
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => handleRunCleanup(false)}
-                disabled={saving || running}
-              >
-                <TrashIcon size={12} />
-                {running ? 'Running...' : 'Run Cleanup Now'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-danger btn-sm"
-                onClick={() => handleRunCleanup(true)}
-                disabled={saving || running}
-              >
-                Cleanup &amp; Compact DB
-              </button>
-            </div>
+        <div className="card-footer">
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => handleRunCleanup(false)}
+              disabled={saving || running}
+            >
+              <TrashIcon size={12} />
+              {running ? 'Running...' : 'Run Cleanup Now'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              onClick={() => handleRunCleanup(true)}
+              disabled={saving || running}
+            >
+              Cleanup &amp; Compact DB
+            </button>
+            <HelpTooltip
+              label="Cleanup & Compact DB"
+              text="Deletes expired events and then runs SQLite VACUUM to physically shrink the database file on disk. Writes pause briefly during VACUUM."
+            />
           </div>
-        </form>
-      </div>
+
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={handleReset}
+              disabled={saving || running || !isCustomized}
+            >
+              Reset Defaults
+            </button>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={saving || running}>
+              {saving ? 'Saving...' : 'Save Changes'}
+            </button>
+          </div>
+        </div>
+      </form>
     </div>
   );
 }
