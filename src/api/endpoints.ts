@@ -112,7 +112,14 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         eventType: body.event_type ?? 'test.event',
         sourceName: body.source_name ?? 'sample',
       });
-      return { success: true, body: result.body, headers: result.headers, duration_ms: result.durationMs };
+      return {
+        success: true,
+        body: result.body,
+        headers: result.headers,
+        dropped: result.dropped,
+        drop_reason: result.dropReason ?? null,
+        duration_ms: result.durationMs,
+      };
     } catch (err) {
       return reply.status(400).send({ success: false, error: (err as Error).message });
     }

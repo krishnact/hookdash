@@ -86,6 +86,34 @@ function computeDatePreset(preset: Exclude<DatePresetId, 'all' | 'custom'>): {
   };
 }
 
+type PayloadOp = 'eq' | 'neq' | 'contains' | 'exists' | 'not_exists' | 'gt' | 'gte' | 'lt' | 'lte';
+
+interface PayloadRule {
+  path: string;
+  op: PayloadOp;
+  value?: string;
+}
+
+const PAYLOAD_OPS: { id: PayloadOp; label: string }[] = [
+  { id: 'eq', label: '=' },
+  { id: 'neq', label: '≠' },
+  { id: 'contains', label: 'contains' },
+  { id: 'exists', label: 'exists' },
+  { id: 'not_exists', label: 'not exists' },
+  { id: 'gt', label: '>' },
+  { id: 'gte', label: '≥' },
+  { id: 'lt', label: '<' },
+  { id: 'lte', label: '≤' },
+];
+
+function formatPayloadRule(rule: PayloadRule): string {
+  const opLabel = PAYLOAD_OPS.find((o) => o.id === rule.op)?.label ?? rule.op;
+  if (rule.op === 'exists' || rule.op === 'not_exists') {
+    return `${rule.path} ${opLabel}`;
+  }
+  return `${rule.path} ${opLabel} "${rule.value ?? ''}"`;
+}
+
 function localInputToIso(value: string, endOfMinute = false): string {
   if (!value) return '';
   const parsed = new Date(value);
@@ -128,6 +156,10 @@ export function EventList({
   const [toLocal, setToLocal] = useState('');
   const [fromIso, setFromIso] = useState('');
   const [toIso, setToIso] = useState('');
+  const [payloadRules, setPayloadRules] = useState<PayloadRule[]>([]);
+  const [payloadPathDraft, setPayloadPathDraft] = useState('');
+  const [payloadOpDraft, setPayloadOpDraft] = useState<PayloadOp>('eq');
+  const [payloadValueDraft, setPayloadValueDraft] = useState('');
 
   // Selection state (supports explicit IDs across pages AND "all matching current filters")
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -138,6 +170,7 @@ export function EventList({
   const headerCheckboxRef = useRef<HTMLInputElement | null>(null);
 
   const invalidDateRange = Boolean(fromIso && toIso && Date.parse(fromIso) > Date.parse(toIso));
+  const serializedPayloadFilter = payloadRules.length > 0 ? JSON.stringify(payloadRules) : '';
 
   useEffect(() => {
     if (invalidDateRange) return;
@@ -149,31 +182,52 @@ export function EventList({
         event_type: eventType,
         from: fromIso,
         to: toIso,
+        payload_filter: serializedPayloadFilter,
       });
     }, 250);
 
     return () => clearTimeout(handler);
-  }, [search, source, status, eventType, fromIso, toIso, invalidDateRange]);
+  }, [search, source, status, eventType, fromIso, toIso, serializedPayloadFilter, invalidDateRange]);
 
   // Clear selection when filter criteria change so bulk actions never target stale results
   useEffect(() => {
     setSelectedIds(new Set());
     setSelectAllMatching(false);
-  }, [search, source, status, eventType, fromIso, toIso]);
+  }, [search, source, status, eventType, fromIso, toIso, serializedPayloadFilter]);
 
   const currentFilters = () => {
-    const f: Record<string, string> = {};
+    const f: Record<string, any> = {};
     if (search.trim()) f.search = search.trim();
     if (source) f.source = source;
     if (status) f.status = status;
     if (eventType.trim()) f.event_type = eventType.trim();
     if (fromIso) f.from = fromIso;
     if (toIso) f.to = toIso;
+    if (payloadRules.length > 0) f.payload_filter = payloadRules;
     return f;
   };
 
-  const hasFilters = Boolean(search || source || status || eventType || fromIso || toIso);
+  const hasFilters = Boolean(search || source || status || eventType || fromIso || toIso || payloadRules.length > 0);
   const totalPages = Math.max(1, Math.ceil(total / perPage));
+
+  const addPayloadRule = () => {
+    const path = payloadPathDraft.trim();
+    if (!path) return;
+    const needsValue = payloadOpDraft !== 'exists' && payloadOpDraft !== 'not_exists';
+    if (needsValue && !payloadValueDraft.trim()) return;
+    const rule: PayloadRule = needsValue
+      ? { path, op: payloadOpDraft, value: payloadValueDraft.trim() }
+      : { path, op: payloadOpDraft };
+    setPayloadRules((prev) => [...prev, rule]);
+    setPayloadPathDraft('');
+    setPayloadValueDraft('');
+    onPageChange(1);
+  };
+
+  const removePayloadRule = (index: number) => {
+    setPayloadRules((prev) => prev.filter((_, idx) => idx !== index));
+    onPageChange(1);
+  };
 
   const applyPreset = (preset: Exclude<DatePresetId, 'all' | 'custom'>) => {
     if (datePreset === preset) {
@@ -234,6 +288,9 @@ export function EventList({
     setToLocal('');
     setFromIso('');
     setToIso('');
+    setPayloadRules([]);
+    setPayloadPathDraft('');
+    setPayloadValueDraft('');
     clearSelection();
     onPageChange(1);
   };
@@ -567,6 +624,110 @@ export function EventList({
                 {fromIso ? new Date(fromIso).toLocaleString() : 'Any start'} →{' '}
                 {toIso ? new Date(toIso).toLocaleString() : 'Now'}
               </span>
+            )}
+          </div>
+
+          {/* PostgreSQL JSONB Payload Field Filters */}
+          <div
+            style={{
+              marginTop: '4px',
+              paddingTop: '10px',
+              borderTop: '1px solid var(--border-subtle)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '8px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '11.5px', fontWeight: 500, color: 'var(--text-muted)' }}>
+                Payload field:
+              </span>
+              <input
+                type="text"
+                className="input mono"
+                style={{ width: '210px', padding: '4px 8px', fontSize: '11.5px' }}
+                placeholder="e.g. data.object.currency"
+                value={payloadPathDraft}
+                onChange={(e) => setPayloadPathDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addPayloadRule();
+                  }
+                }}
+              />
+              <select
+                className="input mono"
+                style={{ width: '110px', padding: '4px 8px', fontSize: '11.5px' }}
+                value={payloadOpDraft}
+                onChange={(e) => setPayloadOpDraft(e.target.value as PayloadOp)}
+                aria-label="Payload filter operator"
+              >
+                {PAYLOAD_OPS.map((op) => (
+                  <option key={op.id} value={op.id}>
+                    {op.label}
+                  </option>
+                ))}
+              </select>
+              {payloadOpDraft !== 'exists' && payloadOpDraft !== 'not_exists' && (
+                <input
+                  type="text"
+                  className="input mono"
+                  style={{ width: '160px', padding: '4px 8px', fontSize: '11.5px' }}
+                  placeholder="value (e.g. usd)"
+                  value={payloadValueDraft}
+                  onChange={(e) => setPayloadValueDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      addPayloadRule();
+                    }
+                  }}
+                />
+              )}
+              <button
+                type="button"
+                className="btn btn-secondary btn-xs"
+                onClick={addPayloadRule}
+                disabled={
+                  !payloadPathDraft.trim() ||
+                  (payloadOpDraft !== 'exists' &&
+                    payloadOpDraft !== 'not_exists' &&
+                    !payloadValueDraft.trim())
+                }
+              >
+                + Add filter
+              </button>
+            </div>
+
+            {payloadRules.length > 0 && (
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+                {payloadRules.map((rule, idx) => (
+                  <span
+                    key={`${rule.path}-${rule.op}-${idx}`}
+                    className="badge badge-accent mono"
+                    style={{ fontSize: '11px', gap: '6px', paddingRight: '5px' }}
+                  >
+                    {formatPayloadRule(rule)}
+                    <button
+                      type="button"
+                      onClick={() => removePayloadRule(idx)}
+                      aria-label={`Remove filter ${rule.path}`}
+                      style={{
+                        background: 'transparent',
+                        border: 'none',
+                        color: 'inherit',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        padding: 0,
+                        opacity: 0.8,
+                      }}
+                    >
+                      <XIcon size={11} />
+                    </button>
+                  </span>
+                ))}
+              </div>
             )}
           </div>
         </div>

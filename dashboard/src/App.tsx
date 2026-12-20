@@ -79,6 +79,7 @@ export default function App() {
     event_type: '',
     from: '',
     to: '',
+    payload_filter: '',
   });
 
   const pageRef = useRef(page);

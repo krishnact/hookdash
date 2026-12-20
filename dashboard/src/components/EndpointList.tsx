@@ -148,6 +148,13 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
         script: transformScript,
         payload: parsedPayload,
       });
+      if (res.dropped) {
+        setPreviewResult({
+          ok: true,
+          output: `DROPPED (would not be forwarded)${res.drop_reason ? `\nReason: ${res.drop_reason}` : ''}\n\n// Completed in ${res.duration_ms}ms`,
+        });
+        return;
+      }
       let formatted = res.body;
       try {
         formatted = JSON.stringify(JSON.parse(res.body), null, 2);
@@ -716,20 +723,34 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
             </span>
 
             <div className="field" style={{ borderTop: '1px solid var(--border-color)', paddingTop: '12px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <label className="field-label">Payload Transform (JS, optional)</label>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-xs"
-                  onClick={handlePreviewTransform}
-                  disabled={previewing || !transformScript.trim()}
-                >
-                  {previewing ? 'Running...' : 'Preview'}
-                </button>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                <label className="field-label">Payload Transform & Filter (JS, optional)</label>
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-xs"
+                    onClick={() => {
+                      setTransformScript(
+                        "if (!matchField('data.amount', 'gte', 1000)) {\n  return { drop: true, reason: 'amount below 1000' };\n}\nreturn {\n  ...payload,\n  forwarded_by: 'hookdash',\n};",
+                      );
+                      setPreviewResult(null);
+                    }}
+                  >
+                    Filter example
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-xs"
+                    onClick={handlePreviewTransform}
+                    disabled={previewing || !transformScript.trim()}
+                  >
+                    {previewing ? 'Running...' : 'Preview'}
+                  </button>
+                </div>
               </div>
               <textarea
                 className="input mono"
-                placeholder={"return {\n  ...payload,\n  forwarded_by: 'hookdash',\n};"}
+                placeholder={"if (matchField('data.currency', 'neq', 'usd')) {\n  return { drop: true, reason: 'non-USD event' };\n}\nreturn {\n  ...payload,\n  forwarded_by: 'hookdash',\n};"}
                 value={transformScript}
                 onChange={(e) => {
                   setTransformScript(e.target.value);
@@ -739,7 +760,7 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
                 style={{ fontSize: '11.5px', resize: 'vertical' }}
               />
               <span className="field-hint">
-                Available: <code className="mono">payload</code>, <code className="mono">headers</code>, <code className="mono">event_type</code>, <code className="mono">source_name</code>. Runs in a sandboxed 50ms VM.
+                Available: <code className="mono">payload</code>, <code className="mono">headers</code>, <code className="mono">event_type</code>, <code className="mono">source_name</code>, <code className="mono">getField(path, fallback)</code>, <code className="mono">matchField(path, op, val)</code>. Return <code className="mono">{'{ drop: true, reason }'}</code> to skip forwarding.
               </span>
               {transformScript.trim() && (
                 <textarea

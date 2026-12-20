@@ -56,4 +56,69 @@ describe('Webhook forwarding transforms', () => {
       }),
     ).toThrow();
   });
+
+  it('provides getField and matchField helpers inside the transform sandbox', () => {
+    const res = applyTransform(
+      `
+      return {
+        currency: getField('data.object.currency', 'unknown'),
+        first_sku: getField('items.0.sku'),
+        missing: getField('data.nope', 'fallback'),
+        is_usd: matchField('data.object.currency', 'usd'),
+        is_big: matchField('data.object.amount', 'gte', 1000),
+        has_note: matchField('note', 'exists'),
+      };
+      `,
+      {
+        body: JSON.stringify({
+          data: { object: { currency: 'usd', amount: 2500 } },
+          items: [{ sku: 'SKU-42' }],
+        }),
+        headers: {},
+        eventType: 'charge.succeeded',
+        sourceName: 'stripe',
+      },
+    );
+
+    expect(res.dropped).toBe(false);
+    expect(JSON.parse(res.body)).toEqual({
+      currency: 'usd',
+      first_sku: 'SKU-42',
+      missing: 'fallback',
+      is_usd: true,
+      is_big: true,
+      has_note: false,
+    });
+  });
+
+  it('supports dropping/filtering events by returning { drop: true, reason } or { skip: true }', () => {
+    const dropped = applyTransform(
+      `
+      if (!matchField('data.amount', 'gte', 5000)) {
+        return { drop: true, reason: 'amount below threshold' };
+      }
+      return payload;
+      `,
+      {
+        body: JSON.stringify({ data: { amount: 1200 } }),
+        headers: {},
+        eventType: 'charge.succeeded',
+        sourceName: 'stripe',
+      },
+    );
+    expect(dropped.dropped).toBe(true);
+    expect(dropped.dropReason).toBe('amount below threshold');
+
+    const skipped = applyTransform(
+      `return { skip: true };`,
+      {
+        body: JSON.stringify({ ok: true }),
+        headers: {},
+        eventType: null,
+        sourceName: 'generic',
+      },
+    );
+    expect(skipped.dropped).toBe(true);
+    expect(skipped.dropReason).toBeUndefined();
+  });
 });

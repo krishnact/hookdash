@@ -781,6 +781,30 @@ export class DeliveryWorker {
             eventType: d.event_type ?? null,
             sourceName: d.source_name ?? '',
           });
+          if (transformed.dropped) {
+            const skipMsg = transformed.dropReason
+              ? `Filtered by transform: ${transformed.dropReason}`
+              : 'Filtered by transform';
+            const completedAt = new Date().toISOString();
+            await this.db.query(
+              `UPDATE deliveries SET status = 'dead', next_retry_at = NULL, last_status_code = NULL,
+               last_response_body = '', last_error = $1, completed_at = $2, locked_by = NULL, locked_at = NULL WHERE id = $3`,
+              [skipMsg, completedAt, d.id],
+            );
+            deliveryEvents.emit('delivery:update', {
+              id: d.id,
+              event_id: d.event_id,
+              endpoint_id: d.endpoint_id,
+              endpoint_url: d.endpoint_url,
+              status: 'dead',
+              attempts: d.attempts,
+              next_retry_at: null,
+              last_status_code: null,
+              last_error: skipMsg,
+              completed_at: completedAt,
+            });
+            continue;
+          }
           bodyStr = transformed.body;
           eventHeaders = transformed.headers;
         } catch (err) {
@@ -993,6 +1017,30 @@ export class DeliveryWorker {
           eventType: d.event_type ?? null,
           sourceName: d.source_name ?? '',
         });
+        if (transformed.dropped) {
+          const skipMsg = transformed.dropReason
+            ? `Filtered by transform: ${transformed.dropReason}`
+            : 'Filtered by transform';
+          const completedAt = new Date().toISOString();
+          await this.db.query(
+            `UPDATE deliveries SET status = 'dead', next_retry_at = NULL, last_status_code = NULL,
+             last_response_body = '', last_error = $1, completed_at = $2, locked_by = NULL, locked_at = NULL WHERE id = $3`,
+            [skipMsg, completedAt, d.id],
+          );
+          deliveryEvents.emit('delivery:update', {
+            id: d.id,
+            event_id: d.event_id,
+            endpoint_id: d.endpoint_id,
+            endpoint_url: d.endpoint_url,
+            status: 'dead',
+            attempts: d.attempts,
+            next_retry_at: null,
+            last_status_code: null,
+            last_error: skipMsg,
+            completed_at: completedAt,
+          });
+          return;
+        }
         outgoingBody = transformed.body;
         outgoingHeaders = transformed.headers;
       } catch (err) {

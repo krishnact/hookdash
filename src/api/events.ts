@@ -5,6 +5,13 @@ import type { EventWithSource, PaginatedResponse, Delivery } from '../types/inde
 import { deliveryEvents } from '../delivery/worker.js';
 import { withTransaction } from '../db/connection.js';
 
+import {
+  normalizePayloadFilters,
+  parsePathSegments,
+  PAYLOAD_FILTER_OPS,
+  type PayloadFieldFilter,
+} from '../delivery/payload-filter.js';
+
 export interface EventFilterInput {
   source?: string;
   event_type?: string;
@@ -12,7 +19,17 @@ export interface EventFilterInput {
   from?: string;
   to?: string;
   search?: string;
+  payload_path?: string;
+  payload_op?: string;
+  payload_value?: string;
+  payload_filter?: PayloadFieldFilter[] | string;
 }
+
+const payloadFilterItemSchema = z.object({
+  path: z.string().min(1).max(200),
+  op: z.enum(PAYLOAD_FILTER_OPS).default('eq'),
+  value: z.string().max(1000).optional(),
+});
 
 const filtersSchema = z
   .object({
@@ -22,6 +39,10 @@ const filtersSchema = z
     from: z.string().optional(),
     to: z.string().optional(),
     search: z.string().optional(),
+    payload_path: z.string().optional(),
+    payload_op: z.string().optional(),
+    payload_value: z.string().optional(),
+    payload_filter: z.union([z.array(payloadFilterItemSchema).max(20), z.string()]).optional(),
   })
   .optional();
 
@@ -69,6 +90,62 @@ export function buildEventFilterClause(
   if (query.search) {
     const p = addParam(`%${query.search}%`);
     conditions.push(`(e.body ILIKE ${p} OR e.event_type ILIKE ${p} OR e.id ILIKE ${p})`);
+  }
+
+  // PostgreSQL 16+/19 safe JSONB payload field filters (never crashes on non-JSON bodies)
+  const payloadRules = normalizePayloadFilters(query);
+  for (const rule of payloadRules) {
+    const segments = parsePathSegments(rule.path);
+    if (!segments) continue;
+    const pathParam = addParam(segments);
+
+    switch (rule.op) {
+      case 'exists':
+        conditions.push(
+          `(pg_input_is_valid(e.body, 'jsonb') AND (e.body::jsonb #> ${pathParam}::text[]) IS NOT NULL)`,
+        );
+        break;
+      case 'not_exists':
+        conditions.push(
+          `(pg_input_is_valid(e.body, 'jsonb') AND (e.body::jsonb #> ${pathParam}::text[]) IS NULL)`,
+        );
+        break;
+      case 'eq': {
+        const valParam = addParam(rule.value ?? '');
+        conditions.push(
+          `(pg_input_is_valid(e.body, 'jsonb') AND (e.body::jsonb #>> ${pathParam}::text[]) = ${valParam})`,
+        );
+        break;
+      }
+      case 'neq': {
+        const valParam = addParam(rule.value ?? '');
+        conditions.push(
+          `(pg_input_is_valid(e.body, 'jsonb') AND (e.body::jsonb #>> ${pathParam}::text[]) IS DISTINCT FROM ${valParam})`,
+        );
+        break;
+      }
+      case 'contains': {
+        const valParam = addParam(`%${rule.value ?? ''}%`);
+        conditions.push(
+          `(pg_input_is_valid(e.body, 'jsonb') AND (e.body::jsonb #>> ${pathParam}::text[]) ILIKE ${valParam})`,
+        );
+        break;
+      }
+      case 'gt':
+      case 'gte':
+      case 'lt':
+      case 'lte': {
+        const num = Number(rule.value);
+        if (!Number.isFinite(num)) break;
+        const sqlOp =
+          rule.op === 'gt' ? '>' : rule.op === 'gte' ? '>=' : rule.op === 'lt' ? '<' : '<=';
+        const valParam = addParam(num);
+        conditions.push(
+          `(pg_input_is_valid(e.body, 'jsonb') AND pg_input_is_valid(e.body::jsonb #>> ${pathParam}::text[], 'numeric') AND (e.body::jsonb #>> ${pathParam}::text[])::numeric ${sqlOp} ${valParam}::numeric)`,
+        );
+        break;
+      }
+    }
   }
 
   return {
