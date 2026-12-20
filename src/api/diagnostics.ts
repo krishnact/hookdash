@@ -94,7 +94,7 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
         `SELECT
            e.id, e.url, e.active, e.circuit_state, e.circuit_failure_count,
            e.circuit_last_failure_at, e.rate_limit_count, e.rate_limit_window_sec,
-           e.batch_size, e.batch_window_ms,
+           e.max_in_flight, e.batch_size, e.batch_window_ms,
            COUNT(CASE WHEN d.status = 'pending' THEN 1 END)::int AS pending_count,
            COUNT(CASE WHEN d.status = 'retrying' THEN 1 END)::int AS retrying_count,
            COUNT(CASE WHEN d.status = 'dead' THEN 1 END)::int AS dead_count,
@@ -121,8 +121,10 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
       (workerDiag.waiting_batches ?? []).map((b: any) => [b.endpoint_id, b]),
     );
     const inFlightByEp = new Map<string, number>();
+    const inFlightReqsByEp = new Map<string, number>();
     for (const item of workerDiag.in_flight ?? []) {
       inFlightByEp.set(item.endpoint_id, (inFlightByEp.get(item.endpoint_id) ?? 0) + item.batch_size);
+      inFlightReqsByEp.set(item.endpoint_id, (inFlightReqsByEp.get(item.endpoint_id) ?? 0) + 1);
     }
 
     const endpoints = endpointsRes.rows.map((ep: any) => {
@@ -139,12 +141,20 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
       }
 
       const inFlight = inFlightByEp.get(ep.id) ?? 0;
+      const inFlightRequests = inFlightReqsByEp.get(ep.id) ?? 0;
+      const effectiveMaxInFlight =
+        ep.max_in_flight && ep.max_in_flight > 0
+          ? Math.min(ep.max_in_flight, settings.concurrency)
+          : settings.default_max_in_flight > 0
+            ? Math.min(settings.default_max_in_flight, settings.concurrency)
+            : settings.concurrency;
       const waitingBatch = waitingBatchMap.get(ep.id) ?? null;
 
       let blocker: string = 'idle';
       if (queued > 0) {
         if (Number(ep.active) !== 1) blocker = 'inactive';
         else if (ep.circuit_state === 'open' && cooldownRemainingMs > 0) blocker = 'circuit_open';
+        else if (inFlightRequests >= effectiveMaxInFlight) blocker = 'max_in_flight';
         else if (inFlight > 0) blocker = 'in_flight';
         else if (waitingBatch) blocker = 'batch_waiting';
         else if (ep.due_now_count > 0) blocker = 'due_ready';
@@ -160,6 +170,8 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
         circuit_cooldown_remaining_ms: cooldownRemainingMs,
         rate_limit_count: ep.rate_limit_count ?? null,
         rate_limit_window_sec: ep.rate_limit_window_sec ?? null,
+        max_in_flight: ep.max_in_flight ?? null,
+        effective_max_in_flight: effectiveMaxInFlight,
         batch_size: ep.batch_size ?? null,
         batch_window_ms: ep.batch_window_ms ?? null,
         pending_count: ep.pending_count,
@@ -168,6 +180,7 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
         due_now_count: ep.due_now_count,
         deferred_count: ep.deferred_count,
         in_flight_count: inFlight,
+        in_flight_requests: inFlightRequests,
         waiting_batch: waitingBatch,
         next_retry_at:
           ep.next_retry_at instanceof Date ? ep.next_retry_at.toISOString() : ep.next_retry_at ?? null,

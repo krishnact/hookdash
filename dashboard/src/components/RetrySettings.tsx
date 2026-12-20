@@ -7,6 +7,7 @@ import { XIcon } from './Icons.tsx';
 interface DeliverySettings {
   poll_interval: number;
   concurrency: number;
+  default_max_in_flight: number;
   default_timeout: number;
   default_max_retries: number;
   retry_base_delay_ms: number;
@@ -464,6 +465,31 @@ export function RetrySettings() {
                     max={500}
                     value={form.concurrency}
                     onChange={(e) => updateField('concurrency', e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div className="field">
+                  <div className="setting-row-head">
+                    <span className="setting-label-group">
+                      <label htmlFor="worker-max-in-flight" className="field-label">Default Max In-Flight / Receiver</label>
+                      <HelpTooltip
+                        label="Default Max In-Flight / Receiver"
+                        text="Default cap on concurrent in-flight requests to any single endpoint. Prevents one slow receiver from saturating the entire worker pool and starving healthy receivers. Set to 0 to disable the per-receiver cap."
+                        defaultValue={`${defaults?.default_max_in_flight ?? 5}`}
+                        range="0 – 500"
+                      />
+                    </span>
+                    <span className="setting-unit">{form.default_max_in_flight === 0 ? 'unlimited' : `${form.default_max_in_flight} / ep`}</span>
+                  </div>
+                  <input
+                    id="worker-max-in-flight"
+                    type="number"
+                    className="input mono"
+                    min={0}
+                    max={500}
+                    value={form.default_max_in_flight}
+                    onChange={(e) => updateField('default_max_in_flight', e.target.value)}
                     required
                   />
                 </div>

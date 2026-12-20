@@ -42,6 +42,8 @@ export class DeliveryWorker {
   private rateLimiter: EndpointRateLimiter;
   private ownsRateLimiter: boolean;
   private inFlightIds = new Set<string>();
+  private inFlightByEndpoint = new Map<string, number>();
+  private endpointCapOverrides = new Map<string, number | null>();
   private inFlightDetails = new Map<
     string,
     {
@@ -123,8 +125,10 @@ export class DeliveryWorker {
       started_at: this.startedAt,
       poll_interval_ms: this.pollInterval,
       concurrency: s.concurrency,
+      default_max_in_flight: s.default_max_in_flight,
       in_flight_count: this.inFlightIds.size,
       available_slots: Math.max(0, s.concurrency - this.inFlightIds.size),
+      in_flight_by_endpoint: Object.fromEntries(this.inFlightByEndpoint.entries()),
       last_tick_at: this.lastTickAt,
       last_dispatch_at: this.lastDispatchAt,
       last_dispatch_count: this.lastDispatchCount,
@@ -503,9 +507,51 @@ export class DeliveryWorker {
     }
   }
 
+  private getEndpointInFlightCap(
+    endpointMaxInFlight: number | null | undefined,
+    settings: DeliveryConfig,
+  ): number {
+    if (typeof endpointMaxInFlight === 'number' && endpointMaxInFlight > 0) {
+      return Math.min(endpointMaxInFlight, settings.concurrency);
+    }
+    if (settings.default_max_in_flight > 0) {
+      return Math.min(settings.default_max_in_flight, settings.concurrency);
+    }
+    return settings.concurrency;
+  }
+
+  private getSaturatedEndpointIds(settings: DeliveryConfig): string[] {
+    const saturated: string[] = [];
+    for (const [epId, count] of this.inFlightByEndpoint.entries()) {
+      const cap = this.getEndpointInFlightCap(this.endpointCapOverrides.get(epId), settings);
+      if (count >= cap) {
+        saturated.push(epId);
+      }
+    }
+    return saturated;
+  }
+
+  private incrementEndpointInFlight(endpointId: string, capOverride: number | null | undefined): void {
+    this.inFlightByEndpoint.set(endpointId, (this.inFlightByEndpoint.get(endpointId) ?? 0) + 1);
+    this.endpointCapOverrides.set(
+      endpointId,
+      typeof capOverride === 'number' && capOverride > 0 ? capOverride : null,
+    );
+  }
+
+  private decrementEndpointInFlight(endpointId: string): void {
+    const next = (this.inFlightByEndpoint.get(endpointId) ?? 1) - 1;
+    if (next <= 0) {
+      this.inFlightByEndpoint.delete(endpointId);
+    } else {
+      this.inFlightByEndpoint.set(endpointId, next);
+    }
+  }
+
   /**
    * Claim due deliveries safely across multiple worker pods using PostgreSQL
-   * FOR UPDATE SKIP LOCKED, releasing locks only on completion/deferral/crash timeout.
+   * FOR UPDATE SKIP LOCKED, skipping endpoints currently at their in-flight cap
+   * so slow receivers never starve healthy receivers.
    */
   async dispatchQueue(settings: DeliveryConfig): Promise<number> {
     const availableSlots = Math.max(0, settings.concurrency - this.inFlightIds.size);
@@ -516,8 +562,9 @@ export class DeliveryWorker {
     const circuitCutoff = new Date(nowMs - settings.circuit_cooldown_ms).toISOString();
     const staleLockCutoff = new Date(nowMs - STALE_LOCK_MS).toISOString();
     const fetchLimit = Math.min(Math.max(availableSlots * 10, 200), 1000);
+    const saturatedEndpointIds = this.getSaturatedEndpointIds(settings);
 
-    // Fetch candidate due rows (with stale lock reclamation) using SKIP LOCKED inside a transaction
+    // Fetch candidate due rows (excluding saturated endpoints + reclaiming stale locks) using SKIP LOCKED
     const dueDeliveries = await withTransaction(async (client) => {
       const res = await client.query(
         `WITH candidates AS (
@@ -535,6 +582,7 @@ export class DeliveryWorker {
                OR e.circuit_last_failure_at <= $2::timestamptz
              )
              AND (d.locked_at IS NULL OR d.locked_at < $3::timestamptz)
+             AND NOT (d.endpoint_id = ANY($6::text[]))
            ORDER BY COALESCE(d.next_retry_at, d.created_at) ASC, d.created_at ASC
            LIMIT $4
            FOR UPDATE OF d SKIP LOCKED
@@ -550,6 +598,7 @@ export class DeliveryWorker {
                 e.max_retries AS endpoint_max_retries,
                 e.rate_limit_count AS endpoint_rate_limit_count,
                 e.rate_limit_window_sec AS endpoint_rate_limit_window_sec,
+                e.max_in_flight AS endpoint_max_in_flight,
                 e.batch_size AS endpoint_batch_size,
                 e.batch_window_ms AS endpoint_batch_window_ms,
                 e.transform_script AS endpoint_transform_script,
@@ -563,7 +612,7 @@ export class DeliveryWorker {
          JOIN events ev ON c.event_id = ev.id
          JOIN sources s ON ev.source_id = s.id
          ORDER BY COALESCE(c.next_retry_at, c.created_at) ASC, c.created_at ASC`,
-        [nowIso, circuitCutoff, staleLockCutoff, fetchLimit, this.workerId],
+        [nowIso, circuitCutoff, staleLockCutoff, fetchLimit, this.workerId, saturatedEndpointIds],
       );
       return res.rows;
     });
@@ -598,15 +647,19 @@ export class DeliveryWorker {
       const oldestMs = toMs(group[0].created_at);
       const ageMs = nowMs - oldestMs;
 
-      if (remainingSlots <= 0) {
+      const epId = group[0].endpoint_id as string;
+      const epCap = this.getEndpointInFlightCap(group[0].endpoint_max_in_flight, settings);
+      const epInFlight = this.inFlightByEndpoint.get(epId) ?? 0;
+
+      if (remainingSlots <= 0 || epInFlight >= epCap) {
         for (const item of group) releaseIds.push(item.id);
         continue;
       }
 
       if (group.length < batchSize && ageMs < batchWindowMs) {
         const remaining = batchWindowMs - ageMs;
-        this.waitingBatches.set(group[0].endpoint_id, {
-          endpoint_id: group[0].endpoint_id,
+        this.waitingBatches.set(epId, {
+          endpoint_id: epId,
           endpoint_url: group[0].endpoint_url,
           queued: group.length,
           batch_size: batchSize,
@@ -623,9 +676,10 @@ export class DeliveryWorker {
 
       const batchKey = `batch:${slice[0].id}`;
       for (const item of slice) this.inFlightIds.add(item.id);
+      this.incrementEndpointInFlight(epId, slice[0].endpoint_max_in_flight);
       this.inFlightDetails.set(batchKey, {
         id: batchKey,
-        endpoint_id: slice[0].endpoint_id,
+        endpoint_id: epId,
         endpoint_url: slice[0].endpoint_url,
         started_at: new Date().toISOString(),
         is_batch: true,
@@ -646,10 +700,11 @@ export class DeliveryWorker {
         })
         .catch((err) => {
           this.recordError(err);
-          console.error(`[hookdash-worker] Batch delivery error for ${slice[0].endpoint_id}:`, err);
+          console.error(`[hookdash-worker] Batch delivery error for ${epId}:`, err);
         })
         .finally(async () => {
           for (const item of slice) this.inFlightIds.delete(item.id);
+          this.decrementEndpointInFlight(epId);
           this.inFlightDetails.delete(batchKey);
           this.inFlightPromises.delete(task);
           if (shouldRefill) this.wake();
@@ -658,16 +713,21 @@ export class DeliveryWorker {
       this.inFlightPromises.add(task);
     }
 
-    // 2. Dispatch individual deliveries up to remaining concurrency slots
+    // 2. Dispatch individual deliveries up to global and per-endpoint concurrency caps
     for (const d of singles) {
-      if (remainingSlots <= 0) {
+      const epId = d.endpoint_id as string;
+      const epCap = this.getEndpointInFlightCap(d.endpoint_max_in_flight, settings);
+      const epInFlight = this.inFlightByEndpoint.get(epId) ?? 0;
+
+      if (remainingSlots <= 0 || epInFlight >= epCap) {
         releaseIds.push(d.id);
         continue;
       }
       this.inFlightIds.add(d.id);
+      this.incrementEndpointInFlight(epId, d.endpoint_max_in_flight);
       this.inFlightDetails.set(d.id, {
         id: d.id,
-        endpoint_id: d.endpoint_id,
+        endpoint_id: epId,
         endpoint_url: d.endpoint_url,
         started_at: new Date().toISOString(),
         is_batch: false,
@@ -692,6 +752,7 @@ export class DeliveryWorker {
         })
         .finally(() => {
           this.inFlightIds.delete(d.id);
+          this.decrementEndpointInFlight(epId);
           this.inFlightDetails.delete(d.id);
           this.inFlightPromises.delete(task);
           if (shouldRefill) this.wake();

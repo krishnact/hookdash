@@ -9,6 +9,7 @@ export const settingsEvents = new EventEmitter();
 export const DEFAULT_DELIVERY_SETTINGS: DeliveryConfig = {
   poll_interval: 1000,
   concurrency: 25,
+  default_max_in_flight: 5,
   default_timeout: 30000,
   default_max_retries: 8,
   retry_base_delay_ms: 1000,

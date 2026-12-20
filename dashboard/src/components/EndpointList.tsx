@@ -27,6 +27,7 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
   const [rateLimiterStatus, setRateLimiterStatus] = useState<RateLimiterStatus | null>(null);
   const [defaultTimeout, setDefaultTimeout] = useState(30000);
   const [defaultMaxRetries, setDefaultMaxRetries] = useState(8);
+  const [defaultMaxInFlight, setDefaultMaxInFlight] = useState(5);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{
@@ -46,6 +47,7 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
   const [maxRetries, setMaxRetries] = useState(8);
   const [rateLimitCountStr, setRateLimitCountStr] = useState('');
   const [rateLimitWindowStr, setRateLimitWindowStr] = useState('');
+  const [maxInFlightStr, setMaxInFlightStr] = useState('');
   const [batchSizeStr, setBatchSizeStr] = useState('');
   const [batchWindowMsStr, setBatchWindowMsStr] = useState('');
   const [transformScript, setTransformScript] = useState('');
@@ -81,6 +83,7 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
       if (retryState?.settings) {
         setDefaultTimeout(retryState.settings.default_timeout);
         setDefaultMaxRetries(retryState.settings.default_max_retries);
+        setDefaultMaxInFlight(retryState.settings.default_max_in_flight ?? 5);
         if (applyDefaultsToForm) {
           setTimeoutMs(retryState.settings.default_timeout);
           setMaxRetries(retryState.settings.default_max_retries);
@@ -108,6 +111,7 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
     setMaxRetries(nextMaxRetries);
     setRateLimitCountStr('');
     setRateLimitWindowStr('');
+    setMaxInFlightStr('');
     setBatchSizeStr('');
     setBatchWindowMsStr('');
     setTransformScript('');
@@ -124,6 +128,7 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
     setMaxRetries(ep.max_retries ?? defaultMaxRetries);
     setRateLimitCountStr(ep.rate_limit_count ? String(ep.rate_limit_count) : '');
     setRateLimitWindowStr(ep.rate_limit_window_sec ? String(ep.rate_limit_window_sec) : '');
+    setMaxInFlightStr(ep.max_in_flight ? String(ep.max_in_flight) : '');
     setBatchSizeStr(ep.batch_size ? String(ep.batch_size) : '');
     setBatchWindowMsStr(ep.batch_window_ms ? String(ep.batch_window_ms) : '');
     setTransformScript(ep.transform_script || '');
@@ -241,6 +246,15 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
       }
     }
 
+    let max_in_flight: number | null = null;
+    if (maxInFlightStr.trim() !== '') {
+      max_in_flight = parseInt(maxInFlightStr, 10);
+      if (Number.isNaN(max_in_flight) || max_in_flight < 1 || max_in_flight > 500) {
+        setFeedback({ type: 'error', message: 'Max In-Flight must be between 1 and 500.' });
+        return;
+      }
+    }
+
     const payload = {
       url,
       source_id: sourceId || null,
@@ -250,6 +264,7 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
       max_retries: maxRetries,
       rate_limit_count,
       rate_limit_window_sec,
+      max_in_flight,
       batch_size,
       batch_window_ms,
       transform_script: transformScript.trim() ? transformScript : null,
@@ -459,6 +474,13 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
                           </div>
                           <div className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                             <span>{ep.timeout_ms}ms timeout · {ep.max_retries} retries</span>
+                            <span
+                              className="badge badge-neutral mono"
+                              style={{ fontSize: '10px', padding: '0px 6px' }}
+                              title="Max concurrent in-flight requests to this receiver"
+                            >
+                              In-flight cap: {ep.max_in_flight ?? (defaultMaxInFlight > 0 ? `${defaultMaxInFlight} def` : '∞')}
+                            </span>
                             {ep.transform_script && (
                               <span className="badge badge-retrying" style={{ fontSize: '10px', padding: '0px 6px' }}>
                                 Transform
@@ -704,6 +726,22 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
             <span className="field-hint" style={{ marginTop: '-6px' }}>
               Leave both blank for unlimited. Deferred deliveries don't consume retries.
             </span>
+
+            <div className="field">
+              <label className="field-label">Max In-Flight Requests (Per Receiver)</label>
+              <input
+                type="number"
+                className="input mono"
+                placeholder={defaultMaxInFlight > 0 ? `Default (${defaultMaxInFlight})` : 'Unlimited'}
+                value={maxInFlightStr}
+                onChange={(e) => setMaxInFlightStr(e.target.value)}
+                min={1}
+                max={500}
+              />
+              <span className="field-hint">
+                Caps concurrent requests to this receiver so a slow endpoint cannot choke other receivers. Leave blank to inherit the global default.
+              </span>
+            </div>
 
             <div className="form-grid-2">
               <div className="field">

@@ -114,11 +114,12 @@ async function applySchema(pgPool: Pool): Promise<void> {
 }
 
 async function runMigrations(
-  _pgPool: Pool,
+  pgPool: Pool,
   _fromVersion: number,
   _toVersion: number,
 ): Promise<void> {
-  // Future PostgreSQL schema migrations go here.
+  // v4: per-endpoint max_in_flight cap to isolate slow receivers
+  await pgPool.query('ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS max_in_flight INTEGER');
 }
 
 /**
@@ -174,8 +175,8 @@ export async function seedFromConfig(config: HookdashConfig): Promise<void> {
           await client.query(
             `INSERT INTO endpoints (
                id, url, source_id, event_filter, headers, timeout_ms, max_retries,
-               rate_limit_count, rate_limit_window_sec, batch_size, batch_window_ms, transform_script
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+               rate_limit_count, rate_limit_window_sec, max_in_flight, batch_size, batch_window_ms, transform_script
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
             [
               generateId('ep_'),
               endpoint.url,
@@ -186,6 +187,7 @@ export async function seedFromConfig(config: HookdashConfig): Promise<void> {
               endpoint.max_retries ?? config.delivery.default_max_retries,
               endpoint.rate_limit?.count ?? null,
               endpoint.rate_limit?.window_sec ?? null,
+              endpoint.max_in_flight ?? null,
               endpoint.batch?.size ?? null,
               endpoint.batch?.window_ms ?? null,
               endpoint.transform ?? null,

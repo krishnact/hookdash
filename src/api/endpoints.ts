@@ -49,6 +49,17 @@ function parseBatchConfig(
   return { ok: true, size, windowMs };
 }
 
+function parseMaxInFlight(
+  raw: unknown,
+): { ok: true; value: number | null } | { ok: false; error: string } {
+  if (raw === undefined || raw === null || raw === '') return { ok: true, value: null };
+  const val = Number(raw);
+  if (!Number.isInteger(val) || val < 1 || val > 500) {
+    return { ok: false, error: 'max_in_flight must be an integer between 1 and 500 (or null to use global default).' };
+  }
+  return { ok: true, value: val };
+}
+
 function serializeEndpoint(ep: any) {
   return {
     ...ep,
@@ -56,6 +67,7 @@ function serializeEndpoint(ep: any) {
     headers: ep.headers ? JSON.parse(ep.headers) : null,
     rate_limit_count: ep.rate_limit_count ?? null,
     rate_limit_window_sec: ep.rate_limit_window_sec ?? null,
+    max_in_flight: ep.max_in_flight ?? null,
     batch_size: ep.batch_size ?? null,
     batch_window_ms: ep.batch_window_ms ?? null,
     transform_script: ep.transform_script ?? null,
@@ -135,6 +147,9 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     const rateLimit = parseRateLimit(body.rate_limit_count, body.rate_limit_window_sec);
     if (!rateLimit.ok) return reply.status(400).send({ error: rateLimit.error });
 
+    const maxInFlight = parseMaxInFlight(body.max_in_flight);
+    if (!maxInFlight.ok) return reply.status(400).send({ error: maxInFlight.error });
+
     const batch = parseBatchConfig(body.batch_size, body.batch_window_ms);
     if (!batch.ok) return reply.status(400).send({ error: batch.error });
 
@@ -155,8 +170,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     await db.query(
       `INSERT INTO endpoints (
          id, url, source_id, event_filter, headers, timeout_ms, max_retries,
-         rate_limit_count, rate_limit_window_sec, batch_size, batch_window_ms, transform_script, active
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+         rate_limit_count, rate_limit_window_sec, max_in_flight, batch_size, batch_window_ms, transform_script, active
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
       [
         id,
         body.url,
@@ -167,6 +182,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         body.max_retries ?? defaults.default_max_retries,
         rateLimit.count,
         rateLimit.windowSec,
+        maxInFlight.value,
         batch.size,
         batch.windowMs,
         transformScript,
@@ -200,6 +216,13 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       if (!rateLimit.ok) return reply.status(400).send({ error: rateLimit.error });
       nextRateLimitCount = rateLimit.count;
       nextRateLimitWindow = rateLimit.windowSec;
+    }
+
+    let nextMaxInFlight: number | null = existing.max_in_flight ?? null;
+    if ('max_in_flight' in body) {
+      const parsedMax = parseMaxInFlight(body.max_in_flight);
+      if (!parsedMax.ok) return reply.status(400).send({ error: parsedMax.error });
+      nextMaxInFlight = parsedMax.value;
     }
 
     let nextBatchSize: number | null = existing.batch_size ?? null;
@@ -236,13 +259,13 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       `UPDATE endpoints
        SET url = $1, source_id = $2, event_filter = $3, headers = $4,
            timeout_ms = $5, max_retries = $6, rate_limit_count = $7,
-           rate_limit_window_sec = $8, batch_size = $9, batch_window_ms = $10,
-           transform_script = $11, active = $12
-       WHERE id = $13`,
+           rate_limit_window_sec = $8, max_in_flight = $9, batch_size = $10, batch_window_ms = $11,
+           transform_script = $12, active = $13
+       WHERE id = $14`,
       [
         nextUrl, nextSourceId, nextEventFilter, nextHeaders,
         nextTimeout, nextMaxRetries, nextRateLimitCount,
-        nextRateLimitWindow, nextBatchSize, nextBatchWindowMs,
+        nextRateLimitWindow, nextMaxInFlight, nextBatchSize, nextBatchWindowMs,
         nextTransformScript, nextActive, id,
       ],
     );

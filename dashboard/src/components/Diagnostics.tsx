@@ -189,6 +189,12 @@ export function Diagnostics({ onSystemStatusChange }: DiagnosticsProps = {}) {
             <span className="badge-dot" />Circuit open ({formatMs(ep.circuit_cooldown_remaining_ms)})
           </span>
         );
+      case 'max_in_flight':
+        return (
+          <span className="badge badge-pending mono">
+            <span className="badge-dot" />In-flight cap ({ep.in_flight_requests}/{ep.effective_max_in_flight})
+          </span>
+        );
       case 'in_flight':
         return (
           <span className="badge badge-retrying mono">

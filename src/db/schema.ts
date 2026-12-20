@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS endpoints (
   max_retries INTEGER NOT NULL DEFAULT 8,
   rate_limit_count INTEGER,
   rate_limit_window_sec INTEGER,
+  max_in_flight INTEGER,
   batch_size INTEGER,
   batch_window_ms INTEGER,
   transform_script TEXT,
@@ -145,4 +146,4 @@ CREATE TABLE IF NOT EXISTS schema_version (
 );
 `;
 
-export const CURRENT_SCHEMA_VERSION = 3;
+export const CURRENT_SCHEMA_VERSION = 4;

@@ -24,6 +24,7 @@ export interface Endpoint {
   max_retries: number;
   rate_limit_count: number | null;
   rate_limit_window_sec: number | null;
+  max_in_flight: number | null;
   batch_size: number | null;
   batch_window_ms: number | null;
   transform_script: string | null;
@@ -116,6 +117,7 @@ export interface EndpointConfig {
   timeout_ms?: number;
   max_retries?: number;
   rate_limit?: RateLimitConfig;
+  max_in_flight?: number;
   batch?: BatchConfig;
   transform?: string;
 }
@@ -146,6 +148,7 @@ export interface DatabaseConfig {
 export interface DeliveryConfig {
   poll_interval: number;
   concurrency: number;
+  default_max_in_flight: number;
   default_timeout: number;
   default_max_retries: number;
   retry_base_delay_ms: number;
