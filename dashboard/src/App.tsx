@@ -4,6 +4,7 @@ import { StatsCards } from './components/StatsCards.tsx';
 import { EventList } from './components/EventList.tsx';
 import { EventDetail } from './components/EventDetail.tsx';
 import { SourceList } from './components/SourceList.tsx';
+import { AuthTokens } from './components/AuthTokens.tsx';
 import { EndpointList } from './components/EndpointList.tsx';
 import { Playground } from './components/Playground.tsx';
 import { CronJobs } from './components/CronJobs.tsx';
@@ -25,6 +26,10 @@ const PAGE_META: Record<string, { title: string; subtitle: string }> = {
   sources: {
     title: 'Sources',
     subtitle: 'Create and configure webhook ingestion sources without YAML editing',
+  },
+  tokens: {
+    title: 'Auth Tokens',
+    subtitle: 'Create named bearer/API tokens and share them across multiple sources',
   },
   endpoints: {
     title: 'Endpoints',
@@ -270,6 +275,10 @@ export default function App() {
       )}
 
       {!selectedEventId && currentPage === 'sources' && <SourceList onSourcesChange={loadSharedData} />}
+
+      {!selectedEventId && currentPage === 'tokens' && (
+        <AuthTokens sources={sources} onChanged={loadSharedData} />
+      )}
 
       {!selectedEventId && currentPage === 'endpoints' && (
         <EndpointList sources={sources} onNavigateToSources={() => handleNavigate('sources')} />

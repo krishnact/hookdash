@@ -4,6 +4,7 @@ import {
   AlertTriangleIcon,
   BarChartIcon,
   ClockIcon,
+  KeyIcon,
   PauseIcon,
   PlayIcon,
   PlugIcon,
@@ -37,6 +38,7 @@ const NAV_GROUPS = [
     label: 'Routing & Automation',
     items: [
       { id: 'sources', label: 'Sources', icon: PlugIcon },
+      { id: 'tokens', label: 'Auth Tokens', icon: KeyIcon },
       { id: 'endpoints', label: 'Endpoints', icon: SendIcon },
       { id: 'playground', label: 'Playground', icon: PlayIcon },
       { id: 'cron', label: 'Cron Jobs', icon: ClockIcon },

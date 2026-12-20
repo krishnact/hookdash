@@ -120,6 +120,26 @@ async function runMigrations(
 ): Promise<void> {
   // v4: per-endpoint max_in_flight cap to isolate slow receivers
   await pgPool.query('ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS max_in_flight INTEGER');
+  // v5: named source auth tokens (many-to-many with sources)
+  await pgPool.query(`
+    CREATE TABLE IF NOT EXISTS auth_tokens (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE,
+      token_hash TEXT NOT NULL UNIQUE,
+      token_prefix TEXT NOT NULL,
+      active SMALLINT NOT NULL DEFAULT 1,
+      expires_at TIMESTAMPTZ,
+      last_used_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS source_auth_tokens (
+      source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+      token_id TEXT NOT NULL REFERENCES auth_tokens(id) ON DELETE CASCADE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (source_id, token_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_source_auth_tokens_token ON source_auth_tokens(token_id);
+  `);
 }
 
 /**

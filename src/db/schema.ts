@@ -139,6 +139,27 @@ CREATE TABLE IF NOT EXISTS worker_heartbeats (
   last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Named source auth tokens (many-to-many with sources)
+CREATE TABLE IF NOT EXISTS auth_tokens (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  token_hash TEXT NOT NULL UNIQUE,
+  token_prefix TEXT NOT NULL,
+  active SMALLINT NOT NULL DEFAULT 1,
+  expires_at TIMESTAMPTZ,
+  last_used_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS source_auth_tokens (
+  source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+  token_id TEXT NOT NULL REFERENCES auth_tokens(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (source_id, token_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_source_auth_tokens_token ON source_auth_tokens(token_id);
+
 -- Schema version tracking
 CREATE TABLE IF NOT EXISTS schema_version (
   version INTEGER PRIMARY KEY,
@@ -146,4 +167,4 @@ CREATE TABLE IF NOT EXISTS schema_version (
 );
 `;
 
-export const CURRENT_SCHEMA_VERSION = 4;
+export const CURRENT_SCHEMA_VERSION = 5;

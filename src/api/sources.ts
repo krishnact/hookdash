@@ -46,6 +46,7 @@ interface SourceRow {
   created_at: Date | string;
   endpoint_count: string | number;
   event_count: string | number;
+  auth_token_count: string | number;
 }
 
 const SOURCE_SELECT_SQL = `
@@ -59,7 +60,8 @@ const SOURCE_SELECT_SQL = `
     s.active,
     s.created_at,
     (SELECT COUNT(ep.id)::text FROM endpoints ep WHERE ep.source_id = s.id) AS endpoint_count,
-    (SELECT COUNT(ev.id)::text FROM events ev WHERE ev.source_id = s.id) AS event_count
+    (SELECT COUNT(ev.id)::text FROM events ev WHERE ev.source_id = s.id) AS event_count,
+    (SELECT COUNT(sat.token_id)::text FROM source_auth_tokens sat WHERE sat.source_id = s.id) AS auth_token_count
   FROM sources s
 `;
 
@@ -75,6 +77,7 @@ function serializeSource(row: SourceRow) {
     created_at: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
     endpoint_count: Number(row.endpoint_count),
     event_count: Number(row.event_count),
+    auth_token_count: Number(row.auth_token_count ?? 0),
     webhook_path: `/webhook/${row.name}`,
   };
 }

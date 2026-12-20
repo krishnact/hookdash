@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { normalizeHeaders } from './parser.js';
 import { systemState } from '../system-state.js';
+import { verifySourceAuthToken } from '../auth-tokens.js';
 
 interface WebhookParams {
   source: string;
@@ -45,6 +46,15 @@ export default async function ingestionRoutes(fastify: FastifyInstance): Promise
       const headers = normalizeHeaders(
         request.headers as Record<string, string | string[] | undefined>,
       );
+
+      // Enforce named source auth tokens (when one or more tokens are linked to this source)
+      const tokenCheck = await verifySourceAuthToken(fastify.db, sourceName, headers);
+      if (!tokenCheck.allowed) {
+        return reply
+          .header('WWW-Authenticate', 'Bearer realm="hookdash-webhook"')
+          .status(401)
+          .send({ error: tokenCheck.reason || 'Unauthorized' });
+      }
 
       try {
         const spooled = fastify.webhookSpool.writeAndVerify({

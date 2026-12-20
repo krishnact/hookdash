@@ -104,6 +104,27 @@ export const api = {
   ) => request(`/api/sources/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteSource: (id: string) => request(`/api/sources/${id}`, { method: 'DELETE' }),
 
+  // Source Auth Tokens (many-to-many with sources)
+  getAuthTokens: () => request('/api/auth-tokens'),
+  createAuthToken: (data: {
+    name: string;
+    token?: string;
+    source_ids?: string[];
+    expires_at?: string | null;
+    active?: boolean;
+  }) => request('/api/auth-tokens', { method: 'POST', body: JSON.stringify(data) }),
+  updateAuthToken: (
+    id: string,
+    data: {
+      name?: string;
+      source_ids?: string[];
+      expires_at?: string | null;
+      active?: boolean;
+    },
+  ) => request(`/api/auth-tokens/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  rotateAuthToken: (id: string) => request(`/api/auth-tokens/${id}/rotate`, { method: 'POST' }),
+  deleteAuthToken: (id: string) => request(`/api/auth-tokens/${id}`, { method: 'DELETE' }),
+
   // Endpoints
   getEndpoints: () => request('/api/endpoints'),
   createEndpoint: (data: any) => request('/api/endpoints', { method: 'POST', body: JSON.stringify(data) }),

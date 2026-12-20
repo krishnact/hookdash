@@ -21,6 +21,7 @@ export interface SourceItem {
   created_at: string;
   endpoint_count: number;
   event_count: number;
+  auth_token_count?: number;
   webhook_path: string;
 }
 
@@ -446,13 +447,22 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
                           </span>
                         </td>
                         <td>
-                          {src.has_signing_secret ? (
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#34d399', fontSize: '12px' }}>
-                              <ShieldCheckIcon size={13} /> Signed
-                            </span>
-                          ) : (
-                            <span style={{ color: 'var(--text-muted)', fontSize: '12px' }}>Open</span>
-                          )}
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                            {src.has_signing_secret ? (
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#34d399', fontSize: '12px' }}>
+                                <ShieldCheckIcon size={13} /> Signed
+                              </span>
+                            ) : (
+                              <span style={{ color: 'var(--text-muted)', fontSize: '12px' }}>
+                                {(src.auth_token_count ?? 0) > 0 ? 'Token-only' : 'Open'}
+                              </span>
+                            )}
+                            {(src.auth_token_count ?? 0) > 0 && (
+                              <span className="badge badge-accent mono" style={{ fontSize: '10px', padding: '0 6px', width: 'fit-content' }}>
+                                {src.auth_token_count} token{src.auth_token_count === 1 ? '' : 's'}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td>
                           {src.rate_limit_count && src.rate_limit_window_sec ? (
