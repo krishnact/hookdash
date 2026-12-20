@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { nanoid } from 'nanoid';
+import { getDeliverySettings } from '../delivery/settings.js';
 
 export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
   const { db } = fastify;
@@ -32,6 +33,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     const eventFilter = body.event_filter ? JSON.stringify(body.event_filter) : null;
     const customHeaders = body.headers ? JSON.stringify(body.headers) : null;
 
+    const defaults = getDeliverySettings(db, fastify.hookdashConfig?.delivery);
+
     db.prepare(`
       INSERT INTO endpoints (
         id, url, source_id, event_filter, headers, timeout_ms, max_retries, active
@@ -42,8 +45,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       body.source_id || null,
       eventFilter,
       customHeaders,
-      body.timeout_ms ?? 30000,
-      body.max_retries ?? 8,
+      body.timeout_ms ?? defaults.default_timeout,
+      body.max_retries ?? defaults.default_max_retries,
       body.active !== undefined ? (body.active ? 1 : 0) : 1
     );
 

@@ -1,13 +1,28 @@
 import type { Database } from 'better-sqlite3';
 import type { CircuitState } from '../types/index.js';
 
+export interface CircuitBreakerOptions {
+  failureThreshold?: number;
+  cooldownMs?: number;
+}
+
 export class CircuitBreaker {
   private db: Database;
   private failureThreshold = 5;
   private cooldownMs = 60000; // 60 seconds
 
-  constructor(db: Database) {
+  constructor(db: Database, options: CircuitBreakerOptions = {}) {
     this.db = db;
+    this.configure(options);
+  }
+
+  configure(options: CircuitBreakerOptions): void {
+    if (options.failureThreshold !== undefined) {
+      this.failureThreshold = options.failureThreshold;
+    }
+    if (options.cooldownMs !== undefined) {
+      this.cooldownMs = options.cooldownMs;
+    }
   }
 
   /**

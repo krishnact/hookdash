@@ -110,6 +110,12 @@ export interface DeliveryConfig {
   poll_interval: number;
   default_timeout: number;
   default_max_retries: number;
+  retry_base_delay_ms: number;
+  retry_max_delay_ms: number;
+  retry_jitter_factor: number;
+  retry_backoff_multiplier: number;
+  circuit_failure_threshold: number;
+  circuit_cooldown_ms: number;
 }
 
 export interface HookdashConfig {

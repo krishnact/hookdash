@@ -117,9 +117,15 @@ database:
   path: ./hookdash.db
 
 delivery:
-  poll_interval: 1000        # ms between delivery polls
-  default_timeout: 30000     # ms per delivery attempt
-  default_max_retries: 8     # retries before dead letter
+  poll_interval: 1000            # ms between delivery polls
+  default_timeout: 30000         # ms per delivery attempt
+  default_max_retries: 8         # retries before dead letter
+  retry_base_delay_ms: 1000      # exponential backoff base delay (ms)
+  retry_max_delay_ms: 3600000    # max backoff delay cap (ms)
+  retry_jitter_factor: 0.25      # random jitter factor (0–1)
+  retry_backoff_multiplier: 2    # exponential backoff multiplier
+  circuit_failure_threshold: 5   # consecutive failures to open circuit
+  circuit_cooldown_ms: 60000     # open circuit cooldown (ms)
 
 sources:
   # Stripe
@@ -177,6 +183,7 @@ The dashboard is available at `http://localhost:9090` and provides:
 - **Stats** — Success rates, event volume, top sources
 - **Source Manager** — Create, edit, and manage webhook sources without YAML editing
 - **Endpoint Manager** — Configure and test forwarding destinations
+- **Retry Policy** — Tune exponential backoff, jitter, retry limits, and circuit breaker thresholds live with a schedule preview
 - **Real-time Updates** — Live event stream via SSE
 
 ---
@@ -226,6 +233,14 @@ All API endpoints are available at `/api/`.
 | `PUT` | `/api/endpoints/:id` | Update endpoint |
 | `DELETE` | `/api/endpoints/:id` | Delete endpoint |
 | `POST` | `/api/endpoints/:id/test` | Test endpoint connectivity |
+
+### Settings
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/settings/retry` | Get effective retry & delivery settings and defaults |
+| `PUT` | `/api/settings/retry` | Update retry & delivery settings (persisted in SQLite) |
+| `DELETE` | `/api/settings/retry` | Reset retry & delivery settings to config defaults |
 
 ### Stats & Health
 

@@ -24,8 +24,15 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
   const fetchEndpoints = async () => {
     try {
       setLoading(true);
-      const data = await api.getEndpoints();
+      const [data, retryState] = await Promise.all([
+        api.getEndpoints(),
+        api.getRetrySettings().catch(() => null),
+      ]);
       setEndpoints(data);
+      if (retryState?.settings) {
+        setTimeoutMs(retryState.settings.default_timeout);
+        setMaxRetries(retryState.settings.default_max_retries);
+      }
       setError(null);
     } catch (err: any) {
       setError(err.message || 'Failed to load endpoints');

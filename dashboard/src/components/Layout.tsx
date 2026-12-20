@@ -101,6 +101,28 @@ export function Layout({ currentPage, onNavigate, sseConnected, children }: Layo
           </button>
 
           <button
+            onClick={() => onNavigate('retry')}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '12px',
+              width: '100%',
+              padding: '12px 16px',
+              background: currentPage === 'retry' ? 'rgba(59, 130, 246, 0.1)' : 'transparent',
+              border: 'none',
+              borderRadius: '8px',
+              color: currentPage === 'retry' ? 'var(--text-primary)' : 'var(--text-secondary)',
+              fontSize: '14px',
+              fontWeight: currentPage === 'retry' ? 500 : 400,
+              cursor: 'pointer',
+              textAlign: 'left',
+              transition: 'all 0.2s',
+            }}
+          >
+            <span>🔄</span> Retry Policy
+          </button>
+
+          <button
             onClick={() => onNavigate('stats')}
             style={{
               display: 'flex',

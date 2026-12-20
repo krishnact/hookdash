@@ -1,15 +1,30 @@
+export interface RetryOptions {
+  baseDelayMs?: number;
+  maxDelayMs?: number;
+  jitterFactor?: number;
+  backoffMultiplier?: number;
+}
+
+export const DEFAULT_RETRY_OPTIONS: Required<RetryOptions> = {
+  baseDelayMs: 1000, // 1 second
+  maxDelayMs: 3600_000, // 1 hour
+  jitterFactor: 0.25,
+  backoffMultiplier: 2,
+};
+
 /**
  * Calculates exponential backoff delay with jitter.
- * Formula: min(BASE * 2^attempt + jitter, MAX_DELAY)
+ * Formula: min(baseDelay * backoffMultiplier^attempt, maxDelay) + jitter
  */
-export function getNextRetryDelay(attempt: number): number {
-  const BASE_DELAY = 1000; // 1 second
-  const MAX_DELAY = 3600_000; // 1 hour
-  const JITTER_FACTOR = 0.25;
+export function getNextRetryDelay(attempt: number, options: RetryOptions = {}): number {
+  const baseDelay = options.baseDelayMs ?? DEFAULT_RETRY_OPTIONS.baseDelayMs;
+  const maxDelay = options.maxDelayMs ?? DEFAULT_RETRY_OPTIONS.maxDelayMs;
+  const jitterFactor = options.jitterFactor ?? DEFAULT_RETRY_OPTIONS.jitterFactor;
+  const backoffMultiplier = options.backoffMultiplier ?? DEFAULT_RETRY_OPTIONS.backoffMultiplier;
 
-  const exponential = BASE_DELAY * Math.pow(2, attempt);
-  const capped = Math.min(exponential, MAX_DELAY);
-  const jitter = capped * JITTER_FACTOR * Math.random();
+  const exponential = baseDelay * Math.pow(backoffMultiplier, attempt);
+  const capped = Math.min(exponential, maxDelay);
+  const jitter = capped * jitterFactor * Math.random();
 
   return capped + jitter;
 }

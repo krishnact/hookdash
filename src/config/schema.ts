@@ -18,6 +18,26 @@ const sourceConfigSchema = z.object({
   endpoints: z.array(endpointConfigSchema).min(1),
 });
 
+export const deliverySettingsBaseSchema = z.object({
+  poll_interval: z.number().int().min(100).max(60000).default(1000),
+  default_timeout: z.number().int().min(1000).max(120000).default(30000),
+  default_max_retries: z.number().int().min(0).max(50).default(8),
+  retry_base_delay_ms: z.number().int().min(100).max(3600000).default(1000),
+  retry_max_delay_ms: z.number().int().min(100).max(86400000).default(3600000),
+  retry_jitter_factor: z.number().min(0).max(1).default(0.25),
+  retry_backoff_multiplier: z.number().min(1).max(10).default(2),
+  circuit_failure_threshold: z.number().int().min(1).max(100).default(5),
+  circuit_cooldown_ms: z.number().int().min(1000).max(3600000).default(60000),
+});
+
+export const deliverySettingsSchema = deliverySettingsBaseSchema.refine(
+  (d) => d.retry_max_delay_ms >= d.retry_base_delay_ms,
+  {
+    message: 'retry_max_delay_ms must be greater than or equal to retry_base_delay_ms',
+    path: ['retry_max_delay_ms'],
+  },
+);
+
 export const configSchema = z.object({
   server: z.object({
     port: z.number().int().min(1).max(65535).default(9090),
@@ -28,11 +48,7 @@ export const configSchema = z.object({
     path: z.string().default('./hookdash.db'),
   }).default({}),
 
-  delivery: z.object({
-    poll_interval: z.number().int().min(100).max(60000).default(1000),
-    default_timeout: z.number().int().min(1000).max(120000).default(30000),
-    default_max_retries: z.number().int().min(0).max(50).default(8),
-  }).default({}),
+  delivery: deliverySettingsBaseSchema.default({}).pipe(deliverySettingsSchema),
 
   sources: z.array(sourceConfigSchema).default([]),
 });

@@ -1,43 +1,64 @@
 import { EventEmitter } from 'node:events';
 import type { Database } from 'better-sqlite3';
-import type { HookdashConfig, Delivery, Endpoint, WebhookEvent } from '../types/index.js';
+import type { HookdashConfig, Delivery, DeliveryConfig } from '../types/index.js';
 import { getDatabase } from '../db/connection.js';
 import { CircuitBreaker } from './circuit-breaker.js';
 import { getNextRetryDelay, shouldRetry } from './retry.js';
+import { getDeliverySettings } from './settings.js';
 
 export const deliveryEvents = new EventEmitter();
 
 export class DeliveryWorker {
   private db: Database;
+  private configDefaults: DeliveryConfig;
   private intervalId: NodeJS.Timeout | null = null;
   private pollInterval: number;
-  private defaultTimeout: number;
   private circuitBreaker: CircuitBreaker;
   private isProcessing = false;
 
   constructor(config: HookdashConfig) {
     this.db = getDatabase(config);
-    this.pollInterval = config.delivery.poll_interval;
-    this.defaultTimeout = config.delivery.default_timeout;
-    this.circuitBreaker = new CircuitBreaker(this.db);
+    this.configDefaults = config.delivery;
+    const settings = getDeliverySettings(this.db, this.configDefaults);
+    this.pollInterval = settings.poll_interval;
+    this.circuitBreaker = new CircuitBreaker(this.db, {
+      failureThreshold: settings.circuit_failure_threshold,
+      cooldownMs: settings.circuit_cooldown_ms,
+    });
   }
 
   start(): void {
     if (this.intervalId) return;
 
+    this.schedulePoll(this.pollInterval);
+    console.log(`[hookdash-worker] Started queue worker (poll: ${this.pollInterval}ms)`);
+  }
+
+  private schedulePoll(intervalMs: number): void {
+    if (this.intervalId) {
+      clearInterval(this.intervalId);
+    }
+    this.pollInterval = intervalMs;
     this.intervalId = setInterval(async () => {
       if (this.isProcessing) return;
       this.isProcessing = true;
       try {
-        await this.processQueue();
+        const settings = getDeliverySettings(this.db, this.configDefaults);
+        this.circuitBreaker.configure({
+          failureThreshold: settings.circuit_failure_threshold,
+          cooldownMs: settings.circuit_cooldown_ms,
+        });
+        if (settings.poll_interval !== this.pollInterval) {
+          this.schedulePoll(settings.poll_interval);
+          console.log(`[hookdash-worker] Updated poll interval to ${settings.poll_interval}ms`);
+        }
+        await this.processQueue(settings);
       } catch (err) {
         console.error('[hookdash-worker] Error processing queue:', err);
       } finally {
         this.isProcessing = false;
       }
-    }, this.pollInterval);
-
-    console.log(`[hookdash-worker] Started queue worker (poll: ${this.pollInterval}ms)`);
+    }, intervalMs);
   }
 
   stop(): void {
@@ -48,7 +69,7 @@ export class DeliveryWorker {
     }
   }
 
-  private async processQueue(): Promise<void> {
+  private async processQueue(settings: DeliveryConfig): Promise<void> {
     const now = new Date().toISOString();
 
     // Select pending and retrying deliveries that are due
@@ -72,11 +93,11 @@ export class DeliveryWorker {
         continue;
       }
 
-      await this.deliver(d);
+      await this.deliver(d, settings);
     }
   }
 
-  private async deliver(d: any): Promise<void> {
+  private async deliver(d: any, settings: DeliveryConfig): Promise<void> {
     const endpointHeaders = d.endpoint_headers ? JSON.parse(d.endpoint_headers) : {};
     const eventHeaders = d.event_headers ? JSON.parse(d.event_headers) : {};
 
@@ -96,7 +117,7 @@ export class DeliveryWorker {
     delete headers['host'];
     delete headers['content-length'];
 
-    const timeout = d.endpoint_timeout || this.defaultTimeout;
+    const timeout = d.endpoint_timeout || settings.default_timeout;
     const controller = new AbortController();
     const id = setTimeout(() => controller.abort(), timeout);
 
@@ -140,12 +161,17 @@ export class DeliveryWorker {
     let nextRetryAt: string | null = null;
 
     if (status === 'failed') {
-      const maxRetries = d.endpoint_max_retries ?? 8;
+      const maxRetries = d.endpoint_max_retries ?? settings.default_max_retries;
       const shouldRetryRequest = shouldRetry(statusCode ?? -1);
 
       if (attempts < maxRetries && shouldRetryRequest) {
         status = 'retrying';
-        const delay = getNextRetryDelay(attempts);
+        const delay = getNextRetryDelay(attempts, {
+          baseDelayMs: settings.retry_base_delay_ms,
+          maxDelayMs: settings.retry_max_delay_ms,
+          jitterFactor: settings.retry_jitter_factor,
+          backoffMultiplier: settings.retry_backoff_multiplier,
+        });
         nextRetryAt = new Date(Date.now() + delay).toISOString();
       } else {
         status = 'dead'; // Move to DLQ

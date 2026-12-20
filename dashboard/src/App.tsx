@@ -5,10 +5,11 @@ import { EventList } from './components/EventList.tsx';
 import { EventDetail } from './components/EventDetail.tsx';
 import { SourceList } from './components/SourceList.tsx';
 import { EndpointList } from './components/EndpointList.tsx';
+import { RetrySettings } from './components/RetrySettings.tsx';
 import { api, connectSSE } from './api/client.ts';
 
 export default function App() {
-  const [currentPage, setCurrentPage] = useState('events'); // events | sources | endpoints | stats
+  const [currentPage, setCurrentPage] = useState('events'); // events | sources | endpoints | retry | stats
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   
   // SSE Connection
@@ -149,7 +150,12 @@ export default function App() {
         <EndpointList sources={sources} onNavigateToSources={() => handleNavigate('sources')} />
       )}
 
-      {/* 5. Deep Metrics panel */}
+      {/* 5. Retry Policy Settings */}
+      {!selectedEventId && currentPage === 'retry' && (
+        <RetrySettings />
+      )}
+
+      {/* 6. Deep Metrics panel */}
       {!selectedEventId && currentPage === 'stats' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
           <StatsCards stats={stats} />
