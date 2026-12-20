@@ -26,12 +26,18 @@ export function connectSSE(onMessage: (event: string, data: any) => void): () =>
 async function request(path: string, options: RequestInit = {}) {
   const prefix = (import.meta as any).env.DEV ? 'http://localhost:9090' : '';
   const isWriteMethod = options.method === 'POST' || options.method === 'PUT';
-  
+  const body = isWriteMethod && !options.body ? '{}' : options.body;
+
+  const headers: Record<string, string> = {};
+  if (body !== undefined && body !== null) {
+    headers['Content-Type'] = 'application/json';
+  }
+
   const response = await fetch(`${prefix}${path}`, {
     ...options,
-    body: isWriteMethod && !options.body ? '{}' : options.body,
+    body,
     headers: {
-      'Content-Type': 'application/json',
+      ...headers,
       ...options.headers,
     },
   });
