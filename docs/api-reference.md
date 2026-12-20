@@ -1,0 +1,157 @@
+# API Reference
+
+[← Back to README](../README.md) · [Security Guide](./security.md) · [Cron & Troubleshooting](./cron-and-troubleshooting.md)
+
+All `/api/*` routes require HTTP Basic Auth when `HOOKDASH_USERNAME` & `HOOKDASH_PASSWORD` are set (except `GET /api/health`).
+
+---
+
+## Webhook Ingestion
+
+| Method | Endpoint | Auth | Description |
+|---|---|---|---|
+| `POST` | `/webhook/:source` | Token (if linked) + Signature | Durably spool incoming webhook (`202 Accepted`, `401` if invalid/missing linked auth token, or `503` with `Retry-After: 5` when draining) |
+
+Accepted token headers: `Authorization: Bearer <token>`, `X-API-Key: <token>`, or `X-Hookdash-Token: <token>`.
+
+---
+
+## Health, Readiness & Traffic Control
+
+| Method | Endpoint | Auth | Description |
+|---|---|---|---|
+| `GET` | `/healthz` | Public | Liveness probe (always `200` while process is alive) |
+| `GET` | `/readyz` | Public | Readiness probe for Caddy / K8s (`200` when `up` + PG healthy, `503` otherwise) |
+| `GET` | `/api/health` | Public | Detailed readiness check including `checks.postgres`, `checks.redis`, `checks.spool`, and `rate_limiter` (`200` or `503`) |
+| `GET` | `/api/system/status` | Basic | System mode (`up` / `draining` / `shutting_down`), dependency checks, spool & queue counts (always `200`) |
+| `POST` | `/api/system/drain` | Basic | Mark instance down (`{ "reason": "maintenance" }`); health & ingestion immediately return `503` |
+| `POST` | `/api/system/resume` | Basic | Resume accepting traffic (`409` if shutting down) |
+
+---
+
+## Events & Bulk Actions
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/events` | Paginated event list with filters (see below) |
+| `GET` | `/api/events/:id` | Event detail + delivery attempts |
+| `POST` | `/api/events/:id/replay` | Replay an event to active matching endpoints |
+| `DELETE` | `/api/events/:id` | Permanently delete an event (cascades to deliveries) |
+| `POST` | `/api/events/bulk/cancel` | Stop processing (`mode`: `mark_dead` \| `delete_deliveries` \| `delete_events`) for `ids` or `all_matching: true` + `filters` |
+| `POST` | `/api/events/bulk/retry` | Immediately retry (`next_retry_at = NULL` + wake workers) for `ids` or `all_matching: true` + `filters` |
+
+### Event Filter Parameters (`GET /api/events` and `filters` in bulk endpoints)
+
+| Param | Type | Description |
+|---|---|---|
+| `page` / `per_page` | number | Pagination (`per_page` default `20`, max `100`) |
+| `source` | string | Exact source name |
+| `status` | string | `success` \| `pending` \| `retrying` \| `failed` \| `dead` |
+| `event_type` | string | Exact event type |
+| `from` / `to` | ISO timestamp | Filter by `received_at` range (`TIMESTAMPTZ`) |
+| `search` | string | Case-insensitive match across `body`, `event_type`, and `id` |
+| `payload_path` / `payload_op` / `payload_value` | string | Single JSONB payload field filter (uses PostgreSQL `pg_input_is_valid`) |
+| `payload_filter` | JSON array | Multiple AND rules: `[{"path":"data.object.currency","op":"eq","value":"usd"},{"path":"data.object.amount","op":"gte","value":"1000"}]` |
+
+Supported payload field operators (`op`): `eq`, `neq`, `contains`, `exists`, `not_exists`, `gt`, `gte`, `lt`, `lte`. Supports dot notation and numeric array indices (optional `$.` prefix).
+
+---
+
+## Sources
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/sources` | List sources (includes `endpoint_count`, `event_count`, `auth_token_count`, `has_signing_secret`) |
+| `GET` | `/api/sources/:id` | Get source detail |
+| `POST` | `/api/sources` | Create source (optional `signing_secret`, `rate_limit_count`, `rate_limit_window_sec`, `active`) |
+| `PUT` | `/api/sources/:id` | Update source (including enable/disable via `{ "active": false }`) |
+| `DELETE` | `/api/sources/:id` | Delete source (returns `409` if recorded events exist) |
+
+---
+
+## Auth Tokens (Many-to-Many with Sources)
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/auth-tokens` | List all named tokens with prefix, expiry, `last_used_at`, and linked `sources: [{ id, name }]` (never returns secrets or hashes) |
+| `POST` | `/api/auth-tokens` | Create named token (`{ name, token?, source_ids?, expires_at?, active? }`) — returns plaintext `token` **once** |
+| `PUT` | `/api/auth-tokens/:id` | Update `name`, `active`, `expires_at`, and/or `source_ids` |
+| `POST` | `/api/auth-tokens/:id/rotate` | Rotate secret while preserving linked sources — returns plaintext `token` **once** |
+| `DELETE` | `/api/auth-tokens/:id` | Delete token and unlink from all sources |
+
+---
+
+## Endpoints, Transforms & Playground
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/endpoints` | List endpoints |
+| `POST` | `/api/endpoints` | Create endpoint |
+| `PUT` | `/api/endpoints/:id` | Update endpoint (omitted fields preserved; toggle `{ "active": false }` to pause) |
+| `DELETE` | `/api/endpoints/:id` | Delete endpoint |
+| `POST` | `/api/endpoints/:id/test` | Send test ping (returns response body + copyable `curl` on failure) |
+| `POST` | `/api/endpoints/transform/preview` | Preview a JS transform/filter (`dropped`, `drop_reason`, `body`, `headers`, `duration_ms`) |
+| `POST` | `/api/playground/send` | Send auto-signed test webhook through live ingestion |
+
+### Optional Endpoint Fields
+
+| Field | Type | Constraints |
+|---|---|---|
+| `rate_limit_count` | `number \| null` | `1–100000` (paired with `rate_limit_window_sec`) |
+| `rate_limit_window_sec` | `number \| null` | `1–86400` seconds |
+| `max_in_flight` | `number \| null` | `1–500` concurrent requests per receiver (`null` = global `default_max_in_flight`) |
+| `batch_size` | `number \| null` | `2–500` events per POST (paired with `batch_window_ms`) |
+| `batch_window_ms` | `number \| null` | `100–300000` ms max flush wait |
+| `transform_script` | `string \| null` | Sandboxed JS body (50ms VM timeout) |
+
+### Transform Script Sandbox Helpers
+
+Available inside `transform_script`: `payload`, `headers`, `event_type`, `source_name`, plus:
+- `getField(path, fallback?)` — safely read nested JSON fields (`'data.object.currency'`, `'items.0.sku'`)
+- `matchField(path, opOrValue, value?)` — match using `eq` (default), `neq`, `contains`, `exists`, `not_exists`, `gt`, `gte`, `lt`, `lte`
+- Return `{ drop: true, reason?: string }` (or `{ skip: true }`) to skip forwarding cleanly without consuming retries or opening the circuit breaker.
+
+---
+
+## Cron Jobs
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/cron-jobs` | List cron jobs |
+| `POST` | `/api/cron-jobs` | Create job (`target_type`: `http` \| `webhook` \| `sql`) |
+| `PUT` | `/api/cron-jobs/:id` | Update job |
+| `DELETE` | `/api/cron-jobs/:id` | Delete job |
+| `POST` | `/api/cron-jobs/:id/run` | Trigger immediate run |
+| `GET` | `/api/cron-jobs/:id/runs` | View last 30 runs |
+| `POST` | `/api/cron-jobs/validate` | Validate 5-field UTC cron expression & preview next runs |
+
+See [Cron Jobs & Troubleshooting](./cron-and-troubleshooting.md) for copy-paste SQL cleanup examples.
+
+---
+
+## Settings, Diagnostics & Observability
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` / `PUT` / `DELETE` | `/api/settings/retry` | Read, update, or reset retry/delivery settings (including `default_max_in_flight`) |
+| `GET` / `PUT` / `DELETE` | `/api/settings/retention` | Read, update, or reset PostgreSQL retention settings |
+| `POST` | `/api/settings/retention/run` | Trigger immediate cleanup (`{ "vacuum": true }` optional) |
+| `GET` | `/api/diagnostics` | Worker status, active pods, spool status, `in_flight_by_endpoint`, queue blockers |
+| `POST` | `/api/diagnostics/wake` | Force immediate worker dispatch |
+| `POST` | `/api/diagnostics/endpoints/:id/reset-circuit` | Close an open circuit breaker and wake workers |
+| `POST` | `/api/diagnostics/release-deferred` | Clear deferral timers on pending rows |
+| `GET` | `/api/stats` | Aggregate metrics & 24h volume |
+| `GET` | `/api/stream` | SSE real-time coalesced updates (5s batch) |
+| `GET` | `/metrics` | Prometheus metrics (`text/plain; version=0.0.4`) |
+
+---
+
+## Supported Webhook Providers
+
+| Provider | Header Verified | Algorithm | Notes |
+|---|---|---|---|
+| `stripe` | `Stripe-Signature` | HMAC-SHA256 | Validates timestamp tolerance (5 min) |
+| `github` | `X-Hub-Signature-256` | HMAC-SHA256 | Hex digest with `sha256=` prefix |
+| `twilio` | `X-Twilio-Signature` | HMAC-SHA1 | Standard Twilio request signature |
+| `shopify` | `X-Shopify-Hmac-Sha256` | HMAC-SHA256 | Base64 digest |
+| `generic` | `X-Webhook-Signature` or `X-Signature` | HMAC-SHA256 | Hex digest |
