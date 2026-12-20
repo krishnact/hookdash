@@ -8,6 +8,7 @@ import { playgroundRoutes } from './playground.js';
 import { diagnosticsRoutes } from './diagnostics.js';
 import { cronRoutes } from './cron.js';
 import { authTokenRoutes } from './auth-tokens.js';
+import { backupRoutes } from './backup.js';
 import { systemRoutes, evaluateReadiness } from './system.js';
 import { sseRoutes } from './sse.js';
 
@@ -22,6 +23,7 @@ export const apiRoutes: FastifyPluginAsync = async (fastify) => {
   await fastify.register(diagnosticsRoutes, { prefix: '/diagnostics' });
   await fastify.register(cronRoutes, { prefix: '/cron-jobs' });
   await fastify.register(authTokenRoutes, { prefix: '/auth-tokens' });
+  await fastify.register(backupRoutes, { prefix: '/backup' });
   await fastify.register(systemRoutes, { prefix: '/system' });
   await fastify.register(sseRoutes);
 

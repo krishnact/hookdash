@@ -192,6 +192,20 @@ export const api = {
       body: JSON.stringify({ include_retrying: includeRetrying }),
     }),
 
+  // Backup & Restore (all configuration + optional pending events only)
+  exportBackup: (options: { includePendingEvents?: boolean; includeSecrets?: boolean } = {}) => {
+    const params = new URLSearchParams();
+    if (options.includePendingEvents) params.set('include_pending_events', 'true');
+    if (options.includeSecrets) params.set('include_secrets', 'true');
+    const qs = params.toString();
+    return request(`/api/backup/export${qs ? `?${qs}` : ''}`);
+  },
+  importBackup: (backup: unknown, importPendingEvents = false) =>
+    request('/api/backup/import', {
+      method: 'POST',
+      body: JSON.stringify({ backup, import_pending_events: importPendingEvents }),
+    }),
+
   // System Traffic Control & Health
   getSystemStatus: () => request('/api/system/status'),
   drainSystem: (reason?: string) =>

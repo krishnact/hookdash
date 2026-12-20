@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { api } from '../api/client.ts';
 import { RetentionSettings } from './RetentionSettings.tsx';
+import { BackupSettings } from './BackupSettings.tsx';
 import { HelpTooltip } from './HelpTooltip.tsx';
 import { XIcon } from './Icons.tsx';
 
@@ -25,7 +26,7 @@ interface SettingsStateResponse {
   updated_at: string | null;
 }
 
-type SettingsTab = 'retry' | 'worker' | 'retention';
+type SettingsTab = 'retry' | 'worker' | 'retention' | 'backup';
 
 function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return '—';
@@ -155,6 +156,7 @@ export function RetrySettings() {
     { id: 'retry', label: 'Retry & Backoff' },
     { id: 'worker', label: 'Worker & Circuit' },
     { id: 'retention', label: 'Data Retention' },
+    { id: 'backup', label: 'Backup & Restore' },
   ];
 
   const renderFooter = () => (
@@ -204,7 +206,7 @@ export function RetrySettings() {
               }}
             >
               <span>{tab.label}</span>
-              {isDirty && tab.id !== 'retention' && (
+              {isDirty && (tab.id === 'retry' || tab.id === 'worker') && (
                 <span
                   style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--warning-color)' }}
                   aria-label="Has unsaved changes"
@@ -219,7 +221,7 @@ export function RetrySettings() {
         </span>
       </div>
 
-      {feedback && activeTab !== 'retention' && (
+      {feedback && activeTab !== 'retention' && activeTab !== 'backup' && (
         <div className={`banner ${feedback.type === 'success' ? 'banner-success' : 'banner-error'}`}>
           <span>{feedback.message}</span>
           <button type="button" className="banner-close" onClick={() => setFeedback(null)} aria-label="Dismiss">
@@ -606,6 +608,9 @@ export function RetrySettings() {
 
       {/* TAB 3: Data Retention */}
       {activeTab === 'retention' && <RetentionSettings />}
+
+      {/* TAB 4: Backup & Restore */}
+      {activeTab === 'backup' && <BackupSettings />}
     </div>
   );
 }
