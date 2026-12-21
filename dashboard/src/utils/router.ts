@@ -1,0 +1,97 @@
+export type PageId =
+  | 'events'
+  | 'sources'
+  | 'tokens'
+  | 'endpoints'
+  | 'playground'
+  | 'cron'
+  | 'diagnostics'
+  | 'stats'
+  | 'retry';
+
+export type DiagnosticsTab = 'overview' | 'queue' | 'workers';
+export type SettingsTab = 'retry' | 'worker' | 'retention' | 'backup' | 'about';
+
+export const DIAGNOSTICS_TABS: readonly DiagnosticsTab[] = ['overview', 'queue', 'workers'];
+export const SETTINGS_TABS: readonly SettingsTab[] = ['retry', 'worker', 'retention', 'backup', 'about'];
+
+export interface ParsedRoute {
+  page: PageId;
+  eventId: string | null;
+  subTab: string | null;
+}
+
+export function parseLocation(pathname: string): ParsedRoute {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  const segments = clean.split('/').filter(Boolean);
+
+  if (segments.length === 0 || segments[0] === 'events') {
+    if (segments.length >= 2) {
+      try {
+        return { page: 'events', eventId: decodeURIComponent(segments[1]), subTab: null };
+      } catch {
+        return { page: 'events', eventId: segments[1], subTab: null };
+      }
+    }
+    return { page: 'events', eventId: null, subTab: null };
+  }
+
+  switch (segments[0]) {
+    case 'analytics':
+    case 'stats':
+      return { page: 'stats', eventId: null, subTab: null };
+    case 'sources':
+      return { page: 'sources', eventId: null, subTab: null };
+    case 'tokens':
+      return { page: 'tokens', eventId: null, subTab: null };
+    case 'endpoints':
+      return { page: 'endpoints', eventId: null, subTab: null };
+    case 'playground':
+      return { page: 'playground', eventId: null, subTab: null };
+    case 'cron':
+      return { page: 'cron', eventId: null, subTab: null };
+    case 'diagnostics': {
+      const tab = segments[1] as DiagnosticsTab | undefined;
+      return {
+        page: 'diagnostics',
+        eventId: null,
+        subTab: tab && DIAGNOSTICS_TABS.includes(tab) ? tab : 'overview',
+      };
+    }
+    case 'settings':
+    case 'retry': {
+      const tab = segments[1] as SettingsTab | undefined;
+      return {
+        page: 'retry',
+        eventId: null,
+        subTab: tab && SETTINGS_TABS.includes(tab) ? tab : 'retry',
+      };
+    }
+    default:
+      return { page: 'events', eventId: null, subTab: null };
+  }
+}
+
+export function buildPath(route: {
+  page: PageId;
+  eventId?: string | null;
+  subTab?: string | null;
+}): string {
+  if (route.page === 'events') {
+    return route.eventId ? `/events/${encodeURIComponent(route.eventId)}` : '/events';
+  }
+  if (route.page === 'stats') {
+    return '/analytics';
+  }
+  if (route.page === 'diagnostics') {
+    return route.subTab && route.subTab !== 'overview'
+      ? `/diagnostics/${route.subTab}`
+      : '/diagnostics';
+  }
+  if (route.page === 'retry') {
+    return route.subTab && route.subTab !== 'retry'
+      ? `/settings/${route.subTab}`
+      : '/settings';
+  }
+  return `/${route.page}`;
+}

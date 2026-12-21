@@ -40,8 +40,21 @@ function formatDuration(ms: number): string {
   return `${hours % 1 === 0 ? hours.toFixed(0) : hours.toFixed(1)}h`;
 }
 
-export function RetrySettings() {
-  const [activeTab, setActiveTab] = useState<SettingsTab>('retry');
+interface RetrySettingsProps {
+  activeTab?: SettingsTab;
+  onTabChange?: (tab: SettingsTab) => void;
+}
+
+export function RetrySettings({ activeTab: controlledTab, onTabChange }: RetrySettingsProps = {}) {
+  const [internalTab, setInternalTab] = useState<SettingsTab>('retry');
+  const activeTab = controlledTab ?? internalTab;
+  const setActiveTab = (tab: SettingsTab) => {
+    if (onTabChange) {
+      onTabChange(tab);
+    } else {
+      setInternalTab(tab);
+    }
+  };
   const [savedForm, setSavedForm] = useState<DeliverySettings | null>(null);
   const [form, setForm] = useState<DeliverySettings | null>(null);
   const [defaults, setDefaults] = useState<DeliverySettings | null>(null);

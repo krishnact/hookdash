@@ -33,12 +33,26 @@ function formatAge(iso: string | null | undefined): string {
 
 interface DiagnosticsProps {
   onSystemStatusChange?: (status: any) => void;
+  activeTab?: DiagnosticsTab;
+  onTabChange?: (tab: DiagnosticsTab) => void;
 }
 
 type DiagnosticsTab = 'overview' | 'queue' | 'workers';
 
-export function Diagnostics({ onSystemStatusChange }: DiagnosticsProps = {}) {
-  const [activeTab, setActiveTab] = useState<DiagnosticsTab>('overview');
+export function Diagnostics({
+  onSystemStatusChange,
+  activeTab: controlledTab,
+  onTabChange,
+}: DiagnosticsProps = {}) {
+  const [internalTab, setInternalTab] = useState<DiagnosticsTab>('overview');
+  const activeTab = controlledTab ?? internalTab;
+  const setActiveTab = (tab: DiagnosticsTab) => {
+    if (onTabChange) {
+      onTabChange(tab);
+    } else {
+      setInternalTab(tab);
+    }
+  };
   const [data, setData] = useState<any | null>(null);
   const [sysStatus, setSysStatus] = useState<any | null>(null);
   const [drainReason, setDrainReason] = useState('');

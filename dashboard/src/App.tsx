@@ -12,6 +12,13 @@ import { Diagnostics } from './components/Diagnostics.tsx';
 import { RetrySettings } from './components/RetrySettings.tsx';
 import { Analytics } from './components/Analytics.tsx';
 import { api, connectSSE } from './api/client.ts';
+import {
+  buildPath,
+  parseLocation,
+  type DiagnosticsTab,
+  type PageId,
+  type SettingsTab,
+} from './utils/router.ts';
 
 const PAUSED_STORAGE_KEY = 'hookdash.updatesPaused';
 
@@ -59,8 +66,10 @@ const PAGE_META: Record<string, { title: string; subtitle: string }> = {
 };
 
 export default function App() {
-  const [currentPage, setCurrentPage] = useState('events');
-  const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
+  const initialRoute = parseLocation(window.location.pathname);
+  const [currentPage, setCurrentPage] = useState<PageId>(initialRoute.page);
+  const [selectedEventId, setSelectedEventId] = useState<string | null>(initialRoute.eventId);
+  const [subTab, setSubTab] = useState<string | null>(initialRoute.subTab);
 
   const [sseConnected, setSseConnected] = useState(false);
   const [updatesPaused, setUpdatesPaused] = useState<boolean>(() => {
@@ -218,19 +227,66 @@ export default function App() {
     loadEvents();
   };
 
+  const navigate = useCallback(
+    (next: { page: PageId; eventId?: string | null; subTab?: string | null }, replace = false) => {
+      const normalizedEventId = next.page === 'events' ? (next.eventId ?? null) : null;
+      const normalizedSubTab = next.subTab ?? null;
+      setCurrentPage(next.page);
+      setSelectedEventId(normalizedEventId);
+      setSubTab(normalizedSubTab);
+
+      const targetPath = buildPath({
+        page: next.page,
+        eventId: normalizedEventId,
+        subTab: normalizedSubTab,
+      });
+      if (window.location.pathname !== targetPath) {
+        if (replace) {
+          window.history.replaceState(null, '', targetPath);
+        } else {
+          window.history.pushState(null, '', targetPath);
+        }
+      }
+    },
+    [],
+  );
+
+  // Sync URL on initial load (normalize aliases like `/` or `/stats`) and browser Back/Forward
+  useEffect(() => {
+    const syncFromLocation = () => {
+      const parsed = parseLocation(window.location.pathname);
+      setCurrentPage(parsed.page);
+      setSelectedEventId(parsed.eventId);
+      setSubTab(parsed.subTab);
+    };
+
+    const canonical = buildPath(parseLocation(window.location.pathname));
+    if (window.location.pathname !== canonical && window.location.pathname !== '/') {
+      window.history.replaceState(null, '', canonical);
+    }
+
+    window.addEventListener('popstate', syncFromLocation);
+    return () => window.removeEventListener('popstate', syncFromLocation);
+  }, []);
+
   const handleSelectEvent = (id: string) => {
-    setSelectedEventId(id);
-    setCurrentPage('event-detail');
+    navigate({ page: 'events', eventId: id });
   };
 
   const handleBackToEvents = () => {
-    setSelectedEventId(null);
-    setCurrentPage('events');
+    navigate({ page: 'events', eventId: null });
   };
 
   const handleNavigate = (nextPage: string) => {
-    setSelectedEventId(null);
-    setCurrentPage(nextPage);
+    navigate({ page: nextPage as PageId, eventId: null, subTab: null });
+  };
+
+  const handleDiagnosticsTabChange = (tab: DiagnosticsTab) => {
+    navigate({ page: 'diagnostics', subTab: tab });
+  };
+
+  const handleSettingsTabChange = (tab: SettingsTab) => {
+    navigate({ page: 'retry', subTab: tab });
   };
 
   const activeKey = selectedEventId ? 'event-detail' : currentPage;
@@ -291,10 +347,19 @@ export default function App() {
       {!selectedEventId && currentPage === 'cron' && <CronJobs sources={sources} />}
 
       {!selectedEventId && currentPage === 'diagnostics' && (
-        <Diagnostics onSystemStatusChange={setSystemStatus} />
+        <Diagnostics
+          onSystemStatusChange={setSystemStatus}
+          activeTab={(subTab as DiagnosticsTab) || 'overview'}
+          onTabChange={handleDiagnosticsTabChange}
+        />
       )}
 
-      {!selectedEventId && currentPage === 'retry' && <RetrySettings />}
+      {!selectedEventId && currentPage === 'retry' && (
+        <RetrySettings
+          activeTab={(subTab as SettingsTab) || 'retry'}
+          onTabChange={handleSettingsTabChange}
+        />
+      )}
 
       {!selectedEventId && currentPage === 'stats' && (
         <Analytics stats={stats} onSelectEvent={handleSelectEvent} />
