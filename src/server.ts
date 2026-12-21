@@ -1,5 +1,6 @@
 import Fastify from 'fastify';
 import fastifyCors from '@fastify/cors';
+import fastifyCookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
 import fastifyRawBody from 'fastify-raw-body';
 import { resolve, dirname } from 'node:path';
@@ -35,8 +36,11 @@ export async function createServer(config: HookdashConfig) {
 
   await app.register(fastifyCors, {
     origin: true,
-    methods: ['GET', 'POST', 'PUT', 'DELETE'],
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   });
+
+  await app.register(fastifyCookie);
 
   await app.register(fastifyRawBody, {
     field: 'rawBody',
@@ -94,11 +98,13 @@ export async function createServer(config: HookdashConfig) {
 
   await startSsePgListener(resolveDatabaseUrl(config));
 
-  // ─── Web UI Authentication ────────────────────────────
+  // ─── Web UI Authentication & RBAC ─────────────────────
   const authConfig = loadAuthConfig();
+  app.addHook('onRequest', createAuthHook(authConfig, db));
   if (authConfig) {
-    app.addHook('onRequest', createAuthHook(authConfig));
-    console.log(`[hookdash] Web UI authentication enabled (user: ${authConfig.username})`);
+    console.log(`[hookdash] Env super-admin configured (user: ${authConfig.username})`);
+  } else {
+    console.log('[hookdash] HOOKDASH_USERNAME/PASSWORD not set (auth activates automatically when DB users exist)');
   }
 
   // ─── Health & Readiness Probes (Caddy / K8s) ──────────

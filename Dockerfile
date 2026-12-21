@@ -31,6 +31,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 
 COPY --chown=node:node --from=builder /app/dist ./dist
 COPY --chown=node:node --from=builder /app/dashboard/dist ./dashboard/dist
+COPY --chown=node:node --from=builder /app/scripts/reset-password.mjs ./scripts/reset-password.mjs
 
 # Ensure default spool path is writable by non-root user `node` (uid/gid 1000)
 RUN mkdir -p /app/spool/pending /app/spool/rejected /app/spool/recycle-bin /app/spool/.tmp \

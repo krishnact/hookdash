@@ -58,30 +58,74 @@ export interface SavedEventFilter {
   updated_at: string;
 }
 
-async function readSavedFilters(db: { query: Function }): Promise<SavedEventFilter[]> {
-  const res = await db.query('SELECT value FROM settings WHERE key = $1', [SAVED_FILTERS_KEY]);
-  const raw = res.rows[0]?.value;
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-async function writeSavedFilters(
+async function readSavedFilters(
   db: { query: Function },
-  filters: SavedEventFilter[],
-): Promise<void> {
-  await db.query(
-    `INSERT INTO settings (key, value, updated_at)
-     VALUES ($1, $2, NOW())
-     ON CONFLICT (key) DO UPDATE SET
-       value = EXCLUDED.value,
-       updated_at = EXCLUDED.updated_at`,
-    [SAVED_FILTERS_KEY, JSON.stringify(filters)],
+  ownerKey: string,
+): Promise<SavedEventFilter[]> {
+  const res = await db.query(
+    `SELECT id, name, state, created_at, updated_at
+     FROM user_saved_filters
+     WHERE owner_key = $1
+     ORDER BY updated_at DESC`,
+    [ownerKey],
   );
+  if (res.rows.length > 0) {
+    return res.rows.map((row: any) => ({
+      id: row.id,
+      name: row.name,
+      state: typeof row.state === 'string' ? JSON.parse(row.state) : row.state,
+      created_at: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
+      updated_at: row.updated_at instanceof Date ? row.updated_at.toISOString() : row.updated_at,
+    }));
+  }
+
+  // One-time seamless import of legacy global filters for env admin or anonymous mode
+  if (ownerKey.startsWith('env:') || ownerKey === 'anon') {
+    const legacyRes = await db.query('SELECT value FROM settings WHERE key = $1', [SAVED_FILTERS_KEY]);
+    const raw = legacyRes.rows[0]?.value;
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          for (const item of parsed) {
+            if (!item?.id || !item?.name || !item?.state) continue;
+            await db.query(
+              `INSERT INTO user_saved_filters (id, owner_key, name, state, created_at, updated_at)
+               VALUES ($1, $2, $3, $4, $5::timestamptz, $6::timestamptz)
+               ON CONFLICT (id) DO NOTHING`,
+              [
+                `${item.id}_${nanoid(4)}`,
+                ownerKey,
+                String(item.name).slice(0, 80),
+                JSON.stringify(item.state),
+                item.created_at || new Date().toISOString(),
+                item.updated_at || new Date().toISOString(),
+              ],
+            );
+          }
+          // Return freshly imported rows
+          const migrated = await db.query(
+            `SELECT id, name, state, created_at, updated_at
+             FROM user_saved_filters
+             WHERE owner_key = $1
+             ORDER BY updated_at DESC`,
+            [ownerKey],
+          );
+          return migrated.rows.map((row: any) => ({
+            id: row.id,
+            name: row.name,
+            state: typeof row.state === 'string' ? JSON.parse(row.state) : row.state,
+            created_at: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
+            updated_at: row.updated_at instanceof Date ? row.updated_at.toISOString() : row.updated_at,
+          }));
+        }
+      } catch {
+        // Ignore malformed legacy payload
+      }
+    }
+  }
+
+  return [];
 }
 
 const partialDeliverySettingsSchema = deliverySettingsBaseSchema.partial();
@@ -168,9 +212,10 @@ export const settingsRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
-  // Saved Event Log filters (stored in PostgreSQL settings table — shared across devices)
-  fastify.get('/saved-filters', async () => {
-    const filters = await readSavedFilters(db);
+  // Per-user saved Event Log filters (stored in PostgreSQL user_saved_filters table)
+  fastify.get('/saved-filters', async (request) => {
+    const ownerKey = request.authUser?.owner_key ?? 'anon';
+    const filters = await readSavedFilters(db, ownerKey);
     return { filters };
   });
 
@@ -183,42 +228,53 @@ export const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(400).send({ error: message });
     }
 
-    const existing = await readSavedFilters(db);
-    const now = new Date().toISOString();
+    const ownerKey = request.authUser?.owner_key ?? 'anon';
+    const existing = await readSavedFilters(db, ownerKey);
     const { id, name, state } = parsed.data;
 
-    let saved: SavedEventFilter;
-    let next: SavedEventFilter[];
-
-    const matchIdx = existing.findIndex(
+    const match = existing.find(
       (f) => (id && f.id === id) || f.name.toLowerCase() === name.toLowerCase(),
     );
-    if (matchIdx >= 0) {
-      saved = { ...existing[matchIdx], name, state, updated_at: now };
-      next = [...existing];
-      next[matchIdx] = saved;
+
+    let savedId: string;
+    if (match) {
+      savedId = match.id;
+      await db.query(
+        `UPDATE user_saved_filters
+         SET name = $1, state = $2, updated_at = NOW()
+         WHERE id = $3 AND owner_key = $4`,
+        [name, JSON.stringify(state), savedId, ownerKey],
+      );
     } else {
       if (existing.length >= MAX_SAVED_FILTERS) {
         return reply
           .status(400)
           .send({ error: `Maximum of ${MAX_SAVED_FILTERS} saved filters reached. Delete an old filter first.` });
       }
-      saved = { id: id || `flt_${nanoid(10)}`, name, state, created_at: now, updated_at: now };
-      next = [saved, ...existing];
+      savedId = id || `flt_${nanoid(10)}`;
+      await db.query(
+        `INSERT INTO user_saved_filters (id, owner_key, name, state)
+         VALUES ($1, $2, $3, $4)`,
+        [savedId, ownerKey, name, JSON.stringify(state)],
+      );
     }
 
-    await writeSavedFilters(db, next);
-    return reply.status(matchIdx >= 0 ? 200 : 201).send({ filter: saved, filters: next });
+    const next = await readSavedFilters(db, ownerKey);
+    const saved = next.find((f) => f.id === savedId);
+    return reply.status(match ? 200 : 201).send({ filter: saved, filters: next });
   });
 
   fastify.delete('/saved-filters/:id', async (request, reply) => {
     const { id } = request.params as { id: string };
-    const existing = await readSavedFilters(db);
-    const next = existing.filter((f) => f.id !== id);
-    if (next.length === existing.length) {
+    const ownerKey = request.authUser?.owner_key ?? 'anon';
+    const res = await db.query(
+      'DELETE FROM user_saved_filters WHERE id = $1 AND owner_key = $2 RETURNING id',
+      [id, ownerKey],
+    );
+    if ((res.rowCount ?? 0) === 0) {
       return reply.status(404).send({ error: 'Saved filter not found.' });
     }
-    await writeSavedFilters(db, next);
+    const next = await readSavedFilters(db, ownerKey);
     return { success: true, filters: next };
   });
 };

@@ -161,6 +161,45 @@ CREATE TABLE IF NOT EXISTS source_auth_tokens (
 
 CREATE INDEX IF NOT EXISTS idx_source_auth_tokens_token ON source_auth_tokens(token_id);
 
+-- Local database-backed users (roles: view | admin)
+-- Env-defined HOOKDASH_USERNAME/HOOKDASH_PASSWORD acts as super-admin and is the only principal allowed to manage users.
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  username TEXT NOT NULL UNIQUE,
+  display_name TEXT,
+  password_hash TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'view' CHECK (role IN ('view', 'admin')),
+  active SMALLINT NOT NULL DEFAULT 1,
+  must_change_password SMALLINT NOT NULL DEFAULT 0,
+  last_login_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Opaque server-side user sessions (only SHA-256 hash of cookie token is stored)
+CREATE TABLE IF NOT EXISTS user_sessions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_user_sessions_expires ON user_sessions(expires_at);
+
+-- Per-user saved Event Log filters (owner_key is 'user:<id>', 'env:<username>', or 'anon')
+CREATE TABLE IF NOT EXISTS user_saved_filters (
+  id TEXT PRIMARY KEY,
+  owner_key TEXT NOT NULL,
+  name TEXT NOT NULL,
+  state TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_saved_filters_owner ON user_saved_filters(owner_key, updated_at DESC);
+
 -- Schema version tracking
 CREATE TABLE IF NOT EXISTS schema_version (
   version INTEGER PRIMARY KEY,
@@ -168,4 +207,4 @@ CREATE TABLE IF NOT EXISTS schema_version (
 );
 `;
 
-export const CURRENT_SCHEMA_VERSION = 6;
+export const CURRENT_SCHEMA_VERSION = 7;

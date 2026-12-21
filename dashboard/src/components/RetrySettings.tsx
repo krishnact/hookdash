@@ -3,6 +3,8 @@ import { api } from '../api/client.ts';
 import { RetentionSettings } from './RetentionSettings.tsx';
 import { BackupSettings } from './BackupSettings.tsx';
 import { AboutSettings } from './AboutSettings.tsx';
+import { AccountSettings, type AuthUserInfo } from './AccountSettings.tsx';
+import { UserManagement } from './UserManagement.tsx';
 import { HelpTooltip } from './HelpTooltip.tsx';
 import { XIcon } from './Icons.tsx';
 
@@ -27,7 +29,7 @@ interface SettingsStateResponse {
   updated_at: string | null;
 }
 
-type SettingsTab = 'retry' | 'worker' | 'retention' | 'backup' | 'about';
+type SettingsTab = 'retry' | 'worker' | 'retention' | 'backup' | 'account' | 'users' | 'about';
 
 function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return '—';
@@ -43,9 +45,18 @@ function formatDuration(ms: number): string {
 interface RetrySettingsProps {
   activeTab?: SettingsTab;
   onTabChange?: (tab: SettingsTab) => void;
+  currentUser?: AuthUserInfo | null;
+  authEnabled?: boolean;
+  onPasswordChanged?: () => void;
 }
 
-export function RetrySettings({ activeTab: controlledTab, onTabChange }: RetrySettingsProps = {}) {
+export function RetrySettings({
+  activeTab: controlledTab,
+  onTabChange,
+  currentUser,
+  authEnabled,
+  onPasswordChanged,
+}: RetrySettingsProps = {}) {
   const [internalTab, setInternalTab] = useState<SettingsTab>('retry');
   const activeTab = controlledTab ?? internalTab;
   const setActiveTab = (tab: SettingsTab) => {
@@ -171,6 +182,8 @@ export function RetrySettings({ activeTab: controlledTab, onTabChange }: RetrySe
     { id: 'worker', label: 'Worker & Circuit' },
     { id: 'retention', label: 'Data Retention' },
     { id: 'backup', label: 'Backup & Restore' },
+    ...(authEnabled ? [{ id: 'account' as SettingsTab, label: 'Account' }] : []),
+    ...(currentUser?.is_env_admin ? [{ id: 'users' as SettingsTab, label: 'Users' }] : []),
     { id: 'about', label: 'About' },
   ];
 
@@ -236,7 +249,7 @@ export function RetrySettings({ activeTab: controlledTab, onTabChange }: RetrySe
         </span>
       </div>
 
-      {feedback && activeTab !== 'retention' && activeTab !== 'backup' && activeTab !== 'about' && (
+      {feedback && !['retention', 'backup', 'account', 'users', 'about'].includes(activeTab) && (
         <div className={`banner ${feedback.type === 'success' ? 'banner-success' : 'banner-error'}`}>
           <span>{feedback.message}</span>
           <button type="button" className="banner-close" onClick={() => setFeedback(null)} aria-label="Dismiss">
@@ -627,7 +640,20 @@ export function RetrySettings({ activeTab: controlledTab, onTabChange }: RetrySe
       {/* TAB 4: Backup & Restore */}
       {activeTab === 'backup' && <BackupSettings />}
 
-      {/* TAB 5: About */}
+      {/* TAB 5: Account & Password */}
+      {activeTab === 'account' && (
+        <AccountSettings user={currentUser ?? null} onPasswordChanged={onPasswordChanged} />
+      )}
+
+      {/* TAB 6: Local Users (env admin only) */}
+      {activeTab === 'users' && currentUser?.is_env_admin && <UserManagement />}
+      {activeTab === 'users' && !currentUser?.is_env_admin && (
+        <div className="banner banner-error">
+          <span>Only the env-defined admin (<code className="mono">HOOKDASH_USERNAME</code>) can manage users.</span>
+        </div>
+      )}
+
+      {/* TAB 7: About */}
       {activeTab === 'about' && <AboutSettings />}
     </div>
   );

@@ -15,7 +15,9 @@ import { CronJobs } from './components/CronJobs.tsx';
 import { Diagnostics } from './components/Diagnostics.tsx';
 import { RetrySettings } from './components/RetrySettings.tsx';
 import { Analytics } from './components/Analytics.tsx';
-import { api, connectSSE } from './api/client.ts';
+import { LoginPage } from './components/LoginPage.tsx';
+import type { AuthUserInfo } from './components/AccountSettings.tsx';
+import { api, connectSSE, setUnauthorizedHandler } from './api/client.ts';
 import {
   buildPath,
   parseLocation,
@@ -74,6 +76,10 @@ export default function App() {
   const [currentPage, setCurrentPage] = useState<PageId>(initialRoute.page);
   const [selectedEventId, setSelectedEventId] = useState<string | null>(initialRoute.eventId);
   const [subTab, setSubTab] = useState<string | null>(initialRoute.subTab);
+
+  const [authChecked, setAuthChecked] = useState(false);
+  const [authEnabled, setAuthEnabled] = useState(false);
+  const [currentUser, setCurrentUser] = useState<AuthUserInfo | null>(null);
 
   const [sseConnected, setSseConnected] = useState(false);
   const [updatesPaused, setUpdatesPaused] = useState<boolean>(() => {
@@ -147,16 +153,41 @@ export default function App() {
     [],
   );
 
+  const checkAuth = useCallback(async () => {
+    try {
+      const me = await api.getAuthMe();
+      setAuthEnabled(Boolean(me?.auth_enabled));
+      setCurrentUser(me?.authenticated ? (me.user ?? null) : null);
+    } catch {
+      setCurrentUser(null);
+    } finally {
+      setAuthChecked(true);
+    }
+  }, []);
+
   useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setCurrentUser(null);
+      setAuthEnabled(true);
+    });
+    void checkAuth();
+    return () => setUnauthorizedHandler(null);
+  }, [checkAuth]);
+
+  const isAuthenticated = authChecked && (!authEnabled || Boolean(currentUser));
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
     loadSharedData();
-  }, [loadSharedData]);
+  }, [isAuthenticated, loadSharedData]);
 
   useEffect(() => {
+    if (!isAuthenticated) return;
     loadEvents(page, filters);
-  }, [page, filters, loadEvents]);
+  }, [isAuthenticated, page, filters, loadEvents]);
 
   useEffect(() => {
-    if (updatesPaused) {
+    if (!isAuthenticated || updatesPaused) {
       setSseConnected(false);
       return;
     }
@@ -215,7 +246,7 @@ export default function App() {
       disconnect();
       setSseConnected(false);
     };
-  }, [updatesPaused, loadSharedData, loadEvents]);
+  }, [isAuthenticated, updatesPaused, loadSharedData, loadEvents]);
 
   const handleTogglePause = () => {
     setUpdatesPaused((prev) => {
@@ -300,6 +331,61 @@ export default function App() {
     navigate({ page: 'retry', subTab: tab });
   };
 
+  const handleLoginSuccess = (user: AuthUserInfo) => {
+    setCurrentUser(user);
+    setAuthEnabled(true);
+    setEventFilterState(DEFAULT_EVENT_FILTER_STATE);
+    setFilters({
+      search: '',
+      source: '',
+      endpoint_id: '',
+      status: '',
+      event_type: '',
+      from: '',
+      to: '',
+      payload_filter: '',
+    });
+    setPage(1);
+    if (user.must_change_password) {
+      navigate({ page: 'retry', subTab: 'account' }, true);
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await api.logout();
+    } catch {
+      // Clear local state regardless
+    }
+    setCurrentUser(null);
+    setEvents([]);
+    setTotalEvents(0);
+    setEventFilterState(DEFAULT_EVENT_FILTER_STATE);
+    setFilters({
+      search: '',
+      source: '',
+      endpoint_id: '',
+      status: '',
+      event_type: '',
+      from: '',
+      to: '',
+      payload_filter: '',
+    });
+    setPage(1);
+  };
+
+  if (!authChecked) {
+    return (
+      <div style={{ minHeight: '100dvh', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>
+        Loading hookdash...
+      </div>
+    );
+  }
+
+  if (authEnabled && !currentUser) {
+    return <LoginPage onSuccess={handleLoginSuccess} />;
+  }
+
   const activeKey = selectedEventId ? 'event-detail' : currentPage;
   const meta = PAGE_META[activeKey] ?? PAGE_META.events;
 
@@ -307,6 +393,10 @@ export default function App() {
     <Layout
       currentPage={selectedEventId ? 'events' : currentPage}
       onNavigate={handleNavigate}
+      onOpenAccount={() => navigate({ page: 'retry', subTab: 'account' })}
+      onLogout={handleLogout}
+      currentUser={currentUser}
+      authEnabled={authEnabled}
       sseConnected={sseConnected}
       updatesPaused={updatesPaused}
       onTogglePause={handleTogglePause}
@@ -372,6 +462,9 @@ export default function App() {
         <RetrySettings
           activeTab={(subTab as SettingsTab) || 'retry'}
           onTabChange={handleSettingsTabChange}
+          currentUser={currentUser}
+          authEnabled={authEnabled}
+          onPasswordChanged={checkAuth}
         />
       )}
 

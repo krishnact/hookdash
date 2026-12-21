@@ -1,6 +1,6 @@
 export function connectSSE(onMessage: (event: string, data: any) => void): () => void {
   const url = (import.meta as any).env.DEV ? 'http://localhost:9090/api/stream' : '/api/stream';
-  const eventSource = new EventSource(url);
+  const eventSource = new EventSource(url, { withCredentials: true });
 
   eventSource.addEventListener('connected', (e: MessageEvent) => {
     onMessage('connected', JSON.parse(e.data));
@@ -27,6 +27,11 @@ export function connectSSE(onMessage: (event: string, data: any) => void): () =>
   };
 }
 
+let unauthorizedHandler: (() => void) | null = null;
+export function setUnauthorizedHandler(fn: (() => void) | null): void {
+  unauthorizedHandler = fn;
+}
+
 async function request(path: string, options: RequestInit = {}) {
   const prefix = (import.meta as any).env.DEV ? 'http://localhost:9090' : '';
   const isWriteMethod = options.method === 'POST' || options.method === 'PUT';
@@ -40,11 +45,16 @@ async function request(path: string, options: RequestInit = {}) {
   const response = await fetch(`${prefix}${path}`, {
     ...options,
     body,
+    credentials: 'same-origin',
     headers: {
       ...headers,
       ...options.headers,
     },
   });
+
+  if (response.status === 401 && !path.startsWith('/api/auth/')) {
+    unauthorizedHandler?.();
+  }
 
   if (!response.ok) {
     const err = await response.json().catch(() => ({ error: 'Unknown API error' }));
@@ -240,4 +250,42 @@ export const api = {
   getSourceStatsDetail: (id: string) => request(`/api/stats/sources/${id}`),
   getEndpointStatsDetail: (id: string) => request(`/api/stats/endpoints/${id}`),
   getHealth: () => request('/api/health'),
+
+  // Auth & Local Users
+  getAuthMe: () => request('/api/auth/me'),
+  login: (username: string, password: string) =>
+    request('/api/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) }),
+  logout: () => request('/api/auth/logout', { method: 'POST' }),
+  changePassword: (current_password: string, new_password: string) =>
+    request('/api/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ current_password, new_password }),
+    }),
+  getUsers: () => request('/api/users'),
+  createUser: (data: {
+    username: string;
+    display_name?: string | null;
+    password: string;
+    role: 'view' | 'admin';
+    must_change_password?: boolean;
+  }) => request('/api/users', { method: 'POST', body: JSON.stringify(data) }),
+  updateUser: (
+    id: string,
+    data: {
+      display_name?: string | null;
+      role?: 'view' | 'admin';
+      active?: boolean;
+      must_change_password?: boolean;
+    },
+  ) => request(`/api/users/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(data) }),
+  resetUserPassword: (
+    id: string,
+    data: { new_password: string; must_change_password?: boolean },
+  ) =>
+    request(`/api/users/${encodeURIComponent(id)}/reset-password`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  deleteUser: (id: string) =>
+    request(`/api/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };

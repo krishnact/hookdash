@@ -11,9 +11,13 @@ import { authTokenRoutes } from './auth-tokens.js';
 import { backupRoutes } from './backup.js';
 import { systemRoutes, evaluateReadiness } from './system.js';
 import { sseRoutes } from './sse.js';
+import { authRoutes } from './auth.js';
+import { userRoutes } from './users.js';
 
 export const apiRoutes: FastifyPluginAsync = async (fastify) => {
   // Register sub-routes
+  await fastify.register(authRoutes, { prefix: '/auth' });
+  await fastify.register(userRoutes, { prefix: '/users' });
   await fastify.register(eventRoutes, { prefix: '/events' });
   await fastify.register(sourceRoutes, { prefix: '/sources' });
   await fastify.register(endpointRoutes, { prefix: '/endpoints' });

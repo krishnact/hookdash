@@ -13,9 +13,15 @@ import {
   SettingsIcon,
 } from './Icons.tsx';
 
+import type { AuthUserInfo } from './AccountSettings.tsx';
+
 interface LayoutProps {
   currentPage: string;
   onNavigate: (page: string) => void;
+  onOpenAccount?: () => void;
+  onLogout?: () => void;
+  currentUser?: AuthUserInfo | null;
+  authEnabled?: boolean;
   sseConnected: boolean;
   updatesPaused: boolean;
   onTogglePause: () => void;
@@ -71,6 +77,10 @@ const NAV_GROUPS = [
 export function Layout({
   currentPage,
   onNavigate,
+  onOpenAccount,
+  onLogout,
+  currentUser,
+  authEnabled,
   sseConnected,
   updatesPaused,
   onTogglePause,
@@ -182,6 +192,52 @@ export function Layout({
               Refresh
             </button>
           </div>
+          {authEnabled && currentUser && (
+            <div
+              style={{
+                borderTop: '1px solid var(--border-color)',
+                paddingTop: '10px',
+                marginTop: '4px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '6px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                <button
+                  type="button"
+                  onClick={onOpenAccount}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: 'var(--text-primary)',
+                    padding: 0,
+                    cursor: 'pointer',
+                    fontSize: '12px',
+                    fontWeight: 500,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    textAlign: 'left',
+                  }}
+                  title="Open Account Settings"
+                >
+                  {currentUser.display_name || currentUser.username}
+                </button>
+                <span className={`badge ${currentUser.role === 'admin' ? 'badge-accent' : 'badge-neutral'}`} style={{ fontSize: '10px', padding: '0 6px' }}>
+                  {currentUser.is_env_admin ? 'env admin' : currentUser.role}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs"
+                style={{ width: '100%', justifyContent: 'center' }}
+                onClick={onLogout}
+              >
+                Sign out
+              </button>
+            </div>
+          )}
         </div>
       </aside>
 
@@ -220,6 +276,23 @@ export function Layout({
         </header>
 
         <main className="page-content">
+          {currentUser?.must_change_password && (
+            <div className="banner banner-warning">
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                <AlertTriangleIcon size={15} />
+                <span>
+                  <strong>Password change required:</strong> Please update your temporary password.
+                </span>
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-xs"
+                onClick={onOpenAccount}
+              >
+                Change Password
+              </button>
+            </div>
+          )}
           {sysMode === 'draining' && currentPage !== 'diagnostics' && (
             <div className="banner banner-error">
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>

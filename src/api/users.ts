@@ -1,0 +1,206 @@
+import type { FastifyPluginAsync } from 'fastify';
+import { nanoid } from 'nanoid';
+import { z } from 'zod';
+import {
+  hashPassword,
+  invalidateUserCountCache,
+  normalizeUsername,
+  revokeAllUserSessions,
+  USERNAME_REGEX,
+  validatePassword,
+} from '../auth.js';
+
+const createUserSchema = z.object({
+  username: z.string().min(3).max(40),
+  display_name: z.string().trim().max(80).optional().nullable(),
+  password: z.string().min(8).max(128),
+  role: z.enum(['view', 'admin']).default('view'),
+  must_change_password: z.boolean().optional(),
+});
+
+const updateUserSchema = z.object({
+  display_name: z.string().trim().max(80).optional().nullable(),
+  role: z.enum(['view', 'admin']).optional(),
+  active: z.boolean().optional(),
+  must_change_password: z.boolean().optional(),
+});
+
+const resetPasswordSchema = z.object({
+  new_password: z.string().min(8).max(128),
+  must_change_password: z.boolean().optional(),
+});
+
+function serializeUser(row: any) {
+  return {
+    id: row.id,
+    username: row.username,
+    display_name: row.display_name ?? null,
+    role: row.role === 'admin' ? 'admin' : 'view',
+    active: Number(row.active) === 1,
+    must_change_password: Number(row.must_change_password) === 1,
+    last_login_at: row.last_login_at instanceof Date ? row.last_login_at.toISOString() : row.last_login_at ?? null,
+    created_at: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
+    updated_at: row.updated_at instanceof Date ? row.updated_at.toISOString() : row.updated_at,
+  };
+}
+
+/**
+ * Local database user management routes.
+ * Strictly restricted to the env-defined super-admin by the auth hook in src/auth.ts.
+ */
+export const userRoutes: FastifyPluginAsync = async (fastify) => {
+  const { db } = fastify;
+
+  // Double-check env admin requirement directly inside plugin
+  fastify.addHook('onRequest', async (request, reply) => {
+    if (!request.authUser?.is_env_admin) {
+      return reply.status(403).send({ error: 'Only the env-defined admin can manage users.' });
+    }
+  });
+
+  // GET /api/users
+  fastify.get('/', async () => {
+    const res = await db.query(
+      `SELECT id, username, display_name, role, active, must_change_password, last_login_at, created_at, updated_at
+       FROM users
+       ORDER BY created_at DESC`,
+    );
+    return { users: res.rows.map(serializeUser) };
+  });
+
+  // POST /api/users
+  fastify.post('/', async (request, reply) => {
+    const parsed = createUserSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply.status(400).send({ error: parsed.error.errors.map((e) => e.message).join('; ') });
+    }
+
+    const username = normalizeUsername(parsed.data.username);
+    if (!USERNAME_REGEX.test(username)) {
+      return reply.status(400).send({
+        error: 'Username must be 3-40 chars (lowercase letters, numbers, dot, hyphen, underscore; starting with letter/number).',
+      });
+    }
+
+    const envUsername = (process.env.HOOKDASH_USERNAME ?? '').trim().toLowerCase();
+    if (envUsername && username === envUsername) {
+      return reply.status(409).send({
+        error: 'Username conflicts with the env-defined admin HOOKDASH_USERNAME.',
+      });
+    }
+
+    const pwdErr = validatePassword(parsed.data.password);
+    if (pwdErr) {
+      return reply.status(400).send({ error: pwdErr });
+    }
+
+    const passwordHash = await hashPassword(parsed.data.password);
+    const id = `usr_${nanoid(12)}`;
+
+    try {
+      const res = await db.query(
+        `INSERT INTO users (id, username, display_name, password_hash, role, active, must_change_password)
+         VALUES ($1, $2, $3, $4, $5, 1, $6)
+         RETURNING id, username, display_name, role, active, must_change_password, last_login_at, created_at, updated_at`,
+        [
+          id,
+          username,
+          parsed.data.display_name || null,
+          passwordHash,
+          parsed.data.role,
+          parsed.data.must_change_password ? 1 : 0,
+        ],
+      );
+      invalidateUserCountCache();
+      return reply.status(201).send({ user: serializeUser(res.rows[0]) });
+    } catch (err: any) {
+      if (err?.code === '23505') {
+        return reply.status(409).send({ error: `Username "${username}" already exists.` });
+      }
+      throw err;
+    }
+  });
+
+  // PUT /api/users/:id
+  fastify.put('/:id', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const parsed = updateUserSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply.status(400).send({ error: parsed.error.errors.map((e) => e.message).join('; ') });
+    }
+
+    const existing = await db.query('SELECT * FROM users WHERE id = $1', [id]);
+    const current = existing.rows[0];
+    if (!current) {
+      return reply.status(404).send({ error: 'User not found.' });
+    }
+
+    const displayName =
+      parsed.data.display_name !== undefined ? parsed.data.display_name || null : current.display_name;
+    const role = parsed.data.role ?? current.role;
+    const active = parsed.data.active !== undefined ? (parsed.data.active ? 1 : 0) : current.active;
+    const mustChange =
+      parsed.data.must_change_password !== undefined
+        ? parsed.data.must_change_password
+          ? 1
+          : 0
+        : current.must_change_password;
+
+    const res = await db.query(
+      `UPDATE users
+       SET display_name = $1, role = $2, active = $3, must_change_password = $4, updated_at = NOW()
+       WHERE id = $5
+       RETURNING id, username, display_name, role, active, must_change_password, last_login_at, created_at, updated_at`,
+      [displayName, role, active, mustChange, id],
+    );
+
+    if (active === 0) {
+      await revokeAllUserSessions(db, id);
+    }
+
+    return { user: serializeUser(res.rows[0]) };
+  });
+
+  // POST /api/users/:id/reset-password
+  fastify.post('/:id/reset-password', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const parsed = resetPasswordSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply.status(400).send({ error: parsed.error.errors.map((e) => e.message).join('; ') });
+    }
+
+    const pwdErr = validatePassword(parsed.data.new_password);
+    if (pwdErr) {
+      return reply.status(400).send({ error: pwdErr });
+    }
+
+    const nextHash = await hashPassword(parsed.data.new_password);
+    const mustChange = parsed.data.must_change_password === true ? 1 : 0;
+
+    const res = await db.query(
+      `UPDATE users
+       SET password_hash = $1, must_change_password = $2, active = 1, updated_at = NOW()
+       WHERE id = $3
+       RETURNING id`,
+      [nextHash, mustChange, id],
+    );
+    if ((res.rowCount ?? 0) === 0) {
+      return reply.status(404).send({ error: 'User not found.' });
+    }
+
+    await revokeAllUserSessions(db, id);
+    return { ok: true };
+  });
+
+  // DELETE /api/users/:id
+  fastify.delete('/:id', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const res = await db.query('DELETE FROM users WHERE id = $1 RETURNING id', [id]);
+    if ((res.rowCount ?? 0) === 0) {
+      return reply.status(404).send({ error: 'User not found.' });
+    }
+    await db.query('DELETE FROM user_saved_filters WHERE owner_key = $1', [`user:${id}`]);
+    invalidateUserCountCache();
+    return { ok: true };
+  });
+};
