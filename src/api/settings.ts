@@ -24,7 +24,6 @@ import {
 } from '../runtime-limits.js';
 import { PAYLOAD_FILTER_OPS } from '../delivery/payload-filter.js';
 
-const SAVED_FILTERS_KEY = 'saved_event_filters';
 const MAX_SAVED_FILTERS = 50;
 
 const savedPayloadRuleSchema = z.object({
@@ -75,63 +74,13 @@ async function readSavedFilters(
      ORDER BY updated_at DESC`,
     [ownerKey],
   );
-  if (res.rows.length > 0) {
-    return res.rows.map((row: any) => ({
-      id: row.id,
-      name: row.name,
-      state: typeof row.state === 'string' ? JSON.parse(row.state) : row.state,
-      created_at: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
-      updated_at: row.updated_at instanceof Date ? row.updated_at.toISOString() : row.updated_at,
-    }));
-  }
-
-  // One-time seamless import of legacy global filters for env admin or anonymous mode
-  if (ownerKey.startsWith('env:') || ownerKey === 'anon') {
-    const legacyRes = await db.query('SELECT value FROM settings WHERE key = $1', [SAVED_FILTERS_KEY]);
-    const raw = legacyRes.rows[0]?.value;
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          for (const item of parsed) {
-            if (!item?.id || !item?.name || !item?.state) continue;
-            await db.query(
-              `INSERT INTO user_saved_filters (id, owner_key, name, state, created_at, updated_at)
-               VALUES ($1, $2, $3, $4, $5::timestamptz, $6::timestamptz)
-               ON CONFLICT (id) DO NOTHING`,
-              [
-                `${item.id}_${nanoid(4)}`,
-                ownerKey,
-                String(item.name).slice(0, 80),
-                JSON.stringify(item.state),
-                item.created_at || new Date().toISOString(),
-                item.updated_at || new Date().toISOString(),
-              ],
-            );
-          }
-          // Return freshly imported rows
-          const migrated = await db.query(
-            `SELECT id, name, state, created_at, updated_at
-             FROM user_saved_filters
-             WHERE owner_key = $1
-             ORDER BY updated_at DESC`,
-            [ownerKey],
-          );
-          return migrated.rows.map((row: any) => ({
-            id: row.id,
-            name: row.name,
-            state: typeof row.state === 'string' ? JSON.parse(row.state) : row.state,
-            created_at: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
-            updated_at: row.updated_at instanceof Date ? row.updated_at.toISOString() : row.updated_at,
-          }));
-        }
-      } catch {
-        // Ignore malformed legacy payload
-      }
-    }
-  }
-
-  return [];
+  return res.rows.map((row: any) => ({
+    id: row.id,
+    name: row.name,
+    state: typeof row.state === 'string' ? JSON.parse(row.state) : row.state,
+    created_at: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
+    updated_at: row.updated_at instanceof Date ? row.updated_at.toISOString() : row.updated_at,
+  }));
 }
 
 const partialDeliverySettingsSchema = deliverySettingsBaseSchema.partial();

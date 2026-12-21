@@ -94,76 +94,14 @@ export async function initDatabase(config?: HookRelayConfig): Promise<Pool> {
 }
 
 /**
- * Apply schema DDL and run incremental migrations.
+ * Apply the baseline PostgreSQL schema idempotently and record the schema version.
  */
 async function applySchema(pgPool: Pool): Promise<void> {
   await pgPool.query(SCHEMA_SQL);
-
-  const res = await pgPool.query<{ version: number }>(
-    'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1',
+  await pgPool.query(
+    'INSERT INTO schema_version (version) VALUES ($1) ON CONFLICT (version) DO NOTHING',
+    [CURRENT_SCHEMA_VERSION],
   );
-  const currentVersion = res.rows[0]?.version ?? 0;
-
-  if (currentVersion < CURRENT_SCHEMA_VERSION) {
-    await runMigrations(pgPool, currentVersion, CURRENT_SCHEMA_VERSION);
-    await pgPool.query(
-      'INSERT INTO schema_version (version) VALUES ($1) ON CONFLICT (version) DO NOTHING',
-      [CURRENT_SCHEMA_VERSION],
-    );
-  }
-}
-
-async function runMigrations(
-  pgPool: Pool,
-  _fromVersion: number,
-  _toVersion: number,
-): Promise<void> {
-  // v4: per-endpoint max_in_flight cap to isolate slow receivers
-  await pgPool.query('ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS max_in_flight INTEGER');
-  // v5: named source auth tokens (many-to-many with sources)
-  await pgPool.query(`
-    CREATE TABLE IF NOT EXISTS auth_tokens (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL UNIQUE,
-      token_hash TEXT NOT NULL UNIQUE,
-      token_prefix TEXT NOT NULL,
-      active SMALLINT NOT NULL DEFAULT 1,
-      expires_at TIMESTAMPTZ,
-      last_used_at TIMESTAMPTZ,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    );
-    CREATE TABLE IF NOT EXISTS source_auth_tokens (
-      source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
-      token_id TEXT NOT NULL REFERENCES auth_tokens(id) ON DELETE CASCADE,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      PRIMARY KEY (source_id, token_id)
-    );
-    CREATE INDEX IF NOT EXISTS idx_source_auth_tokens_token ON source_auth_tokens(token_id);
-  `);
-  // v6: per-endpoint queue drain policy (fifo | lifo | random)
-  await pgPool.query("ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS drain_policy TEXT NOT NULL DEFAULT 'fifo'");
-  // v9: artifact locking on sources & endpoints + rename 'view' role to 'operator'
-  await pgPool.query(`
-    ALTER TABLE sources ADD COLUMN IF NOT EXISTS locked SMALLINT NOT NULL DEFAULT 0;
-    ALTER TABLE sources ADD COLUMN IF NOT EXISTS unlocked_until TIMESTAMPTZ;
-    ALTER TABLE sources ADD COLUMN IF NOT EXISTS locked_by TEXT;
-    ALTER TABLE sources ADD COLUMN IF NOT EXISTS locked_at TIMESTAMPTZ;
-
-    ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS locked SMALLINT NOT NULL DEFAULT 0;
-    ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS unlocked_until TIMESTAMPTZ;
-    ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS locked_by TEXT;
-    ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS locked_at TIMESTAMPTZ;
-
-    ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
-    UPDATE users SET role = 'operator' WHERE role = 'view';
-    ALTER TABLE users ALTER COLUMN role SET DEFAULT 'operator';
-    ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('operator', 'admin'));
-
-    ALTER TABLE oidc_providers DROP CONSTRAINT IF EXISTS oidc_providers_default_role_check;
-    UPDATE oidc_providers SET default_role = 'operator' WHERE default_role = 'view';
-    ALTER TABLE oidc_providers ALTER COLUMN default_role SET DEFAULT 'operator';
-    ALTER TABLE oidc_providers ADD CONSTRAINT oidc_providers_default_role_check CHECK (default_role IN ('operator', 'admin'));
-  `);
 }
 
 /**

@@ -5,13 +5,6 @@ import { DeliveryWorker } from './delivery/worker.js';
 import { EndpointRateLimiter } from './delivery/rate-limiter.js';
 import { initRuntimeLimits, getLiveRuntimeLimits } from './runtime-limits.js';
 
-function parseEnvMs(name: string, fallback: number): number {
-  const raw = process.env[name];
-  if (!raw) return fallback;
-  const parsed = Number.parseInt(raw, 10);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
-}
-
 export async function runStandaloneWorker(options: {
   configPath?: string;
   dbUrl?: string;

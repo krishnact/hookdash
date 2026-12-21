@@ -7,13 +7,6 @@ import { runStandaloneWorker } from './worker-main.js';
 import { systemState } from './system-state.js';
 import { getLiveRuntimeLimits } from './runtime-limits.js';
 
-function parseEnvMs(name: string, fallback: number): number {
-  const raw = process.env[name];
-  if (!raw) return fallback;
-  const parsed = Number.parseInt(raw, 10);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
-}
-
 const program = new Command();
 
 program
