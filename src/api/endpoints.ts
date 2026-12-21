@@ -3,6 +3,18 @@ import { nanoid } from 'nanoid';
 import { getDeliverySettings } from '../delivery/settings.js';
 import { applyTransform, validateTransformScript } from '../delivery/transform.js';
 import { buildDeliveryContext, renderHeadersTemplate } from '../delivery/templates.js';
+import { appendQueryParamsToUrl, flattenObjectToQueryParams } from '../delivery/query-params.js';
+
+function parseHttpMethod(
+  raw: unknown,
+): { ok: true; value: 'POST' | 'GET' } | { ok: false; error: string } {
+  if (raw === undefined || raw === null || raw === '') return { ok: true, value: 'POST' };
+  const normalized = String(raw).trim().toUpperCase();
+  if (normalized === 'POST' || normalized === 'GET') {
+    return { ok: true, value: normalized };
+  }
+  return { ok: false, error: 'http_method must be POST or GET.' };
+}
 
 function parseRateLimit(
   rawCount: unknown,
@@ -85,6 +97,7 @@ function parseMaxInFlight(
 function serializeEndpoint(ep: any) {
   return {
     ...ep,
+    http_method: String(ep.http_method || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST',
     event_filter: ep.event_filter ? JSON.parse(ep.event_filter) : null,
     headers: ep.headers ? JSON.parse(ep.headers) : null,
     rate_limit_count: ep.rate_limit_count ?? null,
@@ -135,6 +148,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     );
     const endpoints = res.rows.map((ep: any) => ({
       url: ep.url,
+      http_method: String(ep.http_method || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST',
       source_name: ep.source_name ?? null,
       event_filter: ep.event_filter ? JSON.parse(ep.event_filter) : null,
       headers: ep.headers ? JSON.parse(ep.headers) : null,
@@ -215,6 +229,12 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         errors.push(`Item #${i + 1}: ${drainPolicy.error}`);
         continue;
       }
+      const httpMethod = parseHttpMethod(item.http_method);
+      if (!httpMethod.ok) {
+        skipped++;
+        errors.push(`Item #${i + 1}: ${httpMethod.error}`);
+        continue;
+      }
       const batch = parseBatchConfig(item.batch_size, item.batch_window_ms);
       if (!batch.ok) {
         skipped++;
@@ -270,12 +290,13 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       if (existing.rows[0]) {
         await db.query(
           `UPDATE endpoints
-           SET event_filter = $1, headers = $2, timeout_ms = $3, max_retries = $4,
-               rate_limit_count = $5, rate_limit_window_sec = $6, max_in_flight = $7,
-               drain_policy = $8, batch_size = $9, batch_window_ms = $10,
-               transform_script = $11, active = $12
-           WHERE id = $13`,
+           SET http_method = $1, event_filter = $2, headers = $3, timeout_ms = $4, max_retries = $5,
+               rate_limit_count = $6, rate_limit_window_sec = $7, max_in_flight = $8,
+               drain_policy = $9, batch_size = $10, batch_window_ms = $11,
+               transform_script = $12, active = $13
+           WHERE id = $14`,
           [
+            httpMethod.value,
             eventFilter,
             customHeaders,
             item.timeout_ms ?? defaults.default_timeout,
@@ -295,14 +316,15 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       } else {
         await db.query(
           `INSERT INTO endpoints (
-             id, workspace_id, url, source_id, event_filter, headers, timeout_ms, max_retries,
+             id, workspace_id, url, http_method, source_id, event_filter, headers, timeout_ms, max_retries,
              rate_limit_count, rate_limit_window_sec, max_in_flight, drain_policy,
              batch_size, batch_window_ms, transform_script, active
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
           [
             `ep_${nanoid(12)}`,
             ws.id,
             item.url.trim(),
+            httpMethod.value,
             resolvedSourceId,
             eventFilter,
             customHeaders,
@@ -416,6 +438,9 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     const drainPolicy = parseDrainPolicy(body.drain_policy);
     if (!drainPolicy.ok) return reply.status(400).send({ error: drainPolicy.error });
 
+    const httpMethod = parseHttpMethod(body.http_method);
+    if (!httpMethod.ok) return reply.status(400).send({ error: httpMethod.error });
+
     const batch = parseBatchConfig(body.batch_size, body.batch_window_ms);
     if (!batch.ok) return reply.status(400).send({ error: batch.error });
 
@@ -435,13 +460,14 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
 
     await db.query(
       `INSERT INTO endpoints (
-         id, workspace_id, url, source_id, event_filter, headers, timeout_ms, max_retries,
+         id, workspace_id, url, http_method, source_id, event_filter, headers, timeout_ms, max_retries,
          rate_limit_count, rate_limit_window_sec, max_in_flight, drain_policy, batch_size, batch_window_ms, transform_script, active
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
       [
         id,
         ws.id,
         body.url,
+        httpMethod.value,
         body.source_id || null,
         eventFilter,
         customHeaders,
@@ -531,6 +557,13 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     const nextUrl = body.url !== undefined ? body.url : existing.url;
+    let nextHttpMethod: 'POST' | 'GET' =
+      String(existing.http_method || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST';
+    if ('http_method' in body) {
+      const parsedMethod = parseHttpMethod(body.http_method);
+      if (!parsedMethod.ok) return reply.status(400).send({ error: parsedMethod.error });
+      nextHttpMethod = parsedMethod.value;
+    }
     const nextSourceId = 'source_id' in body ? (body.source_id || null) : existing.source_id;
     const nextEventFilter =
       'event_filter' in body ? (body.event_filter ? JSON.stringify(body.event_filter) : null) : existing.event_filter;
@@ -542,13 +575,13 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
 
     await db.query(
       `UPDATE endpoints
-       SET url = $1, source_id = $2, event_filter = $3, headers = $4,
-           timeout_ms = $5, max_retries = $6, rate_limit_count = $7,
-           rate_limit_window_sec = $8, max_in_flight = $9, drain_policy = $10, batch_size = $11, batch_window_ms = $12,
-           transform_script = $13, active = $14
-       WHERE id = $15`,
+       SET url = $1, http_method = $2, source_id = $3, event_filter = $4, headers = $5,
+           timeout_ms = $6, max_retries = $7, rate_limit_count = $8,
+           rate_limit_window_sec = $9, max_in_flight = $10, drain_policy = $11, batch_size = $12, batch_window_ms = $13,
+           transform_script = $14, active = $15
+       WHERE id = $16`,
       [
-        nextUrl, nextSourceId, nextEventFilter, nextHeaders,
+        nextUrl, nextHttpMethod, nextSourceId, nextEventFilter, nextHeaders,
         nextTimeout, nextMaxRetries, nextRateLimitCount,
         nextRateLimitWindow, nextMaxInFlight, nextDrainPolicy, nextBatchSize, nextBatchWindowMs,
         nextTransformScript, nextActive, id,
@@ -650,7 +683,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     if (!ws) return;
     const { id } = request.params as { id: string };
     const res = await db.query(
-      `SELECT e.id, e.url, e.source_id, e.drain_policy, e.batch_size, e.batch_window_ms, e.headers, e.timeout_ms,
+      `SELECT e.id, e.url, e.http_method, e.source_id, e.drain_policy, e.batch_size, e.batch_window_ms, e.headers, e.timeout_ms,
               s.name AS source_name, s.provider AS source_provider
        FROM endpoints e
        LEFT JOIN sources s ON s.id = e.source_id
@@ -662,6 +695,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(404).send({ error: 'Endpoint not found' });
     }
 
+    const httpMethod = String(ep.http_method || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST';
     const rawCustomHeaders = ep.headers ? JSON.parse(ep.headers) : {};
     const timeout = ep.timeout_ms || 30000;
 
@@ -673,7 +707,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     };
     const bodyStr = JSON.stringify(testPayload);
     const baseHeaders: Record<string, string> = {
-      'content-type': 'application/json',
+      ...(httpMethod === 'GET' ? {} : { 'content-type': 'application/json' }),
       'x-hookrelay-test': 'true',
     };
     const testCtx = buildDeliveryContext({
@@ -701,20 +735,32 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     };
 
     const escapeSingle = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
-    const curl = [
-      `curl -i -X POST ${escapeSingle(ep.url)}`,
-      ...Object.entries(requestHeaders).map(([k, v]) => `  -H ${escapeSingle(`${k}: ${v}`)}`),
-      `  -d ${escapeSingle(bodyStr)}`,
-    ].join(' \\\n');
+    let targetUrl: string = ep.url;
+    let curl: string;
+    if (httpMethod === 'GET') {
+      delete requestHeaders['content-type'];
+      delete requestHeaders['content-length'];
+      targetUrl = appendQueryParamsToUrl(ep.url, flattenObjectToQueryParams(testPayload));
+      curl = [
+        `curl -i -X GET ${escapeSingle(targetUrl)}`,
+        ...Object.entries(requestHeaders).map(([k, v]) => `  -H ${escapeSingle(`${k}: ${v}`)}`),
+      ].join(' \\\n');
+    } else {
+      curl = [
+        `curl -i -X POST ${escapeSingle(ep.url)}`,
+        ...Object.entries(requestHeaders).map(([k, v]) => `  -H ${escapeSingle(`${k}: ${v}`)}`),
+        `  -d ${escapeSingle(bodyStr)}`,
+      ].join(' \\\n');
+    }
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout);
 
     try {
-      const response = await fetch(ep.url, {
-        method: 'POST',
+      const response = await fetch(targetUrl, {
+        method: httpMethod,
         headers: requestHeaders,
-        body: bodyStr,
+        ...(httpMethod === 'GET' ? {} : { body: bodyStr }),
         signal: controller.signal,
       });
       const responseText = await response.text();

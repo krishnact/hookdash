@@ -21,6 +21,7 @@ export interface SourceItem {
   has_signing_secret: boolean;
   rate_limit_count: number | null;
   rate_limit_window_sec: number | null;
+  allow_get?: boolean;
   active: number;
   locked?: boolean;
   is_locked?: boolean;
@@ -130,6 +131,7 @@ export function SourceList({ onSourcesChange, isAdmin = true }: SourceListProps)
   const [clearSecret, setClearSecret] = useState(false);
   const [rateLimitCountStr, setRateLimitCountStr] = useState('');
   const [rateLimitWindowStr, setRateLimitWindowStr] = useState('');
+  const [allowGet, setAllowGet] = useState(false);
   const [active, setActive] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -162,6 +164,7 @@ export function SourceList({ onSourcesChange, isAdmin = true }: SourceListProps)
     setClearSecret(false);
     setRateLimitCountStr('');
     setRateLimitWindowStr('');
+    setAllowGet(false);
     setActive(true);
     setDrawerOpen(false);
   };
@@ -181,6 +184,7 @@ export function SourceList({ onSourcesChange, isAdmin = true }: SourceListProps)
     setClearSecret(false);
     setRateLimitCountStr(source.rate_limit_count ? String(source.rate_limit_count) : '');
     setRateLimitWindowStr(source.rate_limit_window_sec ? String(source.rate_limit_window_sec) : '');
+    setAllowGet(Boolean(source.allow_get));
     setActive(source.active === 1);
     setDrawerOpen(true);
     setFeedback(null);
@@ -249,12 +253,14 @@ export function SourceList({ onSourcesChange, isAdmin = true }: SourceListProps)
           signing_secret?: string | null;
           rate_limit_count: number | null;
           rate_limit_window_sec: number | null;
+          allow_get: boolean;
           active: boolean;
         } = {
           name: trimmedName,
           provider,
           rate_limit_count,
           rate_limit_window_sec,
+          allow_get: allowGet,
           active,
         };
 
@@ -280,6 +286,7 @@ export function SourceList({ onSourcesChange, isAdmin = true }: SourceListProps)
           signing_secret: signingSecret.length > 0 ? signingSecret : null,
           rate_limit_count,
           rate_limit_window_sec,
+          allow_get: allowGet,
           active,
         });
         resetForm();
@@ -829,6 +836,19 @@ export function SourceList({ onSourcesChange, isAdmin = true }: SourceListProps)
             </div>
             <span className="field-hint" style={{ marginTop: '-8px' }}>
               Ingestion cap per source (returns HTTP 429 with <code className="mono">Retry-After</code>). Leave blank for unlimited.
+            </span>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={allowGet}
+                onChange={(e) => setAllowGet(e.target.checked)}
+              />
+              Accept <code className="mono">GET</code> requests (construct JSON payload from query params)
+            </label>
+            <span className="field-hint" style={{ marginTop: '-8px' }}>
+              Example: <code className="mono">GET /webhook/{name || 'source'}?event=ping&amp;user.id=42</code> becomes{' '}
+              <code className="mono">{'{"event":"ping","user":{"id":"42"}}'}</code>.
             </span>
 
             <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: 'var(--text-secondary)', cursor: 'pointer' }}>

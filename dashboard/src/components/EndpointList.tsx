@@ -48,6 +48,7 @@ export function EndpointList({ sources, onNavigateToSources, isAdmin = true }: E
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingEndpoint, setEditingEndpoint] = useState<any | null>(null);
   const [url, setUrl] = useState('');
+  const [httpMethod, setHttpMethod] = useState<'POST' | 'GET'>('POST');
   const [sourceId, setSourceId] = useState('');
   const [eventFilterStr, setEventFilterStr] = useState('');
   const [headersStr, setHeadersStr] = useState('');
@@ -149,6 +150,7 @@ export function EndpointList({ sources, onNavigateToSources, isAdmin = true }: E
   const resetForm = (nextTimeout = defaultTimeout, nextMaxRetries = defaultMaxRetries) => {
     setEditingEndpoint(null);
     setUrl('');
+    setHttpMethod('POST');
     setSourceId('');
     setEventFilterStr('');
     setHeadersStr('');
@@ -173,6 +175,7 @@ export function EndpointList({ sources, onNavigateToSources, isAdmin = true }: E
   const startEdit = (ep: any) => {
     setEditingEndpoint(ep);
     setUrl(ep.url || '');
+    setHttpMethod(String(ep.http_method || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST');
     setSourceId(ep.source_id || '');
     setEventFilterStr(Array.isArray(ep.event_filter) ? ep.event_filter.join(', ') : '');
     setHeadersStr(ep.headers ? JSON.stringify(ep.headers, null, 2) : '');
@@ -272,6 +275,7 @@ export function EndpointList({ sources, onNavigateToSources, isAdmin = true }: E
 
     const payload = {
       url,
+      http_method: httpMethod,
       source_id: sourceId || null,
       event_filter,
       headers,
@@ -549,6 +553,13 @@ export function EndpointList({ sources, onNavigateToSources, isAdmin = true }: E
                             </button>
                           </div>
                           <div className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                            <span
+                              className={`badge mono ${String(ep.http_method || 'POST').toUpperCase() === 'GET' ? 'badge-accent' : 'badge-neutral'}`}
+                              style={{ fontSize: '10px', padding: '0px 6px' }}
+                              title="Outbound HTTP method"
+                            >
+                              {String(ep.http_method || 'POST').toUpperCase()}
+                            </span>
                             <span>{ep.timeout_ms}ms timeout · {ep.max_retries} retries</span>
                             <span
                               className="badge badge-neutral mono"
@@ -734,6 +745,23 @@ export function EndpointList({ sources, onNavigateToSources, isAdmin = true }: E
                 onChange={(e) => setUrl(e.target.value)}
                 required
               />
+            </div>
+
+            <div className="field">
+              <label className="field-label">HTTP Method</label>
+              <select
+                className="input"
+                value={httpMethod}
+                onChange={(e) => setHttpMethod(e.target.value === 'GET' ? 'GET' : 'POST')}
+              >
+                <option value="POST">POST (JSON request body)</option>
+                <option value="GET">GET (flatten payload into query params)</option>
+              </select>
+              {httpMethod === 'GET' && (
+                <span className="field-hint">
+                  Flattens JSON payload via dot-notation (e.g. <code className="mono">user.id=42&amp;tags.0=a</code>) and appends to URL. Transform scripts run before flattening. Max 500 params / 8 KB URL.
+                </span>
+              )}
             </div>
 
             <div className="field">

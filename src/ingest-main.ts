@@ -4,6 +4,7 @@ import { loadConfig } from './config/loader.js';
 import { initDatabase, closeDatabase } from './db/connection.js';
 import { EndpointRateLimiter } from './delivery/rate-limiter.js';
 import { normalizeHeaders } from './ingestion/parser.js';
+import { buildPayloadFromQuery } from './delivery/query-params.js';
 import { SegmentedWal } from './ingestion/wal.js';
 import { SourceTokenCache } from './ingestion/token-cache.js';
 import { initRuntimeLimits, getLiveRuntimeLimits } from './runtime-limits.js';
@@ -138,9 +139,16 @@ export async function runStandaloneIngest(options: {
       });
     }
 
-    const rawBody = (request as typeof request & { rawBody?: Buffer }).rawBody;
+    const rawBody =
+      request.method === 'GET'
+        ? Buffer.from(JSON.stringify(buildPayloadFromQuery(request.query as Record<string, unknown>)), 'utf8')
+        : (request as typeof request & { rawBody?: Buffer }).rawBody;
     if (!rawBody) {
       return reply.status(400).send({ error: 'Missing raw body.' });
+    }
+    if (request.method === 'GET') {
+      headers['x-hookrelay-http-method'] = 'GET';
+      if (!headers['content-type']) headers['content-type'] = 'application/json';
     }
 
     // Verified against in-memory/on-disk SHA-256 snapshot (works even during PG outages up to maxAgeMs)
@@ -192,7 +200,17 @@ export async function runStandaloneIngest(options: {
     async (request, reply) => handleWebhook(request, reply, request.params.workspace, request.params.source),
   );
 
+  app.get<{ Params: { workspace: string; source: string } }>(
+    '/webhook/:workspace/:source',
+    async (request, reply) => handleWebhook(request, reply, request.params.workspace, request.params.source),
+  );
+
   app.post<{ Params: { source: string } }>(
+    '/webhook/:source',
+    async (request, reply) => handleWebhook(request, reply, 'default', request.params.source),
+  );
+
+  app.get<{ Params: { source: string } }>(
     '/webhook/:source',
     async (request, reply) => handleWebhook(request, reply, 'default', request.params.source),
   );

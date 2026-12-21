@@ -803,6 +803,9 @@ export class WebhookSpool {
     if (!source) {
       return 'rejected';
     }
+    if (envelope.headers['x-hookrelay-http-method'] === 'GET' && Number(source.allow_get) !== 1) {
+      return 'rejected';
+    }
 
     if (source.rate_limit_count && source.rate_limit_window_sec && this.rateLimiter) {
       const rl = await this.rateLimiter.consume(

@@ -22,6 +22,7 @@ export interface Source {
   signing_secret: string | null;
   rate_limit_count: number | null;
   rate_limit_window_sec: number | null;
+  allow_get?: number; // 1 = accept GET query-param webhooks, 0 = POST only
   active: number; // 1 = active, 0 = disabled
   created_at: string;
 }
@@ -30,6 +31,7 @@ export interface Endpoint {
   id: string;
   workspace_id?: string;
   url: string;
+  http_method?: 'POST' | 'GET';
   source_id: string | null;
   event_filter: string | null;   // JSON array of glob patterns
   headers: string | null;         // JSON object of custom headers

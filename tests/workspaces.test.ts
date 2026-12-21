@@ -32,7 +32,9 @@ describe('Workspaces / Projects', () => {
   it('keeps both /webhook/:source and /webhook/:workspace/:source public', () => {
     expect(isPublicRoute('POST', '/webhook/:source')).toBe(true);
     expect(isPublicRoute('POST', '/webhook/:workspace/:source')).toBe(true);
-    expect(isPublicRoute('GET', '/webhook/:workspace/:source')).toBe(false);
+    expect(isPublicRoute('GET', '/webhook/:source')).toBe(true);
+    expect(isPublicRoute('GET', '/webhook/:workspace/:source')).toBe(true);
+    expect(isPublicRoute('DELETE', '/webhook/:workspace/:source')).toBe(false);
   });
 
   it('enforces optional operator workspace assignments while keeping admins unrestricted', () => {

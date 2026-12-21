@@ -353,6 +353,13 @@ Endpoint, cron, and playground custom headers are stored as **plain JSON in Post
 
 ---
 
+## GET Request Sources & Flattened GET Endpoints
+
+- **Incoming `GET` sources (`allow_get`):** Enable **Accept GET requests** on a source to accept `GET /webhook/:source` or `GET /webhook/:workspace/:source` requests. Query parameters are converted into a nested JSON payload (e.g. `?event=ping&user.id=42&tag=a&tag=b` → `{"event":"ping","user":{"id":"42"},"tag":["a","b"]}`) with prototype-polluting keys (`__proto__`, `constructor`, `prototype`) blocked. Sources default to `POST`-only; `GET` events for sources with `allow_get = false` are rejected during drain.
+- **Outgoing `GET` endpoints (`http_method: "GET"`):** Select **GET (flatten payload into query params)** on an endpoint to send flattened dot-notation query params (e.g. `?user.id=42&items.0.sku=PRO`) appended to the target URL while preserving any query params already on the URL. Transform scripts run **before** flattening. `content-type` and `content-length` headers are stripped. Limits: **500 params** and **8,192-character URL**. Avoid putting secrets or large payloads in `GET` query strings because proxies and web servers commonly log URLs.
+
+---
+
 ## Portable Data Folders & Backups
 
 `docker-compose.yml` uses **bind mounts** (no named Docker volumes) rooted at `${DATA_DIR:-./data}`:

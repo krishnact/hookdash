@@ -379,7 +379,7 @@ export function isPublicRoute(method: string, routeUrl: string | undefined): boo
   }
   if (
     (routeUrl === '/webhook/:source' || routeUrl === '/webhook/:workspace/:source') &&
-    method === 'POST'
+    (method === 'POST' || method === 'GET')
   ) {
     return true;
   }

@@ -10,6 +10,7 @@ import { getDeliverySettings, settingsEvents } from './settings.js';
 import { EndpointRateLimiter } from './rate-limiter.js';
 import { applyTransform } from './transform.js';
 import { buildDeliveryContext, renderHeadersTemplate } from './templates.js';
+import { appendQueryParamsToUrl, flattenObjectToQueryParams } from './query-params.js';
 import { metrics } from '../metrics.js';
 
 export const deliveryEvents = new EventEmitter();
@@ -617,7 +618,7 @@ export class DeliveryWorker {
            WHERE d.id = c.id
            RETURNING d.*, c.rn
          )
-         SELECT c.*, e.url AS endpoint_url, e.headers AS endpoint_headers, e.timeout_ms AS endpoint_timeout,
+         SELECT c.*, e.url AS endpoint_url, e.http_method AS endpoint_http_method, e.headers AS endpoint_headers, e.timeout_ms AS endpoint_timeout,
                 e.max_retries AS endpoint_max_retries,
                 e.rate_limit_count AS endpoint_rate_limit_count,
                 e.rate_limit_window_sec AS endpoint_rate_limit_window_sec,
@@ -1034,22 +1035,38 @@ export class DeliveryWorker {
     const deliveryStart = performance.now();
 
     try {
-      const response = await fetch(first.endpoint_url, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          ...endpointHeaders,
-          'x-hookrelay-batch': 'true',
-          'x-hookrelay-batch-size': String(eventsEnvelope.length),
-        },
-        body: JSON.stringify({
-          batch: true,
-          count: eventsEnvelope.length,
-          sent_at: new Date().toISOString(),
-          events: eventsEnvelope,
-        }),
-        signal: controller.signal,
-      });
+      const httpMethod = String(first.endpoint_http_method || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST';
+      const batchPayload = {
+        batch: true,
+        count: eventsEnvelope.length,
+        sent_at: new Date().toISOString(),
+        events: eventsEnvelope,
+      };
+      const outHeaders: Record<string, string> = {
+        ...endpointHeaders,
+        'x-hookrelay-batch': 'true',
+        'x-hookrelay-batch-size': String(eventsEnvelope.length),
+      };
+      let targetUrl: string = first.endpoint_url;
+      let fetchInit: RequestInit;
+
+      if (httpMethod === 'GET') {
+        delete outHeaders['content-type'];
+        delete outHeaders['content-length'];
+        const flatParams = flattenObjectToQueryParams(batchPayload);
+        targetUrl = appendQueryParamsToUrl(first.endpoint_url, flatParams);
+        fetchInit = { method: 'GET', headers: outHeaders, signal: controller.signal };
+      } else {
+        outHeaders['content-type'] = outHeaders['content-type'] || 'application/json';
+        fetchInit = {
+          method: 'POST',
+          headers: outHeaders,
+          body: JSON.stringify(batchPayload),
+          signal: controller.signal,
+        };
+      }
+
+      const response = await fetch(targetUrl, fetchInit);
 
       statusCode = response.status;
       responseBody = await response.text();
@@ -1298,12 +1315,31 @@ export class DeliveryWorker {
     }
 
     try {
-      const response = await fetch(d.endpoint_url, {
-        method: 'POST',
-        headers: outgoingHeaders,
-        body: outgoingBody,
-        signal: controller.signal,
-      });
+      const httpMethod = String(d.endpoint_http_method || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST';
+      let targetUrl: string = d.endpoint_url;
+      let fetchInit: RequestInit;
+
+      if (httpMethod === 'GET') {
+        const getHeaders = { ...outgoingHeaders };
+        delete getHeaders['content-type'];
+        delete getHeaders['content-length'];
+        const flatParams = flattenObjectToQueryParams(outgoingBody);
+        targetUrl = appendQueryParamsToUrl(d.endpoint_url, flatParams);
+        fetchInit = {
+          method: 'GET',
+          headers: getHeaders,
+          signal: controller.signal,
+        };
+      } else {
+        fetchInit = {
+          method: 'POST',
+          headers: outgoingHeaders,
+          body: outgoingBody,
+          signal: controller.signal,
+        };
+      }
+
+      const response = await fetch(targetUrl, fetchInit);
 
       statusCode = response.status;
       responseBody = await response.text();
