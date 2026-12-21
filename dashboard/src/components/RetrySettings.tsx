@@ -6,6 +6,7 @@ import { AboutSettings } from './AboutSettings.tsx';
 import { RuntimeLimitsSettings } from './RuntimeLimitsSettings.tsx';
 import { AccountSettings, type AuthUserInfo } from './AccountSettings.tsx';
 import { UserManagement } from './UserManagement.tsx';
+import { OidcProvidersSettings } from './OidcProvidersSettings.tsx';
 import { HelpTooltip } from './HelpTooltip.tsx';
 import { XIcon } from './Icons.tsx';
 
@@ -30,7 +31,7 @@ interface SettingsStateResponse {
   updated_at: string | null;
 }
 
-type SettingsTab = 'retry' | 'worker' | 'limits' | 'retention' | 'backup' | 'account' | 'users' | 'about';
+type SettingsTab = 'retry' | 'worker' | 'limits' | 'retention' | 'backup' | 'account' | 'users' | 'sso' | 'about';
 
 function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return '—';
@@ -186,6 +187,7 @@ export function RetrySettings({
     { id: 'backup', label: 'Backup & Restore' },
     ...(authEnabled ? [{ id: 'account' as SettingsTab, label: 'Account' }] : []),
     ...(currentUser?.is_env_admin ? [{ id: 'users' as SettingsTab, label: 'Users' }] : []),
+    ...(currentUser?.is_env_admin ? [{ id: 'sso' as SettingsTab, label: 'SSO / OIDC' }] : []),
     { id: 'about', label: 'About' },
   ];
 
@@ -251,7 +253,7 @@ export function RetrySettings({
         </span>
       </div>
 
-      {feedback && !['limits', 'retention', 'backup', 'account', 'users', 'about'].includes(activeTab) && (
+      {feedback && !['limits', 'retention', 'backup', 'account', 'users', 'sso', 'about'].includes(activeTab) && (
         <div className={`banner ${feedback.type === 'success' ? 'banner-success' : 'banner-error'}`}>
           <span>{feedback.message}</span>
           <button type="button" className="banner-close" onClick={() => setFeedback(null)} aria-label="Dismiss">
@@ -660,7 +662,15 @@ export function RetrySettings({
         </div>
       )}
 
-      {/* TAB 7: About */}
+      {/* TAB 7: SSO / OIDC Providers (env admin only) */}
+      {activeTab === 'sso' && currentUser?.is_env_admin && <OidcProvidersSettings />}
+      {activeTab === 'sso' && !currentUser?.is_env_admin && (
+        <div className="banner banner-error">
+          <span>Only the env-defined admin (<code className="mono">HOOKDASH_USERNAME</code>) can manage SSO providers.</span>
+        </div>
+      )}
+
+      {/* TAB 8: About */}
       {activeTab === 'about' && <AboutSettings />}
     </div>
   );

@@ -294,4 +294,19 @@ export const api = {
     }),
   deleteUser: (id: string) =>
     request(`/api/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // OIDC / SSO Providers (Zitadel, Authentik, Keycloak, Google, Microsoft, Okta, Auth0, GitLab, generic)
+  getPublicOidcProviders: () => request('/api/auth/oidc/providers'),
+  getOidcProviders: () => request('/api/oidc-providers'),
+  createOidcProvider: (data: Record<string, any>) =>
+    request('/api/oidc-providers', { method: 'POST', body: JSON.stringify(data) }),
+  updateOidcProvider: (id: string, data: Record<string, any>) =>
+    request(`/api/oidc-providers/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  deleteOidcProvider: (id: string) =>
+    request(`/api/oidc-providers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  testOidcProvider: (id: string) =>
+    request(`/api/oidc-providers/${encodeURIComponent(id)}/test`, { method: 'POST' }),
 };

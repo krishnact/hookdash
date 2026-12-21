@@ -1,0 +1,86 @@
+import { describe, it, expect } from 'vitest';
+import {
+  resolveRoleFromClaims,
+  sanitizeOidcUsername,
+  signOidcTx,
+  verifyOidcTx,
+} from '../src/oidc.js';
+import { isPublicRoute } from '../src/auth.js';
+
+describe('OIDC helpers (Zitadel, Keycloak, Authentik, generic OIDC)', () => {
+  it('maps roles from Zitadel URN object maps, arrays, nested paths, and plain strings', () => {
+    // Zitadel role object map
+    expect(
+      resolveRoleFromClaims(
+        { 'urn:zitadel:iam:org:project:roles': { 'hookdash-admin': { '12345': 'example.org' } } },
+        'view',
+        'urn:zitadel:iam:org:project:roles',
+        'hookdash-admin',
+      ),
+    ).toBe('admin');
+
+    // Authentik / Okta / GitLab groups array
+    expect(
+      resolveRoleFromClaims(
+        { groups: ['developers', 'hookdash-admins'] },
+        'view',
+        'groups',
+        'hookdash-admins',
+      ),
+    ).toBe('admin');
+
+    // Keycloak nested realm_access.roles
+    expect(
+      resolveRoleFromClaims(
+        { realm_access: { roles: ['offline_access', 'hookdash-admin'] } },
+        'view',
+        'realm_access.roles',
+        'hookdash-admin',
+      ),
+    ).toBe('admin');
+
+    // Non-matching claim falls back to default_role
+    expect(
+      resolveRoleFromClaims(
+        { groups: ['readers'] },
+        'view',
+        'groups',
+        'hookdash-admins',
+      ),
+    ).toBe('view');
+  });
+
+  it('signs, verifies, rejects tampered, and rejects expired OIDC transaction cookies', () => {
+    const valid = signOidcTx({
+      slug: 'zitadel',
+      state: 'st_1',
+      nonce: 'n_1',
+      code_verifier: 'v_1',
+      exp: Date.now() + 60_000,
+    });
+    expect(verifyOidcTx(valid)?.slug).toBe('zitadel');
+    expect(verifyOidcTx(`${valid}x`)).toBeNull();
+
+    const expired = signOidcTx({
+      slug: 'zitadel',
+      state: 'st_2',
+      nonce: 'n_2',
+      code_verifier: 'v_2',
+      exp: Date.now() - 1000,
+    });
+    expect(verifyOidcTx(expired)).toBeNull();
+  });
+
+  it('sanitizes OIDC usernames into valid local usernames', () => {
+    expect(sanitizeOidcUsername('Alice.Smith@example.com')).toBe('alice.smith');
+    expect(sanitizeOidcUsername('a')).toMatch(/^sso-[0-9a-f]{6}$/);
+  });
+
+  it('exposes only OIDC login endpoints publicly while keeping provider CRUD protected', () => {
+    expect(isPublicRoute('GET', '/api/auth/oidc/providers')).toBe(true);
+    expect(isPublicRoute('GET', '/api/auth/oidc/:slug/start')).toBe(true);
+    expect(isPublicRoute('GET', '/api/auth/oidc/:slug/callback')).toBe(true);
+    expect(isPublicRoute('GET', '/api/oidc-providers')).toBe(false);
+    expect(isPublicRoute('POST', '/api/oidc-providers')).toBe(false);
+  });
+});

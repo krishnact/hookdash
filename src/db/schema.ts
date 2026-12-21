@@ -200,6 +200,38 @@ CREATE TABLE IF NOT EXISTS user_saved_filters (
 
 CREATE INDEX IF NOT EXISTS idx_user_saved_filters_owner ON user_saved_filters(owner_key, updated_at DESC);
 
+-- OIDC / SSO identity providers (Zitadel, Authentik, Keycloak, Google, Microsoft, Okta, Auth0, GitLab, generic OIDC)
+CREATE TABLE IF NOT EXISTS oidc_providers (
+  id TEXT PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  provider_type TEXT NOT NULL DEFAULT 'oidc',
+  issuer_url TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  client_secret TEXT,
+  scopes TEXT NOT NULL DEFAULT 'openid profile email',
+  default_role TEXT NOT NULL DEFAULT 'view' CHECK (default_role IN ('view', 'admin')),
+  admin_claim TEXT,
+  admin_claim_value TEXT,
+  auto_create_users SMALLINT NOT NULL DEFAULT 1,
+  enabled SMALLINT NOT NULL DEFAULT 1,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Links external OIDC (provider_id, sub) identities to local users rows
+CREATE TABLE IF NOT EXISTS user_identities (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  provider_id TEXT NOT NULL REFERENCES oidc_providers(id) ON DELETE CASCADE,
+  subject TEXT NOT NULL,
+  email TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (provider_id, subject)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_identities_user ON user_identities(user_id);
+
 -- Schema version tracking
 CREATE TABLE IF NOT EXISTS schema_version (
   version INTEGER PRIMARY KEY,
@@ -207,4 +239,4 @@ CREATE TABLE IF NOT EXISTS schema_version (
 );
 `;
 
-export const CURRENT_SCHEMA_VERSION = 7;
+export const CURRENT_SCHEMA_VERSION = 8;

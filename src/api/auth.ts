@@ -165,6 +165,11 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
     if (!row) {
       return reply.status(404).send({ error: 'User not found.' });
     }
+    if (row.password_hash === '!oidc!') {
+      return reply.status(400).send({
+        error: 'SSO accounts do not have a local password. Manage your password in your identity provider.',
+      });
+    }
 
     const currentValid = await verifyPassword(parsed.data.current_password, row.password_hash);
     if (!currentValid) {

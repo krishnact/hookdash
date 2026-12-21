@@ -217,7 +217,12 @@ export async function isAuthEnabled(db: Pool | undefined, envAuth: AuthConfig | 
     return cachedHasDbUsers.value;
   }
   try {
-    const res = await db.query<{ exists: boolean }>('SELECT EXISTS (SELECT 1 FROM users LIMIT 1) AS exists');
+    const res = await db.query<{ exists: boolean }>(
+      `SELECT (
+         EXISTS (SELECT 1 FROM users LIMIT 1) OR
+         EXISTS (SELECT 1 FROM oidc_providers WHERE enabled = 1 LIMIT 1)
+       ) AS exists`,
+    );
     const value = Boolean(res.rows[0]?.exists);
     cachedHasDbUsers = { value, expiresAt: Date.now() + 5_000 };
     return value;
@@ -373,7 +378,10 @@ export function isPublicRoute(method: string, routeUrl: string | undefined): boo
   if (
     routeUrl === '/api/auth/login' ||
     routeUrl === '/api/auth/logout' ||
-    routeUrl === '/api/auth/me'
+    routeUrl === '/api/auth/me' ||
+    routeUrl === '/api/auth/oidc/providers' ||
+    routeUrl === '/api/auth/oidc/:slug/start' ||
+    routeUrl === '/api/auth/oidc/:slug/callback'
   ) {
     return true;
   }
@@ -392,10 +400,15 @@ function checkAuthorization(
 ): { ok: true } | { ok: false; error: string } {
   const path = url.split('?')[0];
 
-  // User management is strictly reserved for the env-defined super-admin
-  if (path === '/api/users' || path.startsWith('/api/users/')) {
+  // User & SSO provider management are strictly reserved for the env-defined super-admin
+  if (
+    path === '/api/users' ||
+    path.startsWith('/api/users/') ||
+    path === '/api/oidc-providers' ||
+    path.startsWith('/api/oidc-providers/')
+  ) {
     if (!user.is_env_admin) {
-      return { ok: false, error: 'Only the env-defined admin can manage users.' };
+      return { ok: false, error: 'Only the env-defined admin can manage users and SSO providers.' };
     }
     return { ok: true };
   }
