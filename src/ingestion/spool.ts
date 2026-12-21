@@ -139,11 +139,11 @@ export class WebhookSpool {
     this.tmpDir = join(this.spoolDir, '.tmp');
 
     this.pendingWarnThreshold =
-      options.pendingWarnThreshold ?? parseEnvInt('SPOOL_PENDING_WARN_THRESHOLD', 1000, 1);
+      options.pendingWarnThreshold ?? parseEnvInt('SPOOL_PENDING_WARN_THRESHOLD', 100_000, 1);
     this.rejectedWarnThreshold =
-      options.rejectedWarnThreshold ?? parseEnvInt('SPOOL_REJECTED_WARN_THRESHOLD', 1000, 1);
+      options.rejectedWarnThreshold ?? parseEnvInt('SPOOL_REJECTED_WARN_THRESHOLD', 100_000, 1);
     this.rejectedMaxFiles =
-      options.rejectedMaxFiles ?? parseEnvInt('SPOOL_REJECTED_MAX_FILES', 10_000, 0);
+      options.rejectedMaxFiles ?? parseEnvInt('SPOOL_REJECTED_MAX_FILES', 200_000, 0);
     this.rejectedRetentionDays =
       options.rejectedRetentionDays ?? parseEnvInt('SPOOL_REJECTED_RETENTION_DAYS', 7, 0);
     this.drainBatchSize = options.drainBatchSize ?? 500;
