@@ -96,9 +96,10 @@ sources:
 | `SERVER_BIND_IP` | *(required in Compose)* | Specific host IP (LAN/VPN/Tailscale) to publish port `9090` alongside `127.0.0.1`. Do **not** set to `127.0.0.1` or `0.0.0.0`. |
 | `HOOKDASH_PORT` | `9090` | Host port mapped to container port `9090` in `docker-compose.yml`. |
 | `HOOKDASH_REPO_URL` | `https://github.com/krishnact/hookdash.git#main` | Git URL/branch used by Docker Compose to build the image. |
-| `HOOKDASH_USERNAME` | *(unset)* | Dashboard & API HTTP Basic Auth username. Must be paired with `HOOKDASH_PASSWORD`. |
-| `HOOKDASH_PASSWORD` | *(unset)* | Dashboard & API HTTP Basic Auth password. Leave **both** blank to disable auth. |
-| `HOOKDASH_METRICS_PUBLIC` | `false` | Set to `true` to allow unauthenticated scraping of `GET /metrics` when Basic Auth is enabled. |
+| `HOOKDASH_USERNAME` | *(unset)* | Env super-admin username (only principal allowed to manage local users and SSO/OIDC providers). Must be paired with `HOOKDASH_PASSWORD`. |
+| `HOOKDASH_PASSWORD` | *(unset)* | Env super-admin password. Rotating it immediately invalidates existing env-admin sessions. |
+| `OIDC_STATE_SECRET` | *(derived from `HOOKDASH_PASSWORD`)* | Optional shared HMAC secret for OIDC PKCE transaction cookies (`hd_oidc_tx`) across multiple API replicas when `HOOKDASH_PASSWORD` is unset. |
+| `HOOKDASH_METRICS_PUBLIC` | `false` | **Starting default** (live-editable in **Settings → Limits**). Set `true` to allow unauthenticated scraping of `GET /metrics`. |
 | `HOOKDASH_EMBED_WORKER` | `true` (`false` in Compose) | Set to `false` on API nodes when running separate `hookdash worker` pods. |
 | `DATABASE_URL` | `postgres://hookdash:hookdash@localhost:5432/hookdash` | PostgreSQL 19 connection string. |
 | `POSTGRES_USER` | `hookdash` | PostgreSQL container user (`docker-compose.yml`). |
@@ -106,17 +107,20 @@ sources:
 | `POSTGRES_DB` | `hookdash` | PostgreSQL container database name (`docker-compose.yml`). |
 | `REDIS_URL` | *(unset)* | Optional Redis URL (e.g. `redis://redis:6379` or `rediss://...`). |
 | `DATA_DIR` | `./data` | Base local folder for `postgres/`, `redis/`, and `spool/` bind mounts. |
-| `PUID` / `PGID` | `1000` / `1000` | Non-root UID/GID used by the `hookdash` and `worker` containers so bind-mounted files (such as `data/spool`) are owned by your host user instead of `root`. |
+| `PUID` / `PGID` | `1000` / `1000` | Non-root UID/GID used by the `hookdash` and `worker` containers (`USER node`) so bind-mounted files (such as `data/spool`) are owned by your host user instead of `root`. |
 | `SPOOL_DIR` | `./data/spool` (`/app/spool` in Compose) | Directory for durable write-ahead disk spool (`pending/`, `rejected/`, `recycle-bin/`, `.tmp/`). |
-| `SPOOL_PENDING_WARN_THRESHOLD` | `1000` | Minimum `1`. Shows a dashboard warning banner when pending spool files on disk reach this count. |
-| `SPOOL_REJECTED_WARN_THRESHOLD` | `1000` | Minimum `1`. Shows a dashboard warning banner when rejected spool files on disk reach this count. |
-| `SPOOL_REJECTED_MAX_FILES` | `10000` | Minimum `0`. Soft cap on files retained in `SPOOL_DIR/rejected/`. Once reached, additional rejected events are moved to `SPOOL_DIR/recycle-bin/` (never silently deleted; `0` = move straight to recycle bin). |
-| `SPOOL_REJECTED_RETENTION_DAYS` | `7` | Minimum `0`. Hourly background job moves rejected files older than this many days into `SPOOL_DIR/recycle-bin/` (`0` = disable age-based archiving). |
-| `ALLOW_WEBHOOK_LOOPS` | *(unset / `false`)* | Set to `true` to disable the `409 Conflict` self-loop guard on `POST /webhook/:source` (only needed when intentionally chaining Hookdash instances). |
+| `SPOOL_PENDING_WARN_THRESHOLD` | `100000` | **Starting default** (live-editable in **Settings → Limits**). Shows a dashboard warning banner when pending spool files reach this count. |
+| `SPOOL_REJECTED_WARN_THRESHOLD` | `100000` | **Starting default** (live-editable in **Settings → Limits**). Shows a dashboard warning banner when rejected spool files reach this count. |
+| `SPOOL_REJECTED_MAX_FILES` | `200000` | **Starting default** (live-editable in **Settings → Limits**). Soft cap on `SPOOL_DIR/rejected/`; overflow moves safely to `SPOOL_DIR/recycle-bin/` (`0` = archive immediately). |
+| `SPOOL_REJECTED_RETENTION_DAYS` | `7` | **Starting default** (live-editable in **Settings → Limits**). Hourly job moves rejected files older than this many days into `SPOOL_DIR/recycle-bin/` (`0` = disable age-based archiving). |
+| `ALLOW_WEBHOOK_LOOPS` | *(unset / `false`)* | **Starting default** (live-editable in **Settings → Limits**). Set `true` to disable the `409 Conflict` self-loop guard on `POST /webhook/:source`. |
 | `WORKER_REPLICAS` | `2` | Default replica count for the `worker` service in `docker-compose.yml`. |
 | `WORKER_HEALTH_PORT` | `0` (`9091` in Compose) | Optional HTTP health probe port for standalone workers (`/health`, `/ready`). |
-| `SHUTDOWN_PRE_STOP_MS` | `0` | Delay (ms) after marking `/readyz` as `503` before closing HTTP sockets (use `3000` behind Caddy). |
-| `SHUTDOWN_DRAIN_TIMEOUT_MS` | `30000` | Max time (ms) during `SIGTERM`/`SIGINT` to drain the disk spool and outgoing delivery queue. |
+| `SHUTDOWN_PRE_STOP_MS` | `0` | **Starting default** (live-editable in **Settings → Limits**). Delay (ms) after marking `/readyz` as `503` before closing HTTP sockets (use `3000` behind Caddy). |
+| `SHUTDOWN_DRAIN_TIMEOUT_MS` | `30000` | **Starting default** (live-editable in **Settings → Limits**). Max time (ms) during `SIGTERM`/`SIGINT` to drain the disk spool and outgoing delivery queue. |
+| `BUILDKIT_CONTEXT_KEEP_GIT_DIR` | `1` *(in Compose)* | Preserves `.git` during BuildKit Git URL builds so **Settings → About** displays the real git commit hash without installing `git` in Alpine. |
+
+> **Live Overrides (`Settings → Limits`):** All spool thresholds/caps, `ALLOW_WEBHOOK_LOOPS`, `HOOKDASH_METRICS_PUBLIC`, and graceful shutdown timers are persisted in PostgreSQL (`settings.runtime_limits`) via `PUT /api/settings/limits` and take effect immediately without restarting. Environment variables above only serve as starting defaults (and restore targets for **Reset to ENV Defaults**).
 
 ---
 
@@ -129,9 +133,9 @@ To prevent runaway floods from filling the disk or stalling `/api/health` and th
 | Variable | Default | Valid Range | Behavior |
 |---|---|---|---|
 | `SPOOL_DIR` | `./data/spool` (`/app/spool` in Compose) | Path | Root directory containing `pending/`, `rejected/`, `recycle-bin/`, and `.tmp/`. Keep this on fast local disk; do **not** share across nodes over NFS. |
-| `SPOOL_PENDING_WARN_THRESHOLD` | `1000` | Integer ≥ `1` | Triggers the amber dashboard warning banner and sets `checks.spool.warning = true` / `hookdash_spool_warning 1` when `pending_files >=` threshold (for example, during a prolonged PostgreSQL outage). |
-| `SPOOL_REJECTED_WARN_THRESHOLD` | `1000` | Integer ≥ `1` | Triggers the amber dashboard warning banner and sets `checks.spool.warning = true` / `hookdash_spool_warning 1` when `rejected_files >=` threshold. |
-| `SPOOL_REJECTED_MAX_FILES` | `10000` | Integer ≥ `0` | Cap on files kept in `SPOOL_DIR/rejected/`. When `rejected_files >=` this cap, newly rejected events are **moved atomically to `SPOOL_DIR/recycle-bin/`** instead of deleted — preserving real payloads while keeping a persistent warning active on the dashboard and Prometheus until reviewed or emptied. Set to `0` to send rejected events directly to `recycle-bin/`. |
+| `SPOOL_PENDING_WARN_THRESHOLD` | `100000` | Integer ≥ `1` | Triggers the amber dashboard warning banner and sets `checks.spool.warning = true` / `hookdash_spool_warning 1` when `pending_files >=` threshold (for example, during a prolonged PostgreSQL outage). |
+| `SPOOL_REJECTED_WARN_THRESHOLD` | `100000` | Integer ≥ `1` | Triggers the amber dashboard warning banner and sets `checks.spool.warning = true` / `hookdash_spool_warning 1` when `rejected_files >=` threshold. |
+| `SPOOL_REJECTED_MAX_FILES` | `200000` | Integer ≥ `0` | Cap on files kept in `SPOOL_DIR/rejected/`. When `rejected_files >=` this cap, newly rejected events are **moved atomically to `SPOOL_DIR/recycle-bin/`** instead of deleted — preserving real payloads while keeping a persistent warning active on the dashboard and Prometheus until reviewed or emptied. Set to `0` to send rejected events directly to `recycle-bin/`. |
 | `SPOOL_REJECTED_RETENTION_DAYS` | `7` | Integer ≥ `0` | Hourly background task asynchronously scans `rejected/` (bounded yielding `opendir` chunks of up to 1,000 moves / 5,000 checks per pass) and **moves** files older than this many days (plus any excess above `SPOOL_REJECTED_MAX_FILES`) into `SPOOL_DIR/recycle-bin/`. Set to `0` to disable age-based archiving. |
 | `ALLOW_WEBHOOK_LOOPS` | unset (`false`) | `'true'` or other | By default, `POST /webhook/:source` checks for outgoing Hookdash delivery headers (`x-hookdash-delivery-id` or `x-hookdash-batch: true`) and immediately rejects matches with **`409 Conflict`** before touching auth or disk spool. Set strictly to `true` only if you intentionally forward webhooks from one Hookdash instance into another. |
 
@@ -219,6 +223,11 @@ hookdash worker [options]
 
 # Create starter hookdash.config.yml with two working example sources & destinations
 hookdash init
+
+# Reset a local DB user's password and revoke all active sessions
+node scripts/reset-password.mjs --username <name> [--password <pass>] [--unlock] [--must-change]
+# Inside Docker Compose:
+docker compose exec hookdash node scripts/reset-password.mjs --username <name>
 ```
 
 ---
@@ -231,7 +240,9 @@ hookdash init
 |---|---|---|
 | `./data/postgres` | `/var/lib/postgresql` | PostgreSQL 19 cluster data (PG 19 requires mounting `/var/lib/postgresql`, **not** `/var/lib/postgresql/data`) |
 | `./data/redis` | `/data` | Redis append-only file (`appendonly yes`) |
-| `./data/spool` | `/app/spool` | Durable write-ahead disk spool (`pending/`, `rejected/`, `.tmp/`) |
+| `./data/spool` | `/app/spool` | Durable write-ahead disk spool (`pending/`, `rejected/`, `recycle-bin/`, `.tmp/`) — owned by `PUID:PGID` (`1000:1000` default) |
+
+> **Upgrading from an older `root`-run container:** Run `sudo chown -R "$(id -u):$(id -g)" ./data/spool` once before restarting so the non-root `node` user can write to existing spool directories.
 
 **Backup PostgreSQL (online, consistent):**
 

@@ -61,18 +61,19 @@ See [Users, Roles & SSO / OIDC](./auth-and-sso.md) for the full RBAC matrix and 
 |---|---|---|
 | `GET` | `/api/events` | Paginated event list with filters (see below) |
 | `GET` | `/api/events/:id` | Event detail + delivery attempts |
-| `POST` | `/api/events/:id/replay` | Replay an event to active matching endpoints |
-| `DELETE` | `/api/events/:id` | Permanently delete an event (cascades to deliveries) |
-| `POST` | `/api/events/bulk/cancel` | Stop processing (`mode`: `mark_dead` \| `delete_deliveries` \| `delete_events`) for `ids` or `all_matching: true` + `filters` |
-| `POST` | `/api/events/bulk/retry` | Immediately retry (`next_retry_at = NULL` + wake workers) for `ids` or `all_matching: true` + `filters` |
+| `POST` | `/api/events/:id/replay` | Replay an event to active matching endpoints (`operator` + `admin`) |
+| `DELETE` | `/api/events/:id` | Permanently delete an event (`admin` only; cascades to deliveries) |
+| `POST` | `/api/events/bulk/cancel` | Stop processing (`mode`: `mark_dead` \| `delete_deliveries` \| `delete_events`) for `ids` or `all_matching: true` + `filters` (`operator` + `admin`) |
+| `POST` | `/api/events/bulk/retry` | Immediately retry (`next_retry_at = NULL` + wake workers) for `ids` or `all_matching: true` + `filters` (`operator` + `admin`) |
 
 ### Event Filter Parameters (`GET /api/events` and `filters` in bulk endpoints)
 
 | Param | Type | Description |
 |---|---|---|
 | `page` / `per_page` | number | Pagination (`per_page` default `20`, max `100`) |
-| `source` | string | Exact source name |
-| `status` | string | `success` \| `pending` \| `retrying` \| `failed` \| `dead` |
+| `source` | string / array | One or more source names (comma-separated in query string or array in bulk body) |
+| `endpoint_id` | string / array | One or more endpoint IDs (combined with `status` inside the same delivery `EXISTS` check) |
+| `status` | string / array | One or more of: `success`, `pending`, `retrying`, `failed`, `dead` |
 | `event_type` | string | Exact event type |
 | `from` / `to` | ISO timestamp | Filter by `received_at` range (`TIMESTAMPTZ`) |
 | `search` | string | Case-insensitive match across `body`, `event_type`, and `id` |
@@ -87,13 +88,15 @@ Supported payload field operators (`op`): `eq`, `neq`, `contains`, `exists`, `no
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `GET` | `/api/sources` | List sources (includes `endpoint_count`, `event_count`, `auth_token_count`, `has_signing_secret`) |
+| `GET` | `/api/sources` | List sources (includes `endpoint_count`, `event_count`, `auth_token_count`, `has_signing_secret`, and lock state) |
 | `GET` | `/api/sources/:id` | Get source detail |
-| `POST` | `/api/sources` | Create source (optional `signing_secret`, `rate_limit_count`, `rate_limit_window_sec`, `active`) |
-| `PUT` | `/api/sources/:id` | Update source (including enable/disable via `{ "active": false }`) |
-| `DELETE` | `/api/sources/:id` | Delete source (returns `409` if recorded events exist) |
-| `GET` | `/api/sources/export` | Download `hookdash-sources-YYYY-MM-DD.json` (`?include_secrets=true` optional) |
-| `POST` | `/api/sources/import` | Idempotently upsert sources by `name` |
+| `POST` | `/api/sources` | Create source (`operator` + `admin`) |
+| `PUT` | `/api/sources/:id` | Update source (`operator` + `admin`; returns `423 Locked` if locked, even for admins) |
+| `DELETE` | `/api/sources/:id` | Delete source (`operator` + `admin`; `409` if events exist, `423` if locked) |
+| `POST` | `/api/sources/:id/lock` | Lock source so nobody can edit/delete it (`admin` only) |
+| `POST` | `/api/sources/:id/unlock` | Temporarily unlock (`{ duration_hours?: 4 }`, `0.25–168`, or `{ permanent: true }`; `admin` only) |
+| `GET` | `/api/sources/export` | Download `hookdash-sources-YYYY-MM-DD.json` (`?include_secrets=true` optional; `admin` only) |
+| `POST` | `/api/sources/import` | Idempotently upsert unlocked sources by `name` (skips locked; `admin` only) |
 
 ---
 
@@ -113,15 +116,17 @@ Supported payload field operators (`op`): `eq`, `neq`, `contains`, `exists`, `no
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `GET` | `/api/endpoints` | List endpoints |
-| `POST` | `/api/endpoints` | Create endpoint |
-| `PUT` | `/api/endpoints/:id` | Update endpoint (omitted fields preserved; toggle `{ "active": false }` to pause) |
-| `DELETE` | `/api/endpoints/:id` | Delete endpoint |
-| `GET` | `/api/endpoints/export` | Download `hookdash-endpoints-YYYY-MM-DD.json` (linked by `source_name`) |
-| `POST` | `/api/endpoints/import` | Idempotently upsert endpoints by `(url, source_id)` |
-| `POST` | `/api/endpoints/:id/test` | Send test ping (returns response body + copyable `curl` on failure) |
-| `POST` | `/api/endpoints/transform/preview` | Preview a JS transform/filter (`dropped`, `drop_reason`, `body`, `headers`, `duration_ms`) |
-| `POST` | `/api/playground/send` | Send auto-signed test webhook through live ingestion |
+| `GET` | `/api/endpoints` | List endpoints (includes lock state) |
+| `POST` | `/api/endpoints` | Create endpoint (`operator` + `admin`) |
+| `PUT` | `/api/endpoints/:id` | Update endpoint (`operator` + `admin`; omitted fields preserved; returns `423 Locked` if locked) |
+| `DELETE` | `/api/endpoints/:id` | Delete endpoint (`operator` + `admin`; returns `423 Locked` if locked) |
+| `POST` | `/api/endpoints/:id/lock` | Lock endpoint so nobody can edit/delete it (`admin` only) |
+| `POST` | `/api/endpoints/:id/unlock` | Temporarily unlock (`{ duration_hours?: 4 }`, `0.25–168`, or `{ permanent: true }`; `admin` only) |
+| `GET` | `/api/endpoints/export` | Download `hookdash-endpoints-YYYY-MM-DD.json` (linked by `source_name`; `admin` only) |
+| `POST` | `/api/endpoints/import` | Idempotently upsert unlocked endpoints by `(url, source_id)` (skips locked; `admin` only) |
+| `POST` | `/api/endpoints/:id/test` | Send test ping (returns response body + copyable `curl` on failure; `operator` + `admin`) |
+| `POST` | `/api/endpoints/transform/preview` | Preview a JS transform/filter (`operator` + `admin`) |
+| `POST` | `/api/playground/send` | Send auto-signed test webhook through live ingestion (`admin` only) |
 
 ### Optional Endpoint Fields
 
