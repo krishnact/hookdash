@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { api } from '../api/client.ts';
 import { StatusBadge } from './StatusBadge.tsx';
+import { MultiSelectDropdown } from './MultiSelectDropdown.tsx';
 import {
   ClockIcon,
   PauseIcon,
@@ -130,11 +131,20 @@ interface EventListProps {
   page: number;
   perPage: number;
   sources: any[];
+  endpoints: any[];
   onPageChange: (page: number) => void;
   onFilterChange: (filters: any) => void;
   onSelectEvent: (id: string) => void;
   onEventsChanged?: () => void;
 }
+
+const STATUS_OPTIONS = [
+  { value: 'success', label: 'Delivered' },
+  { value: 'pending', label: 'Pending' },
+  { value: 'retrying', label: 'Retrying' },
+  { value: 'failed', label: 'Failed' },
+  { value: 'dead', label: 'Dead Letter' },
+];
 
 export function EventList({
   events,
@@ -142,14 +152,16 @@ export function EventList({
   page,
   perPage,
   sources,
+  endpoints,
   onPageChange,
   onFilterChange,
   onSelectEvent,
   onEventsChanged,
 }: EventListProps) {
   const [search, setSearch] = useState('');
-  const [source, setSource] = useState('');
-  const [status, setStatus] = useState('');
+  const [selectedSources, setSelectedSources] = useState<string[]>([]);
+  const [selectedEndpoints, setSelectedEndpoints] = useState<string[]>([]);
+  const [selectedStatuses, setSelectedStatuses] = useState<string[]>([]);
   const [eventType, setEventType] = useState('');
   const [datePreset, setDatePreset] = useState<DatePresetId>('all');
   const [fromLocal, setFromLocal] = useState('');
@@ -172,14 +184,18 @@ export function EventList({
 
   const invalidDateRange = Boolean(fromIso && toIso && Date.parse(fromIso) > Date.parse(toIso));
   const serializedPayloadFilter = payloadRules.length > 0 ? JSON.stringify(payloadRules) : '';
+  const sourceParam = selectedSources.join(',');
+  const endpointParam = selectedEndpoints.join(',');
+  const statusParam = selectedStatuses.join(',');
 
   useEffect(() => {
     if (invalidDateRange) return;
     const handler = setTimeout(() => {
       onFilterChange({
         search,
-        source,
-        status,
+        source: sourceParam,
+        endpoint_id: endpointParam,
+        status: statusParam,
         event_type: eventType,
         from: fromIso,
         to: toIso,
@@ -188,19 +204,20 @@ export function EventList({
     }, 250);
 
     return () => clearTimeout(handler);
-  }, [search, source, status, eventType, fromIso, toIso, serializedPayloadFilter, invalidDateRange]);
+  }, [search, sourceParam, endpointParam, statusParam, eventType, fromIso, toIso, serializedPayloadFilter, invalidDateRange]);
 
   // Clear selection when filter criteria change so bulk actions never target stale results
   useEffect(() => {
     setSelectedIds(new Set());
     setSelectAllMatching(false);
-  }, [search, source, status, eventType, fromIso, toIso, serializedPayloadFilter]);
+  }, [search, sourceParam, endpointParam, statusParam, eventType, fromIso, toIso, serializedPayloadFilter]);
 
   const currentFilters = () => {
     const f: Record<string, any> = {};
     if (search.trim()) f.search = search.trim();
-    if (source) f.source = source;
-    if (status) f.status = status;
+    if (selectedSources.length > 0) f.source = selectedSources;
+    if (selectedEndpoints.length > 0) f.endpoint_id = selectedEndpoints;
+    if (selectedStatuses.length > 0) f.status = selectedStatuses;
     if (eventType.trim()) f.event_type = eventType.trim();
     if (fromIso) f.from = fromIso;
     if (toIso) f.to = toIso;
@@ -208,7 +225,16 @@ export function EventList({
     return f;
   };
 
-  const hasFilters = Boolean(search || source || status || eventType || fromIso || toIso || payloadRules.length > 0);
+  const hasFilters = Boolean(
+    search ||
+      selectedSources.length > 0 ||
+      selectedEndpoints.length > 0 ||
+      selectedStatuses.length > 0 ||
+      eventType ||
+      fromIso ||
+      toIso ||
+      payloadRules.length > 0,
+  );
   const advancedFilterCount = (fromIso || toIso ? 1 : 0) + payloadRules.length;
   const totalPages = Math.max(1, Math.ceil(total / perPage));
 
@@ -282,8 +308,9 @@ export function EventList({
 
   const clearFilters = () => {
     setSearch('');
-    setSource('');
-    setStatus('');
+    setSelectedSources([]);
+    setSelectedEndpoints([]);
+    setSelectedStatuses([]);
     setEventType('');
     setDatePreset('all');
     setFromLocal('');
@@ -463,35 +490,56 @@ export function EventList({
             />
           </div>
 
-          <select
-            className="input"
-            value={source}
-            onChange={(e) => {
-              setSource(e.target.value);
+          <MultiSelectDropdown
+            placeholder="All Sources"
+            pluralLabel="Sources"
+            ariaLabel="Filter by sources"
+            options={sources.map((s: any) => ({
+              value: s.name,
+              label: s.name,
+              sublabel: s.provider,
+            }))}
+            selected={selectedSources}
+            onChange={(next) => {
+              setSelectedSources(next);
               onPageChange(1);
             }}
-          >
-            <option value="">All Sources</option>
-            {sources.map((s: any) => (
-              <option key={s.id} value={s.name}>{s.name}</option>
-            ))}
-          </select>
+          />
 
-          <select
-            className="input"
-            value={status}
-            onChange={(e) => {
-              setStatus(e.target.value);
+          <MultiSelectDropdown
+            placeholder="All Endpoints"
+            pluralLabel="Endpoints"
+            ariaLabel="Filter by endpoints"
+            options={endpoints.map((ep: any) => ({
+              value: ep.id,
+              label: (() => {
+                try {
+                  const u = new URL(ep.url);
+                  return `${u.host}${u.pathname === '/' ? '' : u.pathname}`;
+                } catch {
+                  return ep.url;
+                }
+              })(),
+              sublabel: ep.source_name ? `${ep.source_name} · ${ep.url}` : ep.url,
+            }))}
+            selected={selectedEndpoints}
+            onChange={(next) => {
+              setSelectedEndpoints(next);
               onPageChange(1);
             }}
-          >
-            <option value="">All Statuses</option>
-            <option value="success">Delivered</option>
-            <option value="pending">Pending</option>
-            <option value="retrying">Retrying</option>
-            <option value="failed">Failed</option>
-            <option value="dead">Dead Letter</option>
-          </select>
+          />
+
+          <MultiSelectDropdown
+            placeholder="All Statuses"
+            pluralLabel="Statuses"
+            ariaLabel="Filter by statuses"
+            options={STATUS_OPTIONS}
+            selected={selectedStatuses}
+            onChange={(next) => {
+              setSelectedStatuses(next);
+              onPageChange(1);
+            }}
+          />
 
           <input
             type="text"

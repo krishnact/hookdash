@@ -55,6 +55,24 @@ describe('events bulk cancel/retry API & filter builder', () => {
     ]);
   });
 
+  it('supports multi-select sources, endpoints, and statuses in one combined EXISTS subquery', () => {
+    const { whereClause, params } = buildEventFilterClause({
+      source: 'stripe,github,stripe',
+      endpoint_id: ['ep_1', 'ep_2'],
+      status: 'failed,dead',
+    });
+
+    expect(whereClause).toContain('s.name = ANY($1::text[])');
+    expect(whereClause).toContain(
+      'EXISTS (SELECT 1 FROM deliveries d WHERE d.event_id = e.id AND d.status = ANY($2::text[]) AND d.endpoint_id = ANY($3::text[]))',
+    );
+    expect(params).toEqual([
+      ['stripe', 'github'],
+      ['failed', 'dead'],
+      ['ep_1', 'ep_2'],
+    ]);
+  });
+
   it('validates that bulk endpoints require either ids or all_matching=true', async () => {
     const cancelRes = await app.inject({
       method: 'POST',

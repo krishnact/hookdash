@@ -81,6 +81,7 @@ export default function App() {
   });
 
   const [sources, setSources] = useState<any[]>([]);
+  const [endpoints, setEndpoints] = useState<any[]>([]);
   const [stats, setStats] = useState<any>(null);
   const [systemStatus, setSystemStatus] = useState<any>(null);
 
@@ -90,6 +91,7 @@ export default function App() {
   const [filters, setFilters] = useState({
     search: '',
     source: '',
+    endpoint_id: '',
     status: '',
     event_type: '',
     from: '',
@@ -104,13 +106,15 @@ export default function App() {
 
   const loadSharedData = useCallback(async () => {
     try {
-      const [statsRes, sourcesRes, sysRes] = await Promise.all([
+      const [statsRes, sourcesRes, endpointsRes, sysRes] = await Promise.all([
         api.getStats(),
         api.getSources(),
+        api.getEndpoints().catch(() => []),
         api.getSystemStatus().catch(() => null),
       ]);
       setStats(statsRes);
       setSources(sourcesRes);
+      setEndpoints(endpointsRes);
       if (sysRes) setSystemStatus(sysRes);
     } catch (err) {
       console.error('Failed to load dashboard context data:', err);
@@ -315,6 +319,7 @@ export default function App() {
             page={page}
             perPage={20}
             sources={sources}
+            endpoints={endpoints}
             onPageChange={setPage}
             onFilterChange={setFilters}
             onSelectEvent={handleSelectEvent}

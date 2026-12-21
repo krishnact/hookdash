@@ -72,13 +72,13 @@ export const api = {
   bulkCancelEvents: (data: {
     ids?: string[];
     all_matching?: boolean;
-    filters?: Record<string, string>;
+    filters?: Record<string, any>;
     mode?: 'mark_dead' | 'delete_deliveries' | 'delete_events';
   }) => request('/api/events/bulk/cancel', { method: 'POST', body: JSON.stringify(data) }),
   bulkRetryEvents: (data: {
     ids?: string[];
     all_matching?: boolean;
-    filters?: Record<string, string>;
+    filters?: Record<string, any>;
   }) => request('/api/events/bulk/retry', { method: 'POST', body: JSON.stringify(data) }),
 
   // Sources

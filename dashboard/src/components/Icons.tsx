@@ -270,3 +270,11 @@ export function CodeIcon(props: IconProps) {
     </IconBase>
   );
 }
+
+export function ChevronDownIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <polyline points="6 9 12 15 18 9" />
+    </IconBase>
+  );
+}

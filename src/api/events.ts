@@ -13,9 +13,10 @@ import {
 } from '../delivery/payload-filter.js';
 
 export interface EventFilterInput {
-  source?: string;
+  source?: string | string[];
+  endpoint_id?: string | string[];
   event_type?: string;
-  status?: string;
+  status?: string | string[];
   from?: string;
   to?: string;
   search?: string;
@@ -25,6 +26,26 @@ export interface EventFilterInput {
   payload_filter?: PayloadFieldFilter[] | string;
 }
 
+function parseMultiParam(input: string | string[] | undefined): string[] {
+  if (!input) return [];
+  const raw = Array.isArray(input) ? input : [input];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    for (const part of item.split(',')) {
+      const trimmed = part.trim();
+      if (trimmed && !seen.has(trimmed)) {
+        seen.add(trimmed);
+        out.push(trimmed);
+      }
+    }
+  }
+  return out;
+}
+
+const multiStringSchema = z.union([z.string(), z.array(z.string().min(1))]).optional();
+
 const payloadFilterItemSchema = z.object({
   path: z.string().min(1).max(200),
   op: z.enum(PAYLOAD_FILTER_OPS).default('eq'),
@@ -33,9 +54,10 @@ const payloadFilterItemSchema = z.object({
 
 const filtersSchema = z
   .object({
-    source: z.string().optional(),
+    source: multiStringSchema,
+    endpoint_id: multiStringSchema,
     event_type: z.string().optional(),
-    status: z.string().optional(),
+    status: multiStringSchema,
     from: z.string().optional(),
     to: z.string().optional(),
     search: z.string().optional(),
@@ -70,16 +92,32 @@ export function buildEventFilterClause(
     return `$${params.length}`;
   };
 
-  if (query.source) {
-    conditions.push(`s.name = ${addParam(query.source)}`);
+  const sources = parseMultiParam(query.source);
+  if (sources.length === 1) {
+    conditions.push(`s.name = ${addParam(sources[0])}`);
+  } else if (sources.length > 1) {
+    conditions.push(`s.name = ANY(${addParam(sources)}::text[])`);
   }
+
   if (query.event_type) {
     conditions.push(`e.event_type = ${addParam(query.event_type)}`);
   }
-  if (query.status) {
-    conditions.push(
-      `EXISTS (SELECT 1 FROM deliveries d WHERE d.event_id = e.id AND d.status = ${addParam(query.status)})`,
-    );
+
+  const statuses = parseMultiParam(query.status);
+  const endpointIds = parseMultiParam(query.endpoint_id);
+  if (statuses.length > 0 || endpointIds.length > 0) {
+    const deliveryConds: string[] = ['d.event_id = e.id'];
+    if (statuses.length === 1) {
+      deliveryConds.push(`d.status = ${addParam(statuses[0])}`);
+    } else if (statuses.length > 1) {
+      deliveryConds.push(`d.status = ANY(${addParam(statuses)}::text[])`);
+    }
+    if (endpointIds.length === 1) {
+      deliveryConds.push(`d.endpoint_id = ${addParam(endpointIds[0])}`);
+    } else if (endpointIds.length > 1) {
+      deliveryConds.push(`d.endpoint_id = ANY(${addParam(endpointIds)}::text[])`);
+    }
+    conditions.push(`EXISTS (SELECT 1 FROM deliveries d WHERE ${deliveryConds.join(' AND ')})`);
   }
   if (query.from) {
     conditions.push(`e.received_at >= ${addParam(query.from)}::timestamptz`);
