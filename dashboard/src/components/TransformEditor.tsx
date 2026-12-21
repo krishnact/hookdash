@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { api } from '../api/client.ts';
 import { CodeEditor, type CodeEditorHandle } from './CodeEditor.tsx';
 import { PayloadTree, flattenPayloadFields, type InsertMode } from './PayloadTree.tsx';
@@ -180,16 +181,18 @@ export function TransformEditor({ value, onChange, sourceName }: TransformEditor
     };
   }, [sourceName, maximized]);
 
-  // Close maximized editor on Escape
+  // Close maximized editor on Escape (capture so parent SideDrawer stays open)
   useEffect(() => {
     if (!maximized) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.stopImmediatePropagation();
+        e.preventDefault();
         setMaximized(false);
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [maximized]);
 
   const parsedSample = useMemo(() => {
@@ -506,8 +509,8 @@ export function TransformEditor({ value, onChange, sourceName }: TransformEditor
         {preview && <div style={{ marginTop: '4px' }}>{renderPreviewSummary()}</div>}
       </div>
 
-      {/* Maximized 3-Pane Transform IDE Modal */}
-      {maximized && (
+      {/* Maximized 3-Pane Transform IDE Modal (portaled to body so parent transforms never clip it) */}
+      {maximized && createPortal(
         <div
           role="dialog"
           aria-modal="true"
@@ -515,7 +518,9 @@ export function TransformEditor({ value, onChange, sourceName }: TransformEditor
           style={{
             position: 'fixed',
             inset: 0,
-            zIndex: 1000,
+            width: '100vw',
+            height: '100dvh',
+            zIndex: 1100,
             background: 'rgba(5, 6, 10, 0.86)',
             backdropFilter: 'blur(8px)',
             display: 'flex',
@@ -766,7 +771,8 @@ export function TransformEditor({ value, onChange, sourceName }: TransformEditor
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );

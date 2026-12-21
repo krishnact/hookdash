@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { XIcon } from './Icons.tsx';
 
 interface SideDrawerProps {
@@ -12,7 +13,7 @@ interface SideDrawerProps {
 
 /**
  * Reusable on-demand right slide-over drawer used for both Create and Edit forms,
- * keeping primary data tables full-width while giving editors plenty of breathing room.
+ * rendered into `document.body` via portal so parent transforms/animations never clip it.
  */
 export function SideDrawer({
   open,
@@ -24,18 +25,24 @@ export function SideDrawer({
 }: SideDrawerProps) {
   useEffect(() => {
     if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [open, onClose]);
 
   if (!open) return null;
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
@@ -44,8 +51,10 @@ export function SideDrawer({
       style={{
         position: 'fixed',
         inset: 0,
+        width: '100vw',
+        height: '100dvh',
         zIndex: 900,
-        background: 'rgba(5, 6, 10, 0.7)',
+        background: 'rgba(5, 6, 10, 0.72)',
         backdropFilter: 'blur(4px)',
         display: 'flex',
         justifyContent: 'flex-end',
@@ -88,8 +97,9 @@ export function SideDrawer({
           </button>
         </div>
 
-        <div style={{ flex: 1, overflowY: 'auto' }}>{children}</div>
+        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
