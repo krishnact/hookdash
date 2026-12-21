@@ -120,10 +120,17 @@ export function Diagnostics({ onSystemStatusChange }: DiagnosticsProps = {}) {
       setFeedback(null);
       const res = await api.clearRejectedSpool();
       await load();
-      setFeedback({
-        type: 'success',
-        message: `Deleted ${Number(res.deleted ?? 0).toLocaleString()} rejected spool file(s). Remaining: ${Number(res.remaining ?? 0).toLocaleString()}${res.counts_approximate ? '+' : ''}${res.more_remaining ? ' — click again to delete more.' : '.'}`,
-      });
+      if (res.busy) {
+        setFeedback({
+          type: 'error',
+          message: 'Background spool cleanup is currently running. Wait a moment and try again, or delete directly on the host with: find ./data/spool/rejected -name \'*.spool\' -delete',
+        });
+      } else {
+        setFeedback({
+          type: 'success',
+          message: `Deleted ${Number(res.deleted ?? 0).toLocaleString()} rejected spool file(s). Remaining: ${Number(res.remaining ?? 0).toLocaleString()}${res.counts_approximate ? '+' : ''}${res.more_remaining ? ' — click again to delete more (for millions of files, host CLI cleanup is fastest).' : '.'}`,
+        });
+      }
     } catch (err: any) {
       setFeedback({ type: 'error', message: err.message || 'Failed to clear rejected spool files.' });
     } finally {

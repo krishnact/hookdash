@@ -117,6 +117,7 @@ export class WebhookSpool {
   private oldestPendingMtimeMs: number | null = null;
   private countingDirs = false;
   private pruningRejected = false;
+  private cancelPrune = false;
   private lastDropWarnAt = 0;
   private lastDrainAt: string | null = null;
   private lastDrainError: string | null = null;
@@ -495,8 +496,13 @@ export class WebhookSpool {
   /**
    * Asynchronously delete expired or over-cap files from `rejected/` in small chunks
    * yielding to the event loop so it never blocks ingestion or API requests.
+   * Bounded by both `maxDeletes` and `maxChecks` so millions of fresh files never
+   * monopolize `pruningRejected` for minutes calling `statAsync`.
    */
-  async pruneRejectedOnce(maxDeletes = 1000): Promise<{ deleted: number; more_remaining: boolean }> {
+  async pruneRejectedOnce(
+    maxDeletes = 1000,
+    maxChecks = Math.max(maxDeletes * 5, 5000),
+  ): Promise<{ deleted: number; more_remaining: boolean }> {
     if (this.pruningRejected) {
       return { deleted: 0, more_remaining: false };
     }
@@ -505,8 +511,10 @@ export class WebhookSpool {
     }
 
     this.pruningRejected = true;
+    this.cancelPrune = false;
     let deleted = 0;
-    let seenMore = false;
+    let checked = 0;
+    let stoppedEarly = false;
     const cutoffMs =
       this.rejectedRetentionDays > 0
         ? Date.now() - this.rejectedRetentionDays * 24 * 60 * 60 * 1000
@@ -515,8 +523,11 @@ export class WebhookSpool {
 
     try {
       const dir = await opendir(this.rejectedDir);
-      let checked = 0;
       for await (const entry of dir) {
+        if (this.stopRequested || this.cancelPrune) {
+          stoppedEarly = true;
+          break;
+        }
         if (!entry.name.endsWith('.spool')) continue;
         checked++;
         const fullPath = join(this.rejectedDir, entry.name);
@@ -539,14 +550,16 @@ export class WebhookSpool {
           try {
             await unlinkAsync(fullPath);
             deleted++;
-            this.rejectedCount = Math.max(0, this.rejectedCount - 1);
+            if (!this.rejectedCountCapped) {
+              this.rejectedCount = Math.max(0, this.rejectedCount - 1);
+            }
           } catch {
             // Ignore
           }
         }
 
-        if (deleted >= maxDeletes) {
-          seenMore = true;
+        if (deleted >= maxDeletes || checked >= maxChecks) {
+          stoppedEarly = true;
           break;
         }
         if (checked % 100 === 0) {
@@ -554,10 +567,8 @@ export class WebhookSpool {
         }
       }
 
-      if (!seenMore && !this.rejectedCountCapped && deleted === 0 && excessTarget === 0) {
-        // Scan reached end cleanly
-      } else if (!seenMore) {
-        // We scanned the entire directory to EOF
+      if (!stoppedEarly) {
+        // Reached EOF cleanly: reconcile exact count
         this.rejectedCountCapped = false;
         this.rejectedCount = Math.max(0, checked - deleted);
       }
@@ -567,7 +578,7 @@ export class WebhookSpool {
           `[hookdash-spool] Pruned ${deleted} file(s) from spool/rejected (remaining: ${this.rejectedCount}${this.rejectedCountCapped ? '+' : ''})`,
         );
       }
-      return { deleted, more_remaining: seenMore };
+      return { deleted, more_remaining: stoppedEarly };
     } catch {
       return { deleted, more_remaining: false };
     } finally {
@@ -577,19 +588,34 @@ export class WebhookSpool {
 
   /**
    * Manually clear rejected spool files in a bounded, non-blocking batch.
+   * Preempts any active background prune pass so manual clicks are never stuck returning 0.
    */
-  async clearRejected(maxDeletes = 5000): Promise<{ deleted: number; remaining: number; counts_approximate: boolean; more_remaining: boolean }> {
-    const startedWait = this.pruningRejected;
-    if (startedWait) {
-      return {
-        deleted: 0,
-        remaining: this.rejectedCount,
-        counts_approximate: this.rejectedCountCapped,
-        more_remaining: true,
-      };
+  async clearRejected(maxDeletes = 5000): Promise<{
+    deleted: number;
+    remaining: number;
+    counts_approximate: boolean;
+    more_remaining: boolean;
+    busy?: boolean;
+  }> {
+    if (this.pruningRejected) {
+      this.cancelPrune = true;
+      const deadline = Date.now() + 1500;
+      while (this.pruningRejected && Date.now() < deadline) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 25));
+      }
+      if (this.pruningRejected) {
+        return {
+          deleted: 0,
+          remaining: this.rejectedCount,
+          counts_approximate: this.rejectedCountCapped,
+          more_remaining: true,
+          busy: true,
+        };
+      }
     }
 
     this.pruningRejected = true;
+    this.cancelPrune = false;
     let deleted = 0;
     let seenMore = false;
     let checked = 0;
@@ -601,7 +627,9 @@ export class WebhookSpool {
         try {
           await unlinkAsync(join(this.rejectedDir, entry.name));
           deleted++;
-          this.rejectedCount = Math.max(0, this.rejectedCount - 1);
+          if (!this.rejectedCountCapped) {
+            this.rejectedCount = Math.max(0, this.rejectedCount - 1);
+          }
         } catch {
           // Ignore
         }

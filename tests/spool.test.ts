@@ -105,4 +105,31 @@ describe('WebhookSpool (durable disk WAL)', () => {
     expect(spool.getStatus().rejected_files).toBe(0);
     expect(spool.getStatus().warning).toBe(false);
   });
+
+  it('bounds pruneRejectedOnce checks so huge fresh directories never lock clearRejected()', async () => {
+    const spool = new WebhookSpool(
+      tmpDir,
+      async () => 'rejected',
+      {
+        rejectedMaxFiles: 100,
+        rejectedRetentionDays: 7,
+      },
+    );
+
+    for (let i = 0; i < 6; i++) {
+      spool.writeAndVerify({ sourceName: 'bad', headers: {}, rawBody: Buffer.from(String(i)) });
+    }
+    await spool.drainOnce();
+
+    // Pass maxChecks=3 on 6 fresh files -> stops early instead of scanning all 6
+    const pruned = await spool.pruneRejectedOnce(10, 3);
+    expect(pruned.deleted).toBe(0);
+    expect(pruned.more_remaining).toBe(true);
+
+    // clearRejected() runs immediately and clears all 6
+    const cleared = await spool.clearRejected();
+    expect(cleared.busy).toBeUndefined();
+    expect(cleared.deleted).toBe(6);
+    expect(cleared.remaining).toBe(0);
+  });
 });
