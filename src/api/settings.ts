@@ -16,6 +16,12 @@ import {
   resetRetentionSettings,
   saveRetentionSettings,
 } from '../db/retention.js';
+import {
+  getRuntimeLimitsState,
+  partialRuntimeLimitsSchema,
+  resetRuntimeLimits,
+  saveRuntimeLimits,
+} from '../runtime-limits.js';
 import { PAYLOAD_FILTER_OPS } from '../delivery/payload-filter.js';
 
 const SAVED_FILTERS_KEY = 'saved_event_filters';
@@ -194,6 +200,26 @@ export const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       ...record,
       status: await fastify.retentionCleaner.getStatus(),
     };
+  });
+
+  // Live Runtime Limits & Controls (ENV vars serve as starting defaults; DB overrides apply immediately)
+  fastify.get('/limits', async () => {
+    return getRuntimeLimitsState(db);
+  });
+
+  fastify.put('/limits', async (request, reply) => {
+    const parsed = partialRuntimeLimitsSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      const message = parsed.error.errors
+        .map((e) => `${e.path.join('.') || 'body'}: ${e.message}`)
+        .join('; ');
+      return reply.status(400).send({ error: message });
+    }
+    return saveRuntimeLimits(db, parsed.data);
+  });
+
+  fastify.delete('/limits', async () => {
+    return resetRuntimeLimits(db);
   });
 
   fastify.post('/retention/run', async (request, reply) => {

@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { normalizeHeaders } from './parser.js';
 import { systemState } from '../system-state.js';
 import { verifySourceAuthToken } from '../auth-tokens.js';
+import { getLiveRuntimeLimits } from '../runtime-limits.js';
 
 interface WebhookParams {
   source: string;
@@ -40,9 +41,9 @@ export default async function ingestionRoutes(fastify: FastifyInstance): Promise
       );
 
       // Self-loop guard: reject webhooks carrying outgoing Hookdash delivery headers
-      // unless explicitly opted in via ALLOW_WEBHOOK_LOOPS=true for chaining instances.
+      // unless opted in via ALLOW_WEBHOOK_LOOPS=true or Settings -> Limits.
       if (
-        process.env.ALLOW_WEBHOOK_LOOPS !== 'true' &&
+        !getLiveRuntimeLimits().allow_webhook_loops &&
         (headers['x-hookdash-delivery-id'] || headers['x-hookdash-batch'] === 'true')
       ) {
         fastify.log.warn(

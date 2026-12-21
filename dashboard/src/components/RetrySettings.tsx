@@ -3,6 +3,7 @@ import { api } from '../api/client.ts';
 import { RetentionSettings } from './RetentionSettings.tsx';
 import { BackupSettings } from './BackupSettings.tsx';
 import { AboutSettings } from './AboutSettings.tsx';
+import { RuntimeLimitsSettings } from './RuntimeLimitsSettings.tsx';
 import { AccountSettings, type AuthUserInfo } from './AccountSettings.tsx';
 import { UserManagement } from './UserManagement.tsx';
 import { HelpTooltip } from './HelpTooltip.tsx';
@@ -29,7 +30,7 @@ interface SettingsStateResponse {
   updated_at: string | null;
 }
 
-type SettingsTab = 'retry' | 'worker' | 'retention' | 'backup' | 'account' | 'users' | 'about';
+type SettingsTab = 'retry' | 'worker' | 'limits' | 'retention' | 'backup' | 'account' | 'users' | 'about';
 
 function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return '—';
@@ -180,6 +181,7 @@ export function RetrySettings({
   const tabs: { id: SettingsTab; label: string }[] = [
     { id: 'retry', label: 'Retry & Backoff' },
     { id: 'worker', label: 'Worker & Circuit' },
+    { id: 'limits', label: 'Limits' },
     { id: 'retention', label: 'Data Retention' },
     { id: 'backup', label: 'Backup & Restore' },
     ...(authEnabled ? [{ id: 'account' as SettingsTab, label: 'Account' }] : []),
@@ -249,7 +251,7 @@ export function RetrySettings({
         </span>
       </div>
 
-      {feedback && !['retention', 'backup', 'account', 'users', 'about'].includes(activeTab) && (
+      {feedback && !['limits', 'retention', 'backup', 'account', 'users', 'about'].includes(activeTab) && (
         <div className={`banner ${feedback.type === 'success' ? 'banner-success' : 'banner-error'}`}>
           <span>{feedback.message}</span>
           <button type="button" className="banner-close" onClick={() => setFeedback(null)} aria-label="Dismiss">
@@ -634,7 +636,12 @@ export function RetrySettings({
         </div>
       )}
 
-      {/* TAB 3: Data Retention */}
+      {/* TAB 3: Live Runtime Limits */}
+      {activeTab === 'limits' && (
+        <RuntimeLimitsSettings readOnly={currentUser?.role === 'view'} />
+      )}
+
+      {/* TAB 4: Data Retention */}
       {activeTab === 'retention' && <RetentionSettings />}
 
       {/* TAB 4: Backup & Restore */}

@@ -103,12 +103,12 @@ export class WebhookSpool {
   private pruneTimer: NodeJS.Timeout | null = null;
   private consecutiveFailures = 0;
 
-  private readonly pendingWarnThreshold: number;
-  private readonly rejectedWarnThreshold: number;
-  private readonly rejectedMaxFiles: number;
-  private readonly rejectedRetentionDays: number;
+  private pendingWarnThreshold: number;
+  private rejectedWarnThreshold: number;
+  private rejectedMaxFiles: number;
+  private rejectedRetentionDays: number;
   private readonly drainBatchSize: number;
-  private readonly countScanCap: number;
+  private countScanCap: number;
 
   private writtenTotal = 0;
   private drainedTotal = 0;
@@ -172,6 +172,34 @@ export class WebhookSpool {
     this.rateLimiter = rateLimiter;
   }
   private rateLimiter: EndpointRateLimiter | null = null;
+
+  /**
+   * Apply updated runtime spool limits immediately without restarting.
+   */
+  applyRuntimeLimits(limits: {
+    pendingWarnThreshold: number;
+    rejectedWarnThreshold: number;
+    rejectedMaxFiles: number;
+    rejectedRetentionDays: number;
+  }): void {
+    const prevCap = this.countScanCap;
+    this.pendingWarnThreshold = limits.pendingWarnThreshold;
+    this.rejectedWarnThreshold = limits.rejectedWarnThreshold;
+    this.rejectedMaxFiles = limits.rejectedMaxFiles;
+    this.rejectedRetentionDays = limits.rejectedRetentionDays;
+    this.countScanCap = Math.max(
+      Math.max(this.pendingWarnThreshold, this.rejectedWarnThreshold) * 5,
+      10_000,
+    );
+
+    if (
+      this.isStarted &&
+      this.countScanCap > prevCap &&
+      (this.pendingCountCapped || this.rejectedCountCapped || this.recycleBinCountCapped)
+    ) {
+      void this.refreshCountsAsync();
+    }
+  }
 
   /**
    * Synchronously persist an incoming webhook to disk, fsync, atomically promote

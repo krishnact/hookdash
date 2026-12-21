@@ -3,6 +3,7 @@ import { loadConfig } from './config/loader.js';
 import { initDatabase, closeDatabase } from './db/connection.js';
 import { DeliveryWorker } from './delivery/worker.js';
 import { EndpointRateLimiter } from './delivery/rate-limiter.js';
+import { initRuntimeLimits, getLiveRuntimeLimits } from './runtime-limits.js';
 
 function parseEnvMs(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -27,7 +28,8 @@ export async function runStandaloneWorker(options: {
     dbPath: options.dbUrl,
   });
 
-  await initDatabase(config);
+  const db = await initDatabase(config);
+  await initRuntimeLimits(db);
   const rateLimiter = new EndpointRateLimiter(config.redis);
   const worker = new DeliveryWorker(config, rateLimiter, options.workerId);
   await worker.start();
@@ -88,8 +90,11 @@ export async function runStandaloneWorker(options: {
     shuttingDown = true;
     isDraining = true;
 
-    const preStopMs = parseEnvMs('SHUTDOWN_PRE_STOP_MS', 0);
-    const drainTimeoutMs = parseEnvMs('SHUTDOWN_DRAIN_TIMEOUT_MS', 30_000);
+    // Refresh persisted runtime limits right before shutting down so UI changes apply immediately
+    await initRuntimeLimits(db).catch(() => {});
+    const liveLimits = getLiveRuntimeLimits();
+    const preStopMs = liveLimits.shutdown_pre_stop_ms;
+    const drainTimeoutMs = liveLimits.shutdown_drain_timeout_ms;
 
     console.log(`\n[hookdash-worker] ${signal} received, draining in-flight deliveries (timeout: ${drainTimeoutMs}ms)...`);
 

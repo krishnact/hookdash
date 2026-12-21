@@ -17,6 +17,11 @@ import { EndpointRateLimiter } from './delivery/rate-limiter.js';
 import { renderPrometheusMetrics } from './metrics.js';
 import { startSsePgListener, stopSsePgListener } from './api/sse.js';
 import { evaluateReadiness } from './api/system.js';
+import {
+  initRuntimeLimits,
+  runtimeLimitsEvents,
+  type RuntimeLimitsConfig,
+} from './runtime-limits.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -56,7 +61,23 @@ export async function createServer(config: HookdashConfig) {
   const rateLimiter = new EndpointRateLimiter(config.redis);
   const retentionCleaner = new RetentionCleaner(db, config);
   const cronScheduler = new CronScheduler(db, app);
+  const initialLimits = await initRuntimeLimits(db);
   const webhookSpool = new WebhookSpool();
+  webhookSpool.applyRuntimeLimits({
+    pendingWarnThreshold: initialLimits.spool_pending_warn_threshold,
+    rejectedWarnThreshold: initialLimits.spool_rejected_warn_threshold,
+    rejectedMaxFiles: initialLimits.spool_rejected_max_files,
+    rejectedRetentionDays: initialLimits.spool_rejected_retention_days,
+  });
+  const onLimitsUpdated = (next: RuntimeLimitsConfig) => {
+    webhookSpool.applyRuntimeLimits({
+      pendingWarnThreshold: next.spool_pending_warn_threshold,
+      rejectedWarnThreshold: next.spool_rejected_warn_threshold,
+      rejectedMaxFiles: next.spool_rejected_max_files,
+      rejectedRetentionDays: next.spool_rejected_retention_days,
+    });
+  };
+  runtimeLimitsEvents.on('limits:updated', onLimitsUpdated);
   webhookSpool.setRateLimiter(rateLimiter);
   webhookSpool.start();
 
@@ -89,6 +110,7 @@ export async function createServer(config: HookdashConfig) {
   app.decorate('forceWakeWorker', async () => ({ dispatched: 0, in_flight_count: 0 }));
 
   app.addHook('onClose', async () => {
+    runtimeLimitsEvents.off('limits:updated', onLimitsUpdated);
     webhookSpool.stop();
     cronScheduler.stop();
     retentionCleaner.stop();

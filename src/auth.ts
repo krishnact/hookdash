@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import bcrypt from 'bcryptjs';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
+import { getLiveRuntimeLimits } from './runtime-limits.js';
 
 export type UserRole = 'view' | 'admin';
 
@@ -365,7 +366,7 @@ export function isPublicRoute(method: string, routeUrl: string | undefined): boo
   if (
     routeUrl === '/metrics' &&
     (method === 'GET' || method === 'HEAD') &&
-    process.env.HOOKDASH_METRICS_PUBLIC === 'true'
+    getLiveRuntimeLimits().metrics_public
   ) {
     return true;
   }

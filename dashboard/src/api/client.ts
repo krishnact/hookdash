@@ -170,6 +170,12 @@ export const api = {
   runRetentionCleanup: (vacuum = false) =>
     request('/api/settings/retention/run', { method: 'POST', body: JSON.stringify({ vacuum }) }),
 
+  // Live Runtime Limits
+  getRuntimeLimits: () => request('/api/settings/limits'),
+  saveRuntimeLimits: (data: Record<string, any>) =>
+    request('/api/settings/limits', { method: 'PUT', body: JSON.stringify(data) }),
+  resetRuntimeLimits: () => request('/api/settings/limits', { method: 'DELETE' }),
+
   // Saved Event Log Filters (PostgreSQL-backed)
   getSavedEventFilters: () => request('/api/settings/saved-filters'),
   saveEventFilter: (data: { id?: string; name: string; state: Record<string, any> }) =>

@@ -5,6 +5,7 @@ import { DeliveryWorker } from './delivery/worker.js';
 import { closeDatabase } from './db/connection.js';
 import { runStandaloneWorker } from './worker-main.js';
 import { systemState } from './system-state.js';
+import { getLiveRuntimeLimits } from './runtime-limits.js';
 
 function parseEnvMs(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -73,8 +74,9 @@ program
         }
         shuttingDown = true;
 
-        const preStopMs = parseEnvMs('SHUTDOWN_PRE_STOP_MS', 0);
-        const drainTimeoutMs = parseEnvMs('SHUTDOWN_DRAIN_TIMEOUT_MS', 30_000);
+        const liveLimits = getLiveRuntimeLimits();
+        const preStopMs = liveLimits.shutdown_pre_stop_ms;
+        const drainTimeoutMs = liveLimits.shutdown_drain_timeout_ms;
         const deadline = Date.now() + preStopMs + drainTimeoutMs;
 
         console.log(`\n[hookdash] ${signal} received, starting graceful shutdown (drain timeout: ${drainTimeoutMs}ms)...`);
