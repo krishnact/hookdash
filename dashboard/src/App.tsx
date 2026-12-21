@@ -10,6 +10,7 @@ import { Playground } from './components/Playground.tsx';
 import { CronJobs } from './components/CronJobs.tsx';
 import { Diagnostics } from './components/Diagnostics.tsx';
 import { RetrySettings } from './components/RetrySettings.tsx';
+import { Analytics } from './components/Analytics.tsx';
 import { api, connectSSE } from './api/client.ts';
 
 const PAUSED_STORAGE_KEY = 'hookdash.updatesPaused';
@@ -235,11 +236,6 @@ export default function App() {
   const activeKey = selectedEventId ? 'event-detail' : currentPage;
   const meta = PAGE_META[activeKey] ?? PAGE_META.events;
 
-  const topSources: { name: string; count: number }[] = stats?.top_sources || [];
-  const maxSourceCount = Math.max(...topSources.map((s) => s.count), 1);
-  const topEventTypes: { type: string; count: number }[] = stats?.top_event_types || [];
-  const maxTypeCount = Math.max(...topEventTypes.map((t) => t.count), 1);
-
   return (
     <Layout
       currentPage={selectedEventId ? 'events' : currentPage}
@@ -301,79 +297,7 @@ export default function App() {
       {!selectedEventId && currentPage === 'retry' && <RetrySettings />}
 
       {!selectedEventId && currentPage === 'stats' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }} className="animate-fade-in">
-          <StatsCards stats={stats} expandedChart />
-
-          <div className="split-layout-even">
-            <div className="card">
-              <div className="card-header">
-                <h3 className="card-title">Top Sources</h3>
-                <span className="badge badge-neutral mono">{topSources.length}</span>
-              </div>
-              <div className="card-body">
-                {topSources.length === 0 ? (
-                  <div className="empty-state" style={{ padding: '18px' }}>No source data available yet.</div>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                    {topSources.map((s) => (
-                      <div key={s.name} style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12.5px' }}>
-                          <span className="badge badge-neutral">{s.name}</span>
-                          <strong className="mono">{s.count.toLocaleString()}</strong>
-                        </div>
-                        <div style={{ height: '5px', background: 'var(--surface-3)', borderRadius: '999px', overflow: 'hidden' }}>
-                          <div
-                            style={{
-                              height: '100%',
-                              width: `${(s.count / maxSourceCount) * 100}%`,
-                              background: 'linear-gradient(90deg, #3b82f6, #60a5fa)',
-                              borderRadius: '999px',
-                            }}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="card">
-              <div className="card-header">
-                <h3 className="card-title">Top Event Types</h3>
-                <span className="badge badge-neutral mono">{topEventTypes.length}</span>
-              </div>
-              <div className="card-body">
-                {topEventTypes.length === 0 ? (
-                  <div className="empty-state" style={{ padding: '18px' }}>No event type data available yet.</div>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                    {topEventTypes.map((et) => (
-                      <div key={et.type} style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', fontSize: '12.5px' }}>
-                          <span className="mono" style={{ fontSize: '12px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {et.type}
-                          </span>
-                          <strong className="mono">{et.count.toLocaleString()}</strong>
-                        </div>
-                        <div style={{ height: '5px', background: 'var(--surface-3)', borderRadius: '999px', overflow: 'hidden' }}>
-                          <div
-                            style={{
-                              height: '100%',
-                              width: `${(et.count / maxTypeCount) * 100}%`,
-                              background: 'linear-gradient(90deg, #10b981, #34d399)',
-                              borderRadius: '999px',
-                            }}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
+        <Analytics stats={stats} onSelectEvent={handleSelectEvent} />
       )}
     </Layout>
   );

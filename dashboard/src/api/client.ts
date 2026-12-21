@@ -217,5 +217,14 @@ export const api = {
 
   // Stats & Health
   getStats: () => request('/api/stats'),
+  getStatsBreakdown: (params: { search?: string; type?: 'all' | 'source' | 'endpoint' } = {}) => {
+    const sp = new URLSearchParams();
+    if (params.search) sp.set('search', params.search);
+    if (params.type && params.type !== 'all') sp.set('type', params.type);
+    const qs = sp.toString();
+    return request(`/api/stats/breakdown${qs ? `?${qs}` : ''}`);
+  },
+  getSourceStatsDetail: (id: string) => request(`/api/stats/sources/${id}`),
+  getEndpointStatsDetail: (id: string) => request(`/api/stats/endpoints/${id}`),
   getHealth: () => request('/api/health'),
 };
