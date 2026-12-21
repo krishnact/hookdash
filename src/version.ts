@@ -20,6 +20,8 @@ function resolveCommit(): { full: string; short: string } {
     process.env.HOOKDASH_GIT_COMMIT ||
     process.env.GIT_COMMIT ||
     process.env.COMMIT_SHA ||
+    process.env.SOURCE_COMMIT ||
+    process.env.GIT_SHA ||
     '';
   if (envCommit.trim()) {
     const clean = envCommit.trim();

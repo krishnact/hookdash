@@ -30,6 +30,8 @@ services:
     build:
       context: ${HOOKDASH_REPO_URL:-https://github.com/krishnact/hookdash.git#main}
       dockerfile: Dockerfile
+      args:
+        BUILDKIT_CONTEXT_KEEP_GIT_DIR: "1"
     user: "${PUID:-1000}:${PGID:-1000}"
     env_file:
       - .env
@@ -56,6 +58,8 @@ services:
     build:
       context: ${HOOKDASH_REPO_URL:-https://github.com/krishnact/hookdash.git#main}
       dockerfile: Dockerfile
+      args:
+        BUILDKIT_CONTEXT_KEEP_GIT_DIR: "1"
     user: "${PUID:-1000}:${PGID:-1000}"
     command: ["node", "dist/worker.js"]
     env_file:
