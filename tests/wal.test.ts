@@ -301,6 +301,94 @@ describe('SegmentedWal', () => {
       wal.close();
     }
   });
+
+  it('quarantines mid-segment damaged B while preserving file and draining intact A and C (#2)', async () => {
+    const seg1Path = join(tmpDir, 'wal-000001.log');
+    const wal1 = new SegmentedWal(tmpDir, async () => 'accepted', { groupCommitMs: 0 });
+    await wal1.appendAndVerify({ eventId: 'evt-A', sourceName: 's', headers: {}, rawBody: Buffer.from('{"id":"A"}') });
+    const bMeta = await wal1.appendAndVerify({ eventId: 'evt-B', sourceName: 's', headers: {}, rawBody: Buffer.from('{"id":"B"}') });
+    await wal1.appendAndVerify({ eventId: 'evt-C', sourceName: 's', headers: {}, rawBody: Buffer.from('{"id":"C"}') });
+    wal1.close();
+
+    // Corrupt a single byte inside frame B's payload (after its 36-byte header)
+    const origSize = statSync(seg1Path).size;
+    const raw = readFileSync(seg1Path);
+    raw[bMeta.offset + 40] ^= 0xff;
+    const { writeFileSync } = await import('node:fs');
+    writeFileSync(seg1Path, raw);
+
+    const drained: string[] = [];
+    const wal2 = new SegmentedWal(
+      tmpDir,
+      async (env) => {
+        drained.push(env.event_id);
+        return 'accepted';
+      },
+      { groupCommitMs: 0 },
+    );
+    try {
+      // Original file MUST NOT be truncated!
+      expect(statSync(seg1Path).size).toBe(origSize);
+      const st = wal2.getStatus();
+      expect(st.recovery_halted).toBe(false);
+      expect(st.corruption_events).toHaveLength(1);
+      expect(st.corruption_events[0].segment).toBe(1);
+      expect(st.corruption_events[0].offset).toBe(bMeta.offset);
+      expect(st.corruption_events[0].reason).toBe('checksum_mismatch_mid_segment');
+
+      const res = await wal2.drainOnce();
+      expect(res.drained).toBe(2);
+      expect(res.rejected).toBe(1);
+      expect(drained).toEqual(['evt-A', 'evt-C']);
+      expect(existsSync(wal2.rejectedLogPath)).toBe(true);
+    } finally {
+      wal2.close();
+    }
+
+    // Repeated restart after quarantine must not replay A/B/C
+    const replayed: string[] = [];
+    const wal3 = new SegmentedWal(
+      tmpDir,
+      async (env) => {
+        replayed.push(env.event_id);
+        return 'accepted';
+      },
+      { groupCommitMs: 0 },
+    );
+    try {
+      const r3 = await wal3.drainOnce();
+      expect(r3.drained).toBe(0);
+      expect(r3.rejected).toBe(0);
+      expect(replayed).toEqual([]);
+    } finally {
+      wal3.close();
+    }
+  });
+
+  it('halts and preserves segment on corrupt frame length header without truncating (#2)', async () => {
+    const seg1Path = join(tmpDir, 'wal-000001.log');
+    const wal1 = new SegmentedWal(tmpDir, async () => 'accepted', { groupCommitMs: 0 });
+    await wal1.appendAndVerify({ eventId: 'evt-ok', sourceName: 's', headers: {}, rawBody: Buffer.from('{"ok":1}') });
+    wal1.close();
+
+    // Append garbage frame with impossible uint32BE length (0x7fffffff > 16 MB)
+    const badLen = Buffer.alloc(40, 0xaa);
+    badLen.writeUInt32BE(0x7fffffff, 0);
+    appendFileSync(seg1Path, badLen);
+    const sizeWithBadLen = statSync(seg1Path).size;
+
+    const wal2 = new SegmentedWal(tmpDir, async () => 'accepted', { groupCommitMs: 0 });
+    try {
+      expect(statSync(seg1Path).size).toBe(sizeWithBadLen); // NOT truncated!
+      const st = wal2.getStatus();
+      expect(st.recovery_halted).toBe(true);
+      expect(st.corruption_events[0].reason).toBe('invalid_frame_length');
+      const res = await wal2.drainOnce();
+      expect(res.drained).toBe(0);
+    } finally {
+      wal2.close();
+    }
+  });
 });
 
 describe('SourceTokenCache', () => {

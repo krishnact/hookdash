@@ -56,6 +56,13 @@ export interface WalOptions {
   rejectedMaxBytes?: number;
 }
 
+export interface WalCorruptionEvent {
+  segment: number;
+  offset: number;
+  reason: 'invalid_frame_length' | 'checksum_mismatch_mid_segment' | 'tail_checksum_mismatch';
+  detail: string;
+}
+
 export interface WalStatus {
   wal_dir: string;
   active_segment: number;
@@ -73,6 +80,8 @@ export interface WalStatus {
   group_commit_ms: number;
   fsync_batches_total: number;
   draining: boolean;
+  recovery_halted: boolean;
+  corruption_events: WalCorruptionEvent[];
   last_drain_at: string | null;
   last_drain_error: string | null;
 }
@@ -164,6 +173,8 @@ export class SegmentedWal {
   private recycleBinBytes = 0;
   private lastDrainAt: string | null = null;
   private lastDrainError: string | null = null;
+  private recoveryHalted = false;
+  private corruptionEvents: WalCorruptionEvent[] = [];
 
   private handler: WalDrainHandler;
   private rateLimiter: EndpointRateLimiter | null = null;
@@ -261,8 +272,14 @@ export class SegmentedWal {
   }
 
   /**
-   * Scan the active segment starting from checkpoint offset (if same segment) or 0,
-   * truncating any incomplete/corrupt tail frame left by a hard crash mid-write.
+   * Scan the active segment starting from checkpoint offset (if same segment) or 0.
+   *
+   * - Auto-truncates ONLY demonstrably incomplete final writes (truncated header or
+   *   incomplete payload with valid frame length at EOF).
+   * - Preserves the original file intact on ambiguous corruption (invalid length header,
+   *   or checksum failure at EOF) and halts recovery for explicit inspection.
+   * - Allows drainOnce() to quarantine mid-segment checksum failures when framing
+   *   boundaries are verified intact by subsequent valid frames.
    */
   private recoverSegmentTail(segment: number): void {
     const filePath = this.segmentPath(segment);
@@ -281,6 +298,7 @@ export class SegmentedWal {
       const header = Buffer.allocUnsafe(WAL_FRAME_HEADER_BYTES);
 
       while (pos < fileSize) {
+        // Case A: demonstrably incomplete final header
         if (fileSize - pos < WAL_FRAME_HEADER_BYTES) {
           console.warn(`[hookrelay-wal] Truncating incomplete tail header in ${formatSegmentFilename(segment)} at offset ${pos}`);
           ftruncateSync(fd, pos);
@@ -290,23 +308,49 @@ export class SegmentedWal {
         }
         readFullySync(fd, header, pos);
         const payloadLen = header.readUInt32BE(0);
+
+        // Case C: corrupt / impossible length header -> framing untrustworthy, NEVER truncate
+        if (payloadLen === 0 || payloadLen > WAL_MAX_RECORD_BYTES) {
+          const detail = `Invalid frame length ${payloadLen} in ${formatSegmentFilename(segment)} at offset ${pos}; preserving file and halting recovery.`;
+          console.error(`[hookrelay-wal] ${detail}`);
+          this.corruptionEvents.push({ segment, offset: pos, reason: 'invalid_frame_length', detail });
+          this.recoveryHalted = true;
+          this.lastDrainError = detail;
+          this.segmentSizes.set(segment, fileSize);
+          return;
+        }
+
         const frameLen = WAL_FRAME_HEADER_BYTES + payloadLen;
-        if (payloadLen > WAL_MAX_RECORD_BYTES || pos + frameLen > fileSize) {
+        // Case B: demonstrably incomplete final frame payload (EOF mid-frame)
+        if (pos + frameLen > fileSize) {
           console.warn(`[hookrelay-wal] Truncating incomplete tail frame in ${formatSegmentFilename(segment)} at offset ${pos}`);
           ftruncateSync(fd, pos);
           fsyncSync(fd);
           this.segmentSizes.set(segment, pos);
           return;
         }
+
         const frameBuf = Buffer.allocUnsafe(frameLen);
         readFullySync(fd, frameBuf, pos);
         try {
           verifyWalFrame(frameBuf);
-        } catch {
-          console.warn(`[hookrelay-wal] Truncating corrupted tail frame in ${formatSegmentFilename(segment)} at offset ${pos}`);
-          ftruncateSync(fd, pos);
-          fsyncSync(fd);
-          this.segmentSizes.set(segment, pos);
+        } catch (err) {
+          const nextPos = pos + frameLen;
+          if (nextPos < fileSize && this.hasValidFrameAt(fd, nextPos, fileSize)) {
+            // Case D1: Mid-segment damaged frame, next boundary is demonstrably valid -> preserve file & continue scan
+            const detail = `Damaged frame in ${formatSegmentFilename(segment)} at offset ${pos} (${(err as Error).message}); next frame boundary is intact, will quarantine during drain.`;
+            console.warn(`[hookrelay-wal] ${detail}`);
+            this.corruptionEvents.push({ segment, offset: pos, reason: 'checksum_mismatch_mid_segment', detail });
+            pos = nextPos;
+            continue;
+          }
+          // Case D2: Ambiguous checksum mismatch at EOF or unverified boundary -> preserve file & halt!
+          const detail = `Ambiguous checksum mismatch in ${formatSegmentFilename(segment)} at offset ${pos} (${(err as Error).message}); preserving original file and halting recovery.`;
+          console.error(`[hookrelay-wal] ${detail}`);
+          this.corruptionEvents.push({ segment, offset: pos, reason: 'tail_checksum_mismatch', detail });
+          this.recoveryHalted = true;
+          this.lastDrainError = detail;
+          this.segmentSizes.set(segment, fileSize);
           return;
         }
         pos += frameLen;
@@ -314,6 +358,24 @@ export class SegmentedWal {
       this.segmentSizes.set(segment, fileSize);
     } finally {
       closeSync(fd);
+    }
+  }
+
+  private hasValidFrameAt(fd: number, offset: number, fileSize: number): boolean {
+    if (fileSize - offset < WAL_FRAME_HEADER_BYTES) return false;
+    const header = Buffer.allocUnsafe(WAL_FRAME_HEADER_BYTES);
+    readFullySync(fd, header, offset);
+    const len = header.readUInt32BE(0);
+    if (len === 0 || len > WAL_MAX_RECORD_BYTES) return false;
+    const totalLen = WAL_FRAME_HEADER_BYTES + len;
+    if (offset + totalLen > fileSize) return false;
+    const buf = Buffer.allocUnsafe(totalLen);
+    readFullySync(fd, buf, offset);
+    try {
+      verifyWalFrame(buf);
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -553,7 +615,7 @@ export class SegmentedWal {
   }
 
   async drainOnce(maxRecords = 500): Promise<{ drained: number; rejected: number; pending_bytes: number }> {
-    if (this.isDraining) {
+    if (this.isDraining || this.recoveryHalted) {
       return { drained: 0, rejected: 0, pending_bytes: this.computePendingBytes() };
     }
     this.isDraining = true;
@@ -600,8 +662,15 @@ export class SegmentedWal {
             if (liveSize - pos < WAL_FRAME_HEADER_BYTES) break;
             readFullySync(fd, header, pos);
             const payloadLen = header.readUInt32BE(0);
+            if (payloadLen === 0 || payloadLen > WAL_MAX_RECORD_BYTES) {
+              const detail = `Corrupted WAL frame length ${payloadLen} in ${formatSegmentFilename(seg)}@${pos}; halting drain.`;
+              this.corruptionEvents.push({ segment: seg, offset: pos, reason: 'invalid_frame_length', detail });
+              this.recoveryHalted = true;
+              this.lastDrainError = detail;
+              return { drained, rejected, pending_bytes: this.computePendingBytes() };
+            }
             const frameLen = WAL_FRAME_HEADER_BYTES + payloadLen;
-            if (payloadLen > WAL_MAX_RECORD_BYTES || pos + frameLen > liveSize) break;
+            if (pos + frameLen > liveSize) break;
 
             const frameBuf = Buffer.allocUnsafe(frameLen);
             readFullySync(fd, frameBuf, pos);
@@ -611,10 +680,19 @@ export class SegmentedWal {
               const payload = verifyWalFrame(frameBuf);
               envelope = JSON.parse(payload.toString('utf8')) as SpoolEnvelope;
             } catch (corruptErr) {
+              const nextPos = pos + frameLen;
+              const framingTrustworthy = nextPos < liveSize && this.hasValidFrameAt(fd, nextPos, liveSize);
+              if (!framingTrustworthy) {
+                const detail = `Ambiguous corrupted WAL frame in ${formatSegmentFilename(seg)}@${pos}: ${(corruptErr as Error).message}; halting drain.`;
+                this.corruptionEvents.push({ segment: seg, offset: pos, reason: 'tail_checksum_mismatch', detail });
+                this.recoveryHalted = true;
+                this.lastDrainError = detail;
+                return { drained, rejected, pending_bytes: this.computePendingBytes() };
+              }
               this.appendSideLog(frameBuf);
               rejected++;
               this.rejectedTotal++;
-              this.lastDrainError = `Corrupted WAL frame in ${formatSegmentFilename(seg)}@${pos}: ${(corruptErr as Error).message}`;
+              this.lastDrainError = `Quarantined corrupted WAL frame in ${formatSegmentFilename(seg)}@${pos}: ${(corruptErr as Error).message}`;
               pos += frameLen;
               this.persistCheckpoint({ segment: seg, offset: pos });
               processed++;
@@ -862,6 +940,8 @@ export class SegmentedWal {
       group_commit_ms: this.groupCommitMs,
       fsync_batches_total: this.fsyncBatchesTotal,
       draining: this.isDraining,
+      recovery_halted: this.recoveryHalted,
+      corruption_events: [...this.corruptionEvents],
       last_drain_at: this.lastDrainAt,
       last_drain_error: this.lastDrainError,
     };
