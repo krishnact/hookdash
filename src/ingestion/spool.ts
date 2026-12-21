@@ -12,6 +12,7 @@ import {
   unlinkSync,
   writeSync,
 } from 'node:fs';
+import { opendir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { nanoid } from 'nanoid';
 import { getPool, withTransaction } from '../db/connection.js';
@@ -77,6 +78,10 @@ export class WebhookSpool {
   private writtenTotal = 0;
   private drainedTotal = 0;
   private rejectedTotal = 0;
+  private pendingCount = 0;
+  private rejectedCount = 0;
+  private oldestPendingMtimeMs: number | null = null;
+  private countingRejected = false;
   private lastDrainAt: string | null = null;
   private lastDrainError: string | null = null;
 
@@ -172,6 +177,10 @@ export class WebhookSpool {
     }
 
     this.writtenTotal++;
+    this.pendingCount++;
+    if (this.oldestPendingMtimeMs === null) {
+      this.oldestPendingMtimeMs = Date.now();
+    }
     this.scheduleDrain();
     return { eventId, filePath: pendingPath, sha256, receivedAt };
   }
@@ -180,9 +189,34 @@ export class WebhookSpool {
     if (this.isStarted) return;
     this.isStarted = true;
     this.stopRequested = false;
+    void this.refreshRejectedCountAsync();
     this.scheduleDrain();
-    const pending = this.listPendingFiles().length;
-    console.log(`[hookdash-spool] Durable disk spool ready at ${this.spoolDir} (${pending} pending file(s))`);
+    console.log(`[hookdash-spool] Durable disk spool ready at ${this.spoolDir}`);
+  }
+
+  /**
+   * Stream-count existing rejected spool files asynchronously via `opendir`
+   * so startup and `/api/health` never block the event loop or allocate
+   * multi-million-entry arrays with `readdirSync`.
+   */
+  private async refreshRejectedCountAsync(): Promise<void> {
+    if (this.countingRejected) return;
+    this.countingRejected = true;
+    try {
+      let count = 0;
+      const dir = await opendir(this.rejectedDir);
+      for await (const entry of dir) {
+        if (entry.name.endsWith('.spool')) {
+          count++;
+        }
+      }
+      // Prefer the scanned count unless in-flight rejections already pushed the counter higher
+      this.rejectedCount = Math.max(this.rejectedCount, count);
+    } catch {
+      // Ignore if directory is unavailable
+    } finally {
+      this.countingRejected = false;
+    }
   }
 
   stop(): void {
@@ -237,8 +271,20 @@ export class WebhookSpool {
 
     try {
       const files = this.listPendingFiles();
-      for (const file of files) {
+      this.pendingCount = files.length;
+      if (files.length > 0) {
+        try {
+          this.oldestPendingMtimeMs = statSync(join(this.pendingDir, files[0])).mtimeMs;
+        } catch {
+          this.oldestPendingMtimeMs = null;
+        }
+      } else {
+        this.oldestPendingMtimeMs = null;
+      }
+
+      for (let i = 0; i < files.length; i++) {
         if (this.stopRequested) break;
+        const file = files[i];
         const fullPath = join(this.pendingDir, file);
         let envelope: SpoolEnvelope;
 
@@ -255,6 +301,7 @@ export class WebhookSpool {
           this.moveToRejected(fullPath, file);
           rejected++;
           this.rejectedTotal++;
+          this.pendingCount = Math.max(0, this.pendingCount - 1);
           this.lastDrainError = `Corrupted spool file ${file}: ${(corruptErr as Error).message}`;
           continue;
         }
@@ -270,6 +317,7 @@ export class WebhookSpool {
             drained++;
             this.drainedTotal++;
           }
+          this.pendingCount = Math.max(0, this.pendingCount - 1);
           this.consecutiveFailures = 0;
           this.lastDrainError = null;
           this.lastDrainAt = new Date().toISOString();
@@ -282,14 +330,25 @@ export class WebhookSpool {
         }
       }
 
-      const remaining = this.listPendingFiles().length;
-      return { drained, rejected, remaining };
+      const remainingFiles = this.listPendingFiles();
+      this.pendingCount = remainingFiles.length;
+      if (remainingFiles.length > 0) {
+        try {
+          this.oldestPendingMtimeMs = statSync(join(this.pendingDir, remainingFiles[0])).mtimeMs;
+        } catch {
+          this.oldestPendingMtimeMs = null;
+        }
+      } else {
+        this.oldestPendingMtimeMs = null;
+      }
+      return { drained, rejected, remaining: remainingFiles.length };
     } finally {
       this.isDraining = false;
     }
   }
 
   private moveToRejected(fullPath: string, filename: string): void {
+    this.rejectedCount++;
     try {
       renameSync(fullPath, join(this.rejectedDir, filename));
     } catch {
@@ -423,28 +482,15 @@ export class WebhookSpool {
   }
 
   getStatus(): SpoolStatus {
-    const pending = this.listPendingFiles();
-    let rejectedCount = 0;
-    try {
-      rejectedCount = readdirSync(this.rejectedDir).filter((f) => f.endsWith('.spool')).length;
-    } catch {
-      rejectedCount = 0;
-    }
-
-    let oldestAgeMs: number | null = null;
-    if (pending.length > 0) {
-      try {
-        const stat = statSync(join(this.pendingDir, pending[0]));
-        oldestAgeMs = Math.max(0, Date.now() - stat.mtimeMs);
-      } catch {
-        oldestAgeMs = null;
-      }
-    }
+    const oldestAgeMs =
+      this.pendingCount > 0 && this.oldestPendingMtimeMs !== null
+        ? Math.max(0, Date.now() - this.oldestPendingMtimeMs)
+        : null;
 
     return {
       spool_dir: this.spoolDir,
-      pending_files: pending.length,
-      rejected_files: rejectedCount,
+      pending_files: this.pendingCount,
+      rejected_files: this.rejectedCount,
       oldest_pending_age_ms: oldestAgeMs,
       draining: this.isDraining,
       written_total: this.writtenTotal,

@@ -106,30 +106,37 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
   const fetchEndpoints = async (applyDefaultsToForm = false) => {
     try {
       setLoading(true);
-      const [data, retryState, healthState] = await Promise.all([
-        api.getEndpoints(),
-        api.getRetrySettings().catch(() => null),
-        api.getHealth().catch(() => null),
-      ]);
+      const data = await api.getEndpoints();
       setEndpoints(data);
-      if (healthState?.rate_limiter) {
-        setRateLimiterStatus(healthState.rate_limiter);
-      }
-      if (retryState?.settings) {
-        setDefaultTimeout(retryState.settings.default_timeout);
-        setDefaultMaxRetries(retryState.settings.default_max_retries);
-        setDefaultMaxInFlight(retryState.settings.default_max_in_flight ?? 5);
-        if (applyDefaultsToForm) {
-          setTimeoutMs(retryState.settings.default_timeout);
-          setMaxRetries(retryState.settings.default_max_retries);
-        }
-      }
       setError(null);
     } catch (err: any) {
       setError(err.message || 'Failed to load endpoints');
     } finally {
       setLoading(false);
     }
+
+    // Load secondary metadata in the background so Endpoints renders immediately
+    void api.getRetrySettings()
+      .then((retryState) => {
+        if (retryState?.settings) {
+          setDefaultTimeout(retryState.settings.default_timeout);
+          setDefaultMaxRetries(retryState.settings.default_max_retries);
+          setDefaultMaxInFlight(retryState.settings.default_max_in_flight ?? 5);
+          if (applyDefaultsToForm) {
+            setTimeoutMs(retryState.settings.default_timeout);
+            setMaxRetries(retryState.settings.default_max_retries);
+          }
+        }
+      })
+      .catch(() => null);
+
+    void api.getHealth()
+      .then((healthState) => {
+        if (healthState?.rate_limiter) {
+          setRateLimiterStatus(healthState.rate_limiter);
+        }
+      })
+      .catch(() => null);
   };
 
   useEffect(() => {
