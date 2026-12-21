@@ -248,6 +248,60 @@ docker compose exec hookrelay node scripts/reset-password.mjs --username <name>
 
 ---
 
+## Custom Headers (JSON)
+
+The **Custom Headers (JSON)** field (available on **Endpoints**, **Cron Jobs**, and the **Playground**) accepts a **flat JSON object of static string key/value pairs** (`{ "header-name": "value" }`):
+
+```json
+{
+  "authorization": "Bearer sk_live_example",
+  "x-api-key": "your-receiver-key",
+  "x-tenant-id": "acme-prod"
+}
+```
+
+### What IS and IS NOT supported in the UI field
+
+| Feature | Supported? | Notes |
+|---|---|---|
+| Static string key/value pairs | Yes | Standard HTTP header names and string values |
+| Multiple headers | Yes | Any number of keys in one flat JSON object |
+| Nested objects or arrays | No | Must be flat `{ "key": "string" }` |
+| `${ENV_VAR}` interpolation | No (UI/DB) | Only supported in optional YAML seeding (`examples/hookrelay.config.example.yml`) at startup |
+| Template expressions (`{{payload.id}}`) | No | Use a **Transform Script** (`transform_script`) for dynamic headers |
+| Comments or trailing commas | No | Must be strict valid JSON |
+
+### Use lowercase header names
+
+Incoming webhook headers are normalized to lowercase (`normalizeHeaders()`). Custom Headers JSON preserves the exact key casing you enter. Use **lowercase names** (e.g. `"authorization"`, `"content-type"`, `"x-api-key"`) so your value cleanly overrides an incoming header instead of sending duplicates like both `Authorization` and `authorization`.
+
+### Merge & override precedence
+
+| Context | Order (later entries override earlier ones) | Automatically stripped / reserved |
+|---|---|---|
+| **Single endpoint delivery** | 1. `content-type` (event's or `application/json`) → 2. Incoming event headers → 3. **Endpoint Custom Headers** → 4. `x-hookrelay-delivery-id`, `x-hookrelay-event-id`, `x-hookrelay-attempt` → 5. **Transform Script** output | `connection`, `host`, `content-length` stripped automatically |
+| **Batched endpoint delivery** | 1. `content-type: application/json` → 2. **Endpoint Custom Headers** → 3. `x-hookrelay-batch: true`, `x-hookrelay-batch-size` | Transform runs per event inside the batch envelope |
+| **Endpoint Test button** | 1. `content-type: application/json` → 2. `x-hookrelay-test: true` → 3. **Endpoint Custom Headers** | — |
+| **Cron Job (`http` / `webhook`)** | 1. `content-type: application/json` → 2. `x-hookrelay-cron: <job.name>` → 3. **Job Custom Headers** → 4. Provider signature (for `webhook` jobs) | — |
+| **Playground** | 1. `content-type: application/json` → 2. `x-hookrelay-playground: true` → 3. **Playground Custom Headers** (lowercased) → 4. `x-github-event` / `x-shopify-topic` & auto-signature | — |
+
+### Dynamic headers (use a Transform Script instead)
+
+To compute headers from the payload or incoming headers (for example forwarding a tenant ID or stripping a sensitive incoming header), leave static Custom Headers for fixed values and use the endpoint **Transform Script**:
+
+```js
+const tenantId = getField('data.object.metadata.tenant_id', 'unknown');
+const nextHeaders = { ...headers, 'x-tenant-id': String(tenantId) };
+delete nextHeaders['x-internal-debug'];
+return { payload, headers: nextHeaders };
+```
+
+### Security note
+
+Endpoint, cron, and playground custom headers are stored as **plain JSON in PostgreSQL** (not encrypted/masked) and returned by the API and in JSON exports/backups (`GET /api/endpoints/export`, `GET /api/backup/export`). Treat backups and admin access accordingly when placing receiver API keys or bearer tokens in Custom Headers.
+
+---
+
 ## Portable Data Folders & Backups
 
 `docker-compose.yml` uses **bind mounts** (no named Docker volumes) rooted at `${DATA_DIR:-./data}`:
