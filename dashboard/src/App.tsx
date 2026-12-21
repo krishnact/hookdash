@@ -1,7 +1,11 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Layout } from './components/Layout.tsx';
 import { StatsCards } from './components/StatsCards.tsx';
-import { EventList } from './components/EventList.tsx';
+import {
+  DEFAULT_EVENT_FILTER_STATE,
+  EventList,
+  type EventFilterState,
+} from './components/EventList.tsx';
 import { EventDetail } from './components/EventDetail.tsx';
 import { SourceList } from './components/SourceList.tsx';
 import { AuthTokens } from './components/AuthTokens.tsx';
@@ -88,6 +92,9 @@ export default function App() {
   const [events, setEvents] = useState<any[]>([]);
   const [totalEvents, setTotalEvents] = useState(0);
   const [page, setPage] = useState(1);
+  const [eventFilterState, setEventFilterState] = useState<EventFilterState>(
+    DEFAULT_EVENT_FILTER_STATE,
+  );
   const [filters, setFilters] = useState({
     search: '',
     source: '',
@@ -320,6 +327,8 @@ export default function App() {
             perPage={20}
             sources={sources}
             endpoints={endpoints}
+            initialFilterState={eventFilterState}
+            onFilterStateChange={setEventFilterState}
             onPageChange={setPage}
             onFilterChange={setFilters}
             onSelectEvent={handleSelectEvent}

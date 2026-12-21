@@ -125,6 +125,36 @@ function localInputToIso(value: string, endOfMinute = false): string {
   return parsed.toISOString();
 }
 
+export interface EventFilterState {
+  search: string;
+  selectedSources: string[];
+  selectedEndpoints: string[];
+  selectedStatuses: string[];
+  eventType: string;
+  datePreset: DatePresetId;
+  fromLocal: string;
+  toLocal: string;
+  fromIso: string;
+  toIso: string;
+  payloadRules: PayloadRule[];
+  filtersExpanded: boolean;
+}
+
+export const DEFAULT_EVENT_FILTER_STATE: EventFilterState = {
+  search: '',
+  selectedSources: [],
+  selectedEndpoints: [],
+  selectedStatuses: [],
+  eventType: '',
+  datePreset: 'all',
+  fromLocal: '',
+  toLocal: '',
+  fromIso: '',
+  toIso: '',
+  payloadRules: [],
+  filtersExpanded: false,
+};
+
 interface EventListProps {
   events: any[];
   total: number;
@@ -132,6 +162,8 @@ interface EventListProps {
   perPage: number;
   sources: any[];
   endpoints: any[];
+  initialFilterState?: EventFilterState;
+  onFilterStateChange?: (state: EventFilterState) => void;
   onPageChange: (page: number) => void;
   onFilterChange: (filters: any) => void;
   onSelectEvent: (id: string) => void;
@@ -153,26 +185,29 @@ export function EventList({
   perPage,
   sources,
   endpoints,
+  initialFilterState,
+  onFilterStateChange,
   onPageChange,
   onFilterChange,
   onSelectEvent,
   onEventsChanged,
 }: EventListProps) {
-  const [search, setSearch] = useState('');
-  const [selectedSources, setSelectedSources] = useState<string[]>([]);
-  const [selectedEndpoints, setSelectedEndpoints] = useState<string[]>([]);
-  const [selectedStatuses, setSelectedStatuses] = useState<string[]>([]);
-  const [eventType, setEventType] = useState('');
-  const [datePreset, setDatePreset] = useState<DatePresetId>('all');
-  const [fromLocal, setFromLocal] = useState('');
-  const [toLocal, setToLocal] = useState('');
-  const [fromIso, setFromIso] = useState('');
-  const [toIso, setToIso] = useState('');
-  const [payloadRules, setPayloadRules] = useState<PayloadRule[]>([]);
+  const init = initialFilterState ?? DEFAULT_EVENT_FILTER_STATE;
+  const [search, setSearch] = useState(init.search);
+  const [selectedSources, setSelectedSources] = useState<string[]>(init.selectedSources);
+  const [selectedEndpoints, setSelectedEndpoints] = useState<string[]>(init.selectedEndpoints);
+  const [selectedStatuses, setSelectedStatuses] = useState<string[]>(init.selectedStatuses);
+  const [eventType, setEventType] = useState(init.eventType);
+  const [datePreset, setDatePreset] = useState<DatePresetId>(init.datePreset);
+  const [fromLocal, setFromLocal] = useState(init.fromLocal);
+  const [toLocal, setToLocal] = useState(init.toLocal);
+  const [fromIso, setFromIso] = useState(init.fromIso);
+  const [toIso, setToIso] = useState(init.toIso);
+  const [payloadRules, setPayloadRules] = useState<PayloadRule[]>(init.payloadRules);
   const [payloadPathDraft, setPayloadPathDraft] = useState('');
   const [payloadOpDraft, setPayloadOpDraft] = useState<PayloadOp>('eq');
   const [payloadValueDraft, setPayloadValueDraft] = useState('');
-  const [filtersExpanded, setFiltersExpanded] = useState(false);
+  const [filtersExpanded, setFiltersExpanded] = useState(init.filtersExpanded);
 
   // Selection state (supports explicit IDs across pages AND "all matching current filters")
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -181,6 +216,7 @@ export function EventList({
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const headerCheckboxRef = useRef<HTMLInputElement | null>(null);
+  const filterEffectMountedRef = useRef(false);
 
   const invalidDateRange = Boolean(fromIso && toIso && Date.parse(fromIso) > Date.parse(toIso));
   const serializedPayloadFilter = payloadRules.length > 0 ? JSON.stringify(payloadRules) : '';
@@ -188,7 +224,47 @@ export function EventList({
   const endpointParam = selectedEndpoints.join(',');
   const statusParam = selectedStatuses.join(',');
 
+  // Persist UI filter state in parent so returning from Event Detail or other tabs restores it
   useEffect(() => {
+    onFilterStateChange?.({
+      search,
+      selectedSources,
+      selectedEndpoints,
+      selectedStatuses,
+      eventType,
+      datePreset,
+      fromLocal,
+      toLocal,
+      fromIso,
+      toIso,
+      payloadRules,
+      filtersExpanded,
+    });
+  }, [
+    search,
+    selectedSources,
+    selectedEndpoints,
+    selectedStatuses,
+    eventType,
+    datePreset,
+    fromLocal,
+    toLocal,
+    fromIso,
+    toIso,
+    payloadRules,
+    filtersExpanded,
+    onFilterStateChange,
+  ]);
+
+  useEffect(() => {
+    if (!filterEffectMountedRef.current) {
+      filterEffectMountedRef.current = true;
+      return;
+    }
+    // Clear selection when filter criteria change so bulk actions never target stale results
+    setSelectedIds(new Set());
+    setSelectAllMatching(false);
+
     if (invalidDateRange) return;
     const handler = setTimeout(() => {
       onFilterChange({
@@ -205,12 +281,6 @@ export function EventList({
 
     return () => clearTimeout(handler);
   }, [search, sourceParam, endpointParam, statusParam, eventType, fromIso, toIso, serializedPayloadFilter, invalidDateRange]);
-
-  // Clear selection when filter criteria change so bulk actions never target stale results
-  useEffect(() => {
-    setSelectedIds(new Set());
-    setSelectAllMatching(false);
-  }, [search, sourceParam, endpointParam, statusParam, eventType, fromIso, toIso, serializedPayloadFilter]);
 
   const currentFilters = () => {
     const f: Record<string, any> = {};
