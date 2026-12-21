@@ -7,7 +7,7 @@
 Receive, verify, durably persist, filter, transform, batch, rate-limit, retry, and monitor webhooks — with Caddy load-balancing health checks and graceful queue-draining shutdown.
 
 [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Node.js](https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg)](https://nodejs.org)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D26-brightgreen.svg)](https://nodejs.org)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-19-336791.svg)](https://www.postgresql.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-blue.svg)](https://www.typescriptlang.org/)
 
@@ -108,7 +108,7 @@ Open `http://127.0.0.1:9090` and sign in with `HOOKDASH_USERNAME` / `HOOKDASH_PA
 
 ### Standalone Node.js
 
-Requires **Node.js ≥ 18** (20/24 LTS recommended) and **PostgreSQL 19** (Redis optional):
+Requires **Node.js ≥ 26** (Active LTS) and **PostgreSQL 19** (Redis optional):
 
 ```bash
 npm ci && npm run build:server

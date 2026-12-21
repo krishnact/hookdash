@@ -83,7 +83,7 @@ export default defineConfig({
     worker: 'src/worker-main.ts',
   },
   format: ['esm'],
-  target: 'node22',
+  target: 'node26',
   outDir: 'dist',
   clean: true,
   splitting: false,
