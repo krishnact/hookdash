@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { api } from '../api/client.ts';
 import { StatusBadge } from './StatusBadge.tsx';
 import { MultiSelectDropdown } from './MultiSelectDropdown.tsx';
+import { SavedFiltersMenu, type SavedEventFilter } from './SavedFiltersMenu.tsx';
 import {
   ClockIcon,
   PauseIcon,
@@ -512,6 +513,53 @@ export function EventList({
     }
   };
 
+  const currentFilterState: EventFilterState = {
+    search,
+    selectedSources,
+    selectedEndpoints,
+    selectedStatuses,
+    eventType,
+    datePreset,
+    fromLocal,
+    toLocal,
+    fromIso,
+    toIso,
+    payloadRules,
+    filtersExpanded,
+  };
+
+  const loadSavedFilter = (flt: SavedEventFilter) => {
+    const st = flt.state;
+    setSearch(st.search ?? '');
+    setSelectedSources(Array.isArray(st.selectedSources) ? st.selectedSources : []);
+    setSelectedEndpoints(Array.isArray(st.selectedEndpoints) ? st.selectedEndpoints : []);
+    setSelectedStatuses(Array.isArray(st.selectedStatuses) ? st.selectedStatuses : []);
+    setEventType(st.eventType ?? '');
+
+    // Recompute relative date presets (e.g. "Yesterday", "Last 24h") at load time
+    const preset = st.datePreset ?? 'all';
+    setDatePreset(preset);
+    if (preset !== 'all' && preset !== 'custom') {
+      const range = computeDatePreset(preset);
+      setFromLocal(range.fromLocal);
+      setToLocal(range.toLocal);
+      setFromIso(range.fromIso);
+      setToIso(range.toIso);
+    } else {
+      setFromLocal(st.fromLocal ?? '');
+      setToLocal(st.toLocal ?? '');
+      setFromIso(st.fromIso ?? '');
+      setToIso(st.toIso ?? '');
+    }
+
+    const rules = Array.isArray(st.payloadRules) ? st.payloadRules : [];
+    setPayloadRules(rules);
+    setFiltersExpanded(Boolean(st.filtersExpanded || rules.length > 0 || preset === 'custom'));
+    clearSelection();
+    onPageChange(1);
+    setFeedback({ type: 'success', message: `Loaded filter "${flt.name}".` });
+  };
+
   return (
     <div className="card animate-fade-in">
       <div className="card-header">
@@ -519,7 +567,15 @@ export function EventList({
           <h2 className="card-title">Event Log</h2>
           <p className="card-subtitle">Select events to retry immediately or remove from processing · Click a row to inspect</p>
         </div>
-        <span className="badge badge-neutral mono">{total.toLocaleString()} total</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <SavedFiltersMenu
+            currentState={currentFilterState}
+            hasActiveFilters={hasFilters}
+            onLoad={loadSavedFilter}
+            onFeedback={setFeedback}
+          />
+          <span className="badge badge-neutral mono">{total.toLocaleString()} total</span>
+        </div>
       </div>
 
       {feedback && (

@@ -160,6 +160,13 @@ export const api = {
   runRetentionCleanup: (vacuum = false) =>
     request('/api/settings/retention/run', { method: 'POST', body: JSON.stringify({ vacuum }) }),
 
+  // Saved Event Log Filters (PostgreSQL-backed)
+  getSavedEventFilters: () => request('/api/settings/saved-filters'),
+  saveEventFilter: (data: { id?: string; name: string; state: Record<string, any> }) =>
+    request('/api/settings/saved-filters', { method: 'POST', body: JSON.stringify(data) }),
+  deleteEventFilter: (id: string) =>
+    request(`/api/settings/saved-filters/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
   // Webhook Playground
   sendPlaygroundEvent: (data: {
     source: string;
