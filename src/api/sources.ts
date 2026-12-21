@@ -8,6 +8,7 @@ import {
   parseUnlockRequest,
   serializeLockFields,
 } from '../artifact-lock.js';
+import { requireWorkspace } from '../workspaces.js';
 
 const createSourceSchema = z.object({
   name: z
@@ -43,6 +44,8 @@ const updateSourceSchema = z.object({
 
 interface SourceRow {
   id: string;
+  workspace_id: string;
+  workspace_slug: string;
   name: string;
   provider: string;
   has_signing_secret: number;
@@ -62,6 +65,8 @@ interface SourceRow {
 const SOURCE_SELECT_SQL = `
   SELECT
     s.id,
+    s.workspace_id,
+    COALESCE(w.slug, 'default') AS workspace_slug,
     s.name,
     s.provider,
     CASE WHEN s.signing_secret IS NOT NULL AND s.signing_secret != '' THEN 1 ELSE 0 END AS has_signing_secret,
@@ -77,11 +82,15 @@ const SOURCE_SELECT_SQL = `
     (SELECT COUNT(ev.id)::text FROM events ev WHERE ev.source_id = s.id) AS event_count,
     (SELECT COUNT(sat.token_id)::text FROM source_auth_tokens sat WHERE sat.source_id = s.id) AS auth_token_count
   FROM sources s
+  LEFT JOIN workspaces w ON w.id = s.workspace_id
 `;
 
 function serializeSource(row: SourceRow) {
+  const wsSlug = row.workspace_slug || 'default';
   return {
     id: row.id,
+    workspace_id: row.workspace_id,
+    workspace_slug: wsSlug,
     name: row.name,
     provider: row.provider,
     has_signing_secret: Number(row.has_signing_secret) === 1,
@@ -93,7 +102,8 @@ function serializeSource(row: SourceRow) {
     endpoint_count: Number(row.endpoint_count),
     event_count: Number(row.event_count),
     auth_token_count: Number(row.auth_token_count ?? 0),
-    webhook_path: `/webhook/${row.name}`,
+    webhook_path: wsSlug === 'default' ? `/webhook/${row.name}` : `/webhook/${wsSlug}/${row.name}`,
+    scoped_webhook_path: `/webhook/${wsSlug}/${row.name}`,
   };
 }
 
@@ -106,21 +116,28 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
   const { db } = fastify;
 
   // GET /api/sources
-  fastify.get('/', async () => {
+  fastify.get('/', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const res = await db.query<SourceRow>(
-      `${SOURCE_SELECT_SQL} ORDER BY s.created_at DESC, s.name ASC`,
+      `${SOURCE_SELECT_SQL} WHERE s.workspace_id = $1 ORDER BY s.created_at DESC, s.name ASC`,
+      [ws.id],
     );
     return res.rows.map(serializeSource);
   });
 
   // GET /api/sources/export — download portable sources JSON
   fastify.get('/export', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const query = (request.query ?? {}) as { include_secrets?: string };
     const includeSecrets = query.include_secrets === 'true';
     const res = await db.query(
       `SELECT name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active
        FROM sources
+       WHERE workspace_id = $1
        ORDER BY name ASC`,
+      [ws.id],
     );
     const sources = res.rows.map((r: any) => ({
       name: r.name,
@@ -134,18 +151,21 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
     const dateTag = new Date().toISOString().slice(0, 10);
     return reply
       .header('Content-Type', 'application/json; charset=utf-8')
-      .header('Content-Disposition', `attachment; filename="hookrelay-sources-${dateTag}.json"`)
+      .header('Content-Disposition', `attachment; filename="hookrelay-sources-${ws.slug}-${dateTag}.json"`)
       .send({
         format: 'hookrelay-sources',
         version: 1,
+        workspace: ws.slug,
         exported_at: new Date().toISOString(),
         includes_secrets: includeSecrets,
         sources,
       });
   });
 
-  // POST /api/sources/import — idempotent upsert by source name
+  // POST /api/sources/import — idempotent upsert by (workspace_id, name)
   fastify.post('/import', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const raw = request.body as any;
     const list: unknown[] = Array.isArray(raw)
       ? raw
@@ -175,8 +195,8 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
         locked: number;
         unlocked_until: Date | string | null;
       }>(
-        'SELECT id, signing_secret, locked, unlocked_until FROM sources WHERE name = $1',
-        [s.name],
+        'SELECT id, signing_secret, locked, unlocked_until FROM sources WHERE workspace_id = $1 AND name = $2',
+        [ws.id, s.name],
       );
       if (existing.rows[0]) {
         if (isArtifactLocked(existing.rows[0])) {
@@ -189,7 +209,7 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
         await db.query(
           `UPDATE sources
            SET provider = $1, signing_secret = $2, rate_limit_count = $3, rate_limit_window_sec = $4, active = $5
-           WHERE id = $6`,
+           WHERE id = $6 AND workspace_id = $7`,
           [
             s.provider,
             nextSecret,
@@ -197,15 +217,17 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
             s.rate_limit_window_sec ?? null,
             s.active === false ? 0 : 1,
             existing.rows[0].id,
+            ws.id,
           ],
         );
         updated++;
       } else {
         await db.query(
-          `INSERT INTO sources (id, name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          `INSERT INTO sources (id, workspace_id, name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
           [
             `src_${nanoid(12)}`,
+            ws.id,
             s.name,
             s.provider,
             s.signing_secret || null,
@@ -223,8 +245,10 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
 
   // GET /api/sources/:id
   fastify.get('/:id', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const { id } = request.params as { id: string };
-    const res = await db.query<SourceRow>(`${SOURCE_SELECT_SQL} WHERE s.id = $1`, [id]);
+    const res = await db.query<SourceRow>(`${SOURCE_SELECT_SQL} WHERE s.id = $1 AND s.workspace_id = $2`, [id, ws.id]);
     if (!res.rows[0]) {
       return reply.status(404).send({ error: 'Source not found' });
     }
@@ -233,6 +257,8 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
 
   // POST /api/sources
   fastify.post('/', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const parsed = createSourceSchema.safeParse(request.body);
     if (!parsed.success) {
       const message = parsed.error.errors.map((e) => e.message).join('; ');
@@ -246,10 +272,11 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
 
     try {
       await db.query(
-        `INSERT INTO sources (id, name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        `INSERT INTO sources (id, workspace_id, name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
         [
           id,
+          ws.id,
           name,
           provider,
           normalizedSecret,
@@ -260,7 +287,7 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
       );
     } catch (err) {
       if (isUniqueConstraintError(err)) {
-        return reply.status(409).send({ error: `A source named "${name}" already exists` });
+        return reply.status(409).send({ error: `A source named "${name}" already exists in workspace "${ws.slug}"` });
       }
       throw err;
     }
@@ -271,11 +298,13 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
 
   // PUT /api/sources/:id
   fastify.put('/:id', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const { id } = request.params as { id: string };
 
     const existingRes = await db.query(
-      'SELECT id, name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active, locked, unlocked_until FROM sources WHERE id = $1',
-      [id],
+      'SELECT id, name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active, locked, unlocked_until FROM sources WHERE id = $1 AND workspace_id = $2',
+      [id, ws.id],
     );
     const existing = existingRes.rows[0];
     if (!existing) {
@@ -337,11 +366,13 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
 
   // DELETE /api/sources/:id
   fastify.delete('/:id', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const { id } = request.params as { id: string };
 
     const existingRes = await db.query(
-      'SELECT id, name, locked, unlocked_until FROM sources WHERE id = $1',
-      [id],
+      'SELECT id, name, locked, unlocked_until FROM sources WHERE id = $1 AND workspace_id = $2',
+      [id, ws.id],
     );
     const existing = existingRes.rows[0];
     if (!existing) {
@@ -379,14 +410,16 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
 
   // POST /api/sources/:id/lock (admin only)
   fastify.post('/:id/lock', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const { id } = request.params as { id: string };
     const actor = request.authUser?.username ?? 'admin';
     const res = await db.query(
       `UPDATE sources
        SET locked = 1, unlocked_until = NULL, locked_by = $1, locked_at = NOW()
-       WHERE id = $2
+       WHERE id = $2 AND workspace_id = $3
        RETURNING id`,
-      [actor, id],
+      [actor, id, ws.id],
     );
     if ((res.rowCount ?? 0) === 0) {
       return reply.status(404).send({ error: 'Source not found' });
@@ -397,6 +430,8 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
 
   // POST /api/sources/:id/unlock (admin only — defaults to 4-hour temporary unlock)
   fastify.post('/:id/unlock', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const { id } = request.params as { id: string };
     const parsed = parseUnlockRequest(request.body);
     if (!parsed.ok) {
@@ -407,16 +442,16 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
       ? await db.query(
           `UPDATE sources
            SET locked = 0, unlocked_until = NULL, locked_by = NULL, locked_at = NULL
-           WHERE id = $1
+           WHERE id = $1 AND workspace_id = $2
            RETURNING id`,
-          [id],
+          [id, ws.id],
         )
       : await db.query(
           `UPDATE sources
            SET locked = 1, unlocked_until = $1::timestamptz
-           WHERE id = $2
+           WHERE id = $2 AND workspace_id = $3
            RETURNING id`,
-          [parsed.unlockedUntil, id],
+          [parsed.unlockedUntil, id, ws.id],
         );
 
     if ((res.rowCount ?? 0) === 0) {

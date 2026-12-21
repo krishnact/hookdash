@@ -3,10 +3,22 @@
  * All statements are idempotent (IF NOT EXISTS).
  */
 export const SCHEMA_SQL = `
+-- Workspaces / Projects (top-level segmentation boundary)
+CREATE TABLE IF NOT EXISTS workspaces (
+  id TEXT PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  description TEXT,
+  is_default SMALLINT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- Webhook sources / providers
 CREATE TABLE IF NOT EXISTS sources (
   id TEXT PRIMARY KEY,
-  name TEXT NOT NULL UNIQUE,
+  workspace_id TEXT NOT NULL DEFAULT 'ws_default' REFERENCES workspaces(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
   provider TEXT NOT NULL DEFAULT 'generic',
   signing_secret TEXT,
   rate_limit_count INTEGER,
@@ -16,12 +28,16 @@ CREATE TABLE IF NOT EXISTS sources (
   unlocked_until TIMESTAMPTZ,
   locked_by TEXT,
   locked_at TIMESTAMPTZ,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (workspace_id, name)
 );
+
+CREATE INDEX IF NOT EXISTS idx_sources_workspace ON sources(workspace_id);
 
 -- Forwarding endpoints
 CREATE TABLE IF NOT EXISTS endpoints (
   id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL DEFAULT 'ws_default' REFERENCES workspaces(id) ON DELETE CASCADE,
   url TEXT NOT NULL,
   source_id TEXT REFERENCES sources(id) ON DELETE SET NULL,
   event_filter TEXT,
@@ -47,10 +63,12 @@ CREATE TABLE IF NOT EXISTS endpoints (
 );
 
 CREATE INDEX IF NOT EXISTS idx_endpoints_source ON endpoints(source_id);
+CREATE INDEX IF NOT EXISTS idx_endpoints_workspace ON endpoints(workspace_id);
 
 -- Incoming webhook events
 CREATE TABLE IF NOT EXISTS events (
   id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL DEFAULT 'ws_default' REFERENCES workspaces(id) ON DELETE CASCADE,
   source_id TEXT NOT NULL REFERENCES sources(id),
   event_type TEXT,
   headers TEXT NOT NULL,
@@ -61,6 +79,7 @@ CREATE TABLE IF NOT EXISTS events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_events_received ON events(received_at);
+CREATE INDEX IF NOT EXISTS idx_events_workspace_received ON events(workspace_id, received_at DESC);
 CREATE INDEX IF NOT EXISTS idx_events_source ON events(source_id);
 CREATE INDEX IF NOT EXISTS idx_events_type ON events(event_type);
 
@@ -98,7 +117,8 @@ CREATE TABLE IF NOT EXISTS settings (
 -- Scheduled cron jobs (HTTP, internal webhook, or PostgreSQL script)
 CREATE TABLE IF NOT EXISTS cron_jobs (
   id TEXT PRIMARY KEY,
-  name TEXT NOT NULL UNIQUE,
+  workspace_id TEXT NOT NULL DEFAULT 'ws_default' REFERENCES workspaces(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
   schedule TEXT NOT NULL,
   target_type TEXT NOT NULL DEFAULT 'http',
   source_name TEXT,
@@ -114,10 +134,12 @@ CREATE TABLE IF NOT EXISTS cron_jobs (
   next_run_at TIMESTAMPTZ,
   running_since TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (workspace_id, name)
 );
 
 CREATE INDEX IF NOT EXISTS idx_cron_jobs_due ON cron_jobs(enabled, next_run_at);
+CREATE INDEX IF NOT EXISTS idx_cron_jobs_workspace ON cron_jobs(workspace_id);
 
 CREATE TABLE IF NOT EXISTS cron_runs (
   id TEXT PRIMARY KEY,
@@ -151,14 +173,18 @@ CREATE TABLE IF NOT EXISTS worker_heartbeats (
 -- Named source auth tokens (many-to-many with sources)
 CREATE TABLE IF NOT EXISTS auth_tokens (
   id TEXT PRIMARY KEY,
-  name TEXT NOT NULL UNIQUE,
+  workspace_id TEXT NOT NULL DEFAULT 'ws_default' REFERENCES workspaces(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
   token_hash TEXT NOT NULL UNIQUE,
   token_prefix TEXT NOT NULL,
   active SMALLINT NOT NULL DEFAULT 1,
   expires_at TIMESTAMPTZ,
   last_used_at TIMESTAMPTZ,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (workspace_id, name)
 );
+
+CREATE INDEX IF NOT EXISTS idx_auth_tokens_workspace ON auth_tokens(workspace_id);
 
 CREATE TABLE IF NOT EXISTS source_auth_tokens (
   source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
@@ -196,9 +222,20 @@ CREATE TABLE IF NOT EXISTS user_sessions (
 CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_user_sessions_expires ON user_sessions(expires_at);
 
+-- Optional per-user workspace assignments (0 rows = unrestricted access to all workspaces for operators)
+CREATE TABLE IF NOT EXISTS user_workspaces (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, workspace_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_workspaces_workspace ON user_workspaces(workspace_id);
+
 -- Per-user saved Event Log filters (owner_key is 'user:<id>', 'env:<username>', or 'anon')
 CREATE TABLE IF NOT EXISTS user_saved_filters (
   id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL DEFAULT 'ws_default' REFERENCES workspaces(id) ON DELETE CASCADE,
   owner_key TEXT NOT NULL,
   name TEXT NOT NULL,
   state TEXT NOT NULL,
@@ -206,7 +243,7 @@ CREATE TABLE IF NOT EXISTS user_saved_filters (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_user_saved_filters_owner ON user_saved_filters(owner_key, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_user_saved_filters_owner ON user_saved_filters(owner_key, workspace_id, updated_at DESC);
 
 -- OIDC / SSO identity providers (Zitadel, Authentik, Keycloak, Google, Microsoft, Okta, Auth0, GitLab, generic OIDC)
 CREATE TABLE IF NOT EXISTS oidc_providers (

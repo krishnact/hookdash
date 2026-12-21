@@ -27,6 +27,7 @@ import { metrics } from '../metrics.js';
 export interface SpoolEnvelope {
   version: 1;
   event_id: string;
+  workspace_slug?: string;
   source_name: string;
   headers: Record<string, string>;
   body_base64: string;
@@ -207,6 +208,7 @@ export class WebhookSpool {
    */
   writeAndVerify(input: {
     eventId?: string;
+    workspaceSlug?: string;
     sourceName: string;
     headers: Record<string, string>;
     rawBody: Buffer;
@@ -214,10 +216,12 @@ export class WebhookSpool {
     const eventId = input.eventId || nanoid();
     const receivedAt = new Date().toISOString();
     const sha256 = createHash('sha256').update(input.rawBody).digest('hex');
+    const workspaceSlug = (input.workspaceSlug || 'default').trim().toLowerCase();
 
     const envelope: SpoolEnvelope = {
       version: 1,
       event_id: eventId,
+      workspace_slug: workspaceSlug,
       source_name: input.sourceName,
       headers: input.headers,
       body_base64: input.rawBody.toString('base64'),
@@ -780,10 +784,20 @@ export class WebhookSpool {
   private async defaultDrainToPostgres(envelope: SpoolEnvelope): Promise<'accepted' | 'rejected'> {
     const db = getPool();
     const rawBody = Buffer.from(envelope.body_base64, 'base64');
+    const workspaceSlug = (envelope.workspace_slug || 'default').trim().toLowerCase();
+
+    const wsRes = await db.query<{ id: string; slug: string }>(
+      'SELECT id, slug FROM workspaces WHERE slug = $1 OR id = $1 LIMIT 1',
+      [workspaceSlug],
+    );
+    const workspace = wsRes.rows[0];
+    if (!workspace) {
+      return 'rejected';
+    }
 
     const sourceRes = await db.query<Source>(
-      'SELECT * FROM sources WHERE name = $1 AND active = 1',
-      [envelope.source_name],
+      'SELECT * FROM sources WHERE workspace_id = $1 AND name = $2 AND active = 1',
+      [workspace.id, envelope.source_name],
     );
     const source = sourceRes.rows[0];
     if (!source) {
@@ -827,12 +841,13 @@ export class WebhookSpool {
 
     const inserted = await withTransaction(async (client) => {
       const evInsert = await client.query(
-        `INSERT INTO events (id, source_id, event_type, headers, body, content_type, signature_valid, received_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz)
+        `INSERT INTO events (id, workspace_id, source_id, event_type, headers, body, content_type, signature_valid, received_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::timestamptz)
          ON CONFLICT (id) DO NOTHING
          RETURNING id`,
         [
           envelope.event_id,
+          workspace.id,
           source.id,
           eventType,
           JSON.stringify(envelope.headers),
@@ -849,8 +864,8 @@ export class WebhookSpool {
       }
 
       const epRes = await client.query<Endpoint>(
-        'SELECT * FROM endpoints WHERE (source_id = $1 OR source_id IS NULL) AND active = 1',
-        [source.id],
+        'SELECT * FROM endpoints WHERE workspace_id = $1 AND (source_id = $2 OR source_id IS NULL) AND active = 1',
+        [workspace.id, source.id],
       );
 
       for (const endpoint of epRes.rows) {
@@ -886,6 +901,8 @@ export class WebhookSpool {
       }
       broadcastSSE('event:new', {
         id: envelope.event_id,
+        workspace_id: workspace.id,
+        workspace_slug: workspace.slug,
         source_id: source.id,
         source_name: source.name,
         source_provider: source.provider,

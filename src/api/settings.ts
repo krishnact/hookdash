@@ -23,6 +23,7 @@ import {
   saveRuntimeLimits,
 } from '../runtime-limits.js';
 import { PAYLOAD_FILTER_OPS } from '../delivery/payload-filter.js';
+import { requireWorkspace } from '../workspaces.js';
 
 const MAX_SAVED_FILTERS = 50;
 
@@ -66,13 +67,14 @@ export interface SavedEventFilter {
 async function readSavedFilters(
   db: { query: Function },
   ownerKey: string,
+  workspaceId: string,
 ): Promise<SavedEventFilter[]> {
   const res = await db.query(
     `SELECT id, name, state, created_at, updated_at
      FROM user_saved_filters
-     WHERE owner_key = $1
+     WHERE owner_key = $1 AND workspace_id = $2
      ORDER BY updated_at DESC`,
-    [ownerKey],
+    [ownerKey, workspaceId],
   );
   return res.rows.map((row: any) => ({
     id: row.id,
@@ -187,14 +189,18 @@ export const settingsRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
-  // Per-user saved Event Log filters (stored in PostgreSQL user_saved_filters table)
-  fastify.get('/saved-filters', async (request) => {
+  // Per-user saved Event Log filters (scoped per workspace in PostgreSQL user_saved_filters table)
+  fastify.get('/saved-filters', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const ownerKey = request.authUser?.owner_key ?? 'anon';
-    const filters = await readSavedFilters(db, ownerKey);
+    const filters = await readSavedFilters(db, ownerKey, ws.id);
     return { filters };
   });
 
   fastify.post('/saved-filters', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const parsed = createSavedFilterSchema.safeParse(request.body);
     if (!parsed.success) {
       const message = parsed.error.errors
@@ -204,7 +210,7 @@ export const settingsRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     const ownerKey = request.authUser?.owner_key ?? 'anon';
-    const existing = await readSavedFilters(db, ownerKey);
+    const existing = await readSavedFilters(db, ownerKey, ws.id);
     const { id, name, state } = parsed.data;
 
     const match = existing.find(
@@ -217,8 +223,8 @@ export const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       await db.query(
         `UPDATE user_saved_filters
          SET name = $1, state = $2, updated_at = NOW()
-         WHERE id = $3 AND owner_key = $4`,
-        [name, JSON.stringify(state), savedId, ownerKey],
+         WHERE id = $3 AND owner_key = $4 AND workspace_id = $5`,
+        [name, JSON.stringify(state), savedId, ownerKey, ws.id],
       );
     } else {
       if (existing.length >= MAX_SAVED_FILTERS) {
@@ -228,28 +234,30 @@ export const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       }
       savedId = id || `flt_${nanoid(10)}`;
       await db.query(
-        `INSERT INTO user_saved_filters (id, owner_key, name, state)
-         VALUES ($1, $2, $3, $4)`,
-        [savedId, ownerKey, name, JSON.stringify(state)],
+        `INSERT INTO user_saved_filters (id, workspace_id, owner_key, name, state)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [savedId, ws.id, ownerKey, name, JSON.stringify(state)],
       );
     }
 
-    const next = await readSavedFilters(db, ownerKey);
+    const next = await readSavedFilters(db, ownerKey, ws.id);
     const saved = next.find((f) => f.id === savedId);
     return reply.status(match ? 200 : 201).send({ filter: saved, filters: next });
   });
 
   fastify.delete('/saved-filters/:id', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const { id } = request.params as { id: string };
     const ownerKey = request.authUser?.owner_key ?? 'anon';
     const res = await db.query(
-      'DELETE FROM user_saved_filters WHERE id = $1 AND owner_key = $2 RETURNING id',
-      [id, ownerKey],
+      'DELETE FROM user_saved_filters WHERE id = $1 AND owner_key = $2 AND workspace_id = $3 RETURNING id',
+      [id, ownerKey, ws.id],
     );
     if ((res.rowCount ?? 0) === 0) {
       return reply.status(404).send({ error: 'Saved filter not found.' });
     }
-    const next = await readSavedFilters(db, ownerKey);
+    const next = await readSavedFilters(db, ownerKey, ws.id);
     return { success: true, filters: next };
   });
 };

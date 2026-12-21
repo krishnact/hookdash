@@ -83,6 +83,7 @@ export function resetAuthTokenCacheForTests(): void {
 
 async function refreshCache(db: Pool): Promise<void> {
   const res = await db.query<{
+    workspace_slug: string;
     source_name: string;
     token_id: string;
     token_name: string;
@@ -90,7 +91,8 @@ async function refreshCache(db: Pool): Promise<void> {
     active: number;
     expires_at: Date | string | null;
   }>(
-    `SELECT s.name AS source_name,
+    `SELECT COALESCE(w.slug, 'default') AS workspace_slug,
+            s.name AS source_name,
             t.id AS token_id,
             t.name AS token_name,
             t.token_hash,
@@ -98,11 +100,14 @@ async function refreshCache(db: Pool): Promise<void> {
             t.expires_at
      FROM source_auth_tokens sat
      JOIN sources s ON sat.source_id = s.id
+     LEFT JOIN workspaces w ON s.workspace_id = w.id
      JOIN auth_tokens t ON sat.token_id = t.id`,
   );
 
   const next = new Map<string, CachedTokenEntry[]>();
   for (const row of res.rows) {
+    const wsSlug = (row.workspace_slug || 'default').trim().toLowerCase();
+    const key = `${wsSlug}/${row.source_name}`;
     const entry: CachedTokenEntry = {
       id: row.token_id,
       name: row.token_name,
@@ -111,9 +116,9 @@ async function refreshCache(db: Pool): Promise<void> {
       expires_at:
         row.expires_at instanceof Date ? row.expires_at.toISOString() : row.expires_at ?? null,
     };
-    const list = next.get(row.source_name);
+    const list = next.get(key);
     if (list) list.push(entry);
-    else next.set(row.source_name, [entry]);
+    else next.set(key, [entry]);
   }
 
   cachedBySource = next;
@@ -122,7 +127,7 @@ async function refreshCache(db: Pool): Promise<void> {
 }
 
 /**
- * Verify a request's auth token against the tokens linked to `sourceName`.
+ * Verify a request's auth token against the tokens linked to `(workspaceSlug, sourceName)`.
  *
  * - If no tokens are linked to the source, access is open (returns allowed=true, required=false).
  * - If one or more tokens are linked, the request must supply a matching active, non-expired token.
@@ -133,6 +138,7 @@ export async function verifySourceAuthToken(
   db: Pool | undefined,
   sourceName: string,
   headers: Record<string, string>,
+  workspaceSlug = 'default',
 ): Promise<AuthTokenVerifyResult> {
   if (!db) {
     return { allowed: true, required: false };
@@ -151,7 +157,8 @@ export async function verifySourceAuthToken(
     }
   }
 
-  const linked = cachedBySource.get(sourceName);
+  const normalizedWs = (workspaceSlug || 'default').trim().toLowerCase();
+  const linked = cachedBySource.get(`${normalizedWs}/${sourceName}`);
   if (!linked || linked.length === 0) {
     return { allowed: true, required: false };
   }

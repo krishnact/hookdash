@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import type { FastifyPluginAsync } from 'fastify';
 import type { Source } from '../types/index.js';
+import { requireWorkspace } from '../workspaces.js';
 
 export function buildProviderSignatureHeader(
   provider: string,
@@ -36,6 +37,8 @@ export const playgroundRoutes: FastifyPluginAsync = async (fastify) => {
   const { db } = fastify;
 
   fastify.post('/send', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const body = (request.body ?? {}) as {
       source?: string;
       payload?: unknown;
@@ -48,10 +51,13 @@ export const playgroundRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(400).send({ error: 'source is required' });
     }
 
-    const res = await db.query<Source>('SELECT * FROM sources WHERE name = $1', [body.source]);
+    const res = await db.query<Source>(
+      'SELECT * FROM sources WHERE workspace_id = $1 AND name = $2',
+      [ws.id, body.source],
+    );
     const source = res.rows[0];
     if (!source) {
-      return reply.status(404).send({ error: `Source "${body.source}" not found.` });
+      return reply.status(404).send({ error: `Source "${body.source}" not found in workspace "${ws.slug}".` });
     }
 
     const rawBody =
@@ -90,7 +96,7 @@ export const playgroundRoutes: FastifyPluginAsync = async (fastify) => {
 
     const injected = await fastify.inject({
       method: 'POST',
-      url: `/webhook/${encodeURIComponent(source.name)}`,
+      url: `/webhook/${encodeURIComponent(ws.slug)}/${encodeURIComponent(source.name)}`,
       headers,
       payload: rawBody,
     });

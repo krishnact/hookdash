@@ -98,6 +98,37 @@ export async function initDatabase(config?: HookRelayConfig): Promise<Pool> {
  */
 async function applySchema(pgPool: Pool): Promise<void> {
   await pgPool.query(SCHEMA_SQL);
+  // Ensure default workspace always exists
+  await pgPool.query(
+    `INSERT INTO workspaces (id, slug, name, description, is_default)
+     VALUES ('ws_default', 'default', 'Default', 'Default workspace for unqualified webhooks and existing resources.', 1)
+     ON CONFLICT (id) DO NOTHING`,
+  );
+  // Ensure workspace_id columns exist when upgrading an existing v1 database in-place
+  await pgPool.query(`
+    ALTER TABLE sources ADD COLUMN IF NOT EXISTS workspace_id TEXT NOT NULL DEFAULT 'ws_default' REFERENCES workspaces(id) ON DELETE CASCADE;
+    ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS workspace_id TEXT NOT NULL DEFAULT 'ws_default' REFERENCES workspaces(id) ON DELETE CASCADE;
+    ALTER TABLE events ADD COLUMN IF NOT EXISTS workspace_id TEXT NOT NULL DEFAULT 'ws_default' REFERENCES workspaces(id) ON DELETE CASCADE;
+    ALTER TABLE auth_tokens ADD COLUMN IF NOT EXISTS workspace_id TEXT NOT NULL DEFAULT 'ws_default' REFERENCES workspaces(id) ON DELETE CASCADE;
+    ALTER TABLE cron_jobs ADD COLUMN IF NOT EXISTS workspace_id TEXT NOT NULL DEFAULT 'ws_default' REFERENCES workspaces(id) ON DELETE CASCADE;
+    ALTER TABLE user_saved_filters ADD COLUMN IF NOT EXISTS workspace_id TEXT NOT NULL DEFAULT 'ws_default' REFERENCES workspaces(id) ON DELETE CASCADE;
+
+    DO $$
+    BEGIN
+      IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'sources_name_key') THEN
+        ALTER TABLE sources DROP CONSTRAINT sources_name_key;
+        ALTER TABLE sources ADD CONSTRAINT sources_workspace_id_name_key UNIQUE (workspace_id, name);
+      END IF;
+      IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'auth_tokens_name_key') THEN
+        ALTER TABLE auth_tokens DROP CONSTRAINT auth_tokens_name_key;
+        ALTER TABLE auth_tokens ADD CONSTRAINT auth_tokens_workspace_id_name_key UNIQUE (workspace_id, name);
+      END IF;
+      IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'cron_jobs_name_key') THEN
+        ALTER TABLE cron_jobs DROP CONSTRAINT cron_jobs_name_key;
+        ALTER TABLE cron_jobs ADD CONSTRAINT cron_jobs_workspace_id_name_key UNIQUE (workspace_id, name);
+      END IF;
+    END $$;
+  `);
   await pgPool.query(
     'INSERT INTO schema_version (version) VALUES ($1) ON CONFLICT (version) DO NOTHING',
     [CURRENT_SCHEMA_VERSION],
@@ -128,9 +159,9 @@ export async function seedFromConfig(config: HookRelayConfig): Promise<void> {
   await withTransaction(async (client) => {
     for (const source of config.sources) {
       const sourceRes = await client.query<{ id: string }>(
-        `INSERT INTO sources (id, name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active)
-         VALUES ($1, $2, $3, $4, $5, $6, 1)
-         ON CONFLICT (name) DO UPDATE SET
+        `INSERT INTO sources (id, workspace_id, name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active)
+         VALUES ($1, 'ws_default', $2, $3, $4, $5, $6, 1)
+         ON CONFLICT (workspace_id, name) DO UPDATE SET
            provider = EXCLUDED.provider,
            signing_secret = EXCLUDED.signing_secret,
            rate_limit_count = EXCLUDED.rate_limit_count,
@@ -156,7 +187,7 @@ export async function seedFromConfig(config: HookRelayConfig): Promise<void> {
         if (existing.rowCount === 0) {
           await client.query(
             `INSERT INTO endpoints (
-               id, url, source_id, event_filter, headers, timeout_ms, max_retries,
+               id, workspace_id, url, source_id, event_filter, headers, timeout_ms, max_retries,
                rate_limit_count, rate_limit_window_sec, max_in_flight, drain_policy, batch_size, batch_window_ms, transform_script
              ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
             [

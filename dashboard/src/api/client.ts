@@ -1,5 +1,34 @@
-export function connectSSE(onMessage: (event: string, data: any) => void): () => void {
-  const url = (import.meta as any).env.DEV ? 'http://localhost:9090/api/stream' : '/api/stream';
+const WORKSPACE_STORAGE_KEY = 'hookrelay.activeWorkspace';
+let activeWorkspaceSlug = (() => {
+  try {
+    return window.localStorage.getItem(WORKSPACE_STORAGE_KEY) || 'default';
+  } catch {
+    return 'default';
+  }
+})();
+
+export function getActiveWorkspace(): string {
+  return activeWorkspaceSlug;
+}
+
+export function setActiveWorkspace(slug: string): void {
+  const normalized = (slug || 'default').trim().toLowerCase();
+  activeWorkspaceSlug = normalized;
+  try {
+    window.localStorage.setItem(WORKSPACE_STORAGE_KEY, normalized);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function connectSSE(
+  onMessage: (event: string, data: any) => void,
+  workspaceSlug?: string,
+): () => void {
+  const ws = encodeURIComponent(workspaceSlug || activeWorkspaceSlug || 'default');
+  const url = (import.meta as any).env.DEV
+    ? `http://localhost:9090/api/stream?workspace=${ws}`
+    : `/api/stream?workspace=${ws}`;
   const eventSource = new EventSource(url, { withCredentials: true });
 
   eventSource.addEventListener('connected', (e: MessageEvent) => {
@@ -37,7 +66,9 @@ async function request(path: string, options: RequestInit = {}) {
   const isWriteMethod = options.method === 'POST' || options.method === 'PUT';
   const body = isWriteMethod && !options.body ? '{}' : options.body;
 
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = {
+    'X-HookRelay-Workspace': activeWorkspaceSlug,
+  };
   if (body !== undefined && body !== null) {
     headers['Content-Type'] = 'application/json';
   }
@@ -274,12 +305,22 @@ export const api = {
       body: JSON.stringify({ current_password, new_password }),
     }),
   getUsers: () => request('/api/users'),
+  // Workspaces / Projects
+  getWorkspaces: () => request('/api/workspaces'),
+  createWorkspace: (data: { slug: string; name: string; description?: string | null }) =>
+    request('/api/workspaces', { method: 'POST', body: JSON.stringify(data) }),
+  updateWorkspace: (id: string, data: { name?: string; description?: string | null }) =>
+    request(`/api/workspaces/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteWorkspace: (id: string) =>
+    request(`/api/workspaces/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
   createUser: (data: {
     username: string;
     display_name?: string | null;
     password: string;
     role: 'operator' | 'admin';
     must_change_password?: boolean;
+    workspace_ids?: string[];
   }) => request('/api/users', { method: 'POST', body: JSON.stringify(data) }),
   updateUser: (
     id: string,
@@ -288,6 +329,7 @@ export const api = {
       role?: 'operator' | 'admin';
       active?: boolean;
       must_change_password?: boolean;
+      workspace_ids?: string[];
     },
   ) => request(`/api/users/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(data) }),
   resetUserPassword: (

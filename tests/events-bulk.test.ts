@@ -118,9 +118,10 @@ describe('events bulk cancel/retry API & filter builder', () => {
     });
 
     const [metaSql, metaParams] = mockClientQuery.mock.calls[0];
-    expect(metaSql).toContain('s.name = $1');
-    expect(metaSql).toContain('d.status = $2');
-    expect(metaParams).toEqual(['stripe', 'pending']);
+    expect(metaSql).toContain('e.workspace_id = $1');
+    expect(metaSql).toContain('s.name = $2');
+    expect(metaSql).toContain('d.status = $3');
+    expect(metaParams).toEqual(['ws_default', 'stripe', 'pending']);
 
     const [updSql] = mockClientQuery.mock.calls[1];
     expect(updSql).toContain("SET status = 'dead'");

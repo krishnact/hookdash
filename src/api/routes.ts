@@ -14,6 +14,7 @@ import { sseRoutes } from './sse.js';
 import { authRoutes } from './auth.js';
 import { userRoutes } from './users.js';
 import { oidcAdminRoutes, oidcPublicRoutes } from './oidc.js';
+import { workspaceRoutes } from './workspaces.js';
 
 export const apiRoutes: FastifyPluginAsync = async (fastify) => {
   // Register sub-routes
@@ -21,6 +22,7 @@ export const apiRoutes: FastifyPluginAsync = async (fastify) => {
   await fastify.register(oidcPublicRoutes, { prefix: '/auth/oidc' });
   await fastify.register(userRoutes, { prefix: '/users' });
   await fastify.register(oidcAdminRoutes, { prefix: '/oidc-providers' });
+  await fastify.register(workspaceRoutes, { prefix: '/workspaces' });
   await fastify.register(eventRoutes, { prefix: '/events' });
   await fastify.register(sourceRoutes, { prefix: '/sources' });
   await fastify.register(endpointRoutes, { prefix: '/endpoints' });

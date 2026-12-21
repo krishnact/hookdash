@@ -10,6 +10,7 @@ export type CronTargetType = 'http' | 'webhook' | 'sql';
 
 export interface CronJobRow {
   id: string;
+  workspace_id?: string;
   name: string;
   schedule: string;
   target_type: CronTargetType;
@@ -171,9 +172,18 @@ export class CronScheduler {
         output = summary.substring(0, 4000);
       } else if (job.target_type === 'webhook') {
         if (!job.source_name) throw new Error('source_name is required for webhook cron jobs');
-        const srcRes = await this.db.query<Source>('SELECT * FROM sources WHERE name = $1', [job.source_name]);
+        const wsId = job.workspace_id || 'ws_default';
+        const wsRes = await this.db.query<{ slug: string }>(
+          'SELECT slug FROM workspaces WHERE id = $1 LIMIT 1',
+          [wsId],
+        );
+        const wsSlug = wsRes.rows[0]?.slug || 'default';
+        const srcRes = await this.db.query<Source>(
+          'SELECT * FROM sources WHERE workspace_id = $1 AND name = $2',
+          [wsId, job.source_name],
+        );
         const source = srcRes.rows[0];
-        if (!source) throw new Error(`Source "${job.source_name}" not found`);
+        if (!source) throw new Error(`Source "${job.source_name}" not found in workspace "${wsSlug}"`);
 
         const rawBody = job.payload?.trim() || JSON.stringify({ event: 'cron.trigger', job: job.name, triggered_at: startedAt.toISOString() });
         const headers: Record<string, string> = {
@@ -189,7 +199,7 @@ export class CronScheduler {
         if (this.app) {
           const injected = await this.app.inject({
             method: 'POST',
-            url: `/webhook/${encodeURIComponent(source.name)}`,
+            url: `/webhook/${encodeURIComponent(wsSlug)}/${encodeURIComponent(source.name)}`,
             headers,
             payload: rawBody,
           });

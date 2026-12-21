@@ -16,6 +16,7 @@ const createUserSchema = z.object({
   password: z.string().min(8).max(128),
   role: z.enum(['operator', 'admin']).default('operator'),
   must_change_password: z.boolean().optional(),
+  workspace_ids: z.array(z.string().min(1)).optional(),
 });
 
 const updateUserSchema = z.object({
@@ -23,6 +24,7 @@ const updateUserSchema = z.object({
   role: z.enum(['operator', 'admin']).optional(),
   active: z.boolean().optional(),
   must_change_password: z.boolean().optional(),
+  workspace_ids: z.array(z.string().min(1)).optional(),
 });
 
 const resetPasswordSchema = z.object({
@@ -30,7 +32,7 @@ const resetPasswordSchema = z.object({
   must_change_password: z.boolean().optional(),
 });
 
-function serializeUser(row: any) {
+function serializeUser(row: any, workspaceIds: string[] = []) {
   return {
     id: row.id,
     username: row.username,
@@ -38,10 +40,28 @@ function serializeUser(row: any) {
     role: row.role === 'admin' ? 'admin' : 'operator',
     active: Number(row.active) === 1,
     must_change_password: Number(row.must_change_password) === 1,
+    workspace_ids: workspaceIds,
     last_login_at: row.last_login_at instanceof Date ? row.last_login_at.toISOString() : row.last_login_at ?? null,
     created_at: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
     updated_at: row.updated_at instanceof Date ? row.updated_at.toISOString() : row.updated_at,
   };
+}
+
+async function replaceUserWorkspaces(db: any, userId: string, workspaceIds: string[]): Promise<string[]> {
+  await db.query('DELETE FROM user_workspaces WHERE user_id = $1', [userId]);
+  if (workspaceIds.length === 0) return [];
+  const valid = await db.query(
+    'SELECT id FROM workspaces WHERE id = ANY($1::text[]) OR slug = ANY($1::text[])',
+    [workspaceIds],
+  );
+  const resolvedIds = valid.rows.map((r: any) => String(r.id));
+  for (const wsId of resolvedIds) {
+    await db.query(
+      'INSERT INTO user_workspaces (user_id, workspace_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+      [userId, wsId],
+    );
+  }
+  return resolvedIds;
 }
 
 /**
@@ -65,7 +85,16 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
        FROM users
        ORDER BY created_at DESC`,
     );
-    return { users: res.rows.map(serializeUser) };
+    const assignRes = await db.query<{ user_id: string; workspace_id: string }>(
+      'SELECT user_id, workspace_id FROM user_workspaces',
+    );
+    const byUser = new Map<string, string[]>();
+    for (const r of assignRes.rows) {
+      const list = byUser.get(r.user_id) ?? [];
+      list.push(r.workspace_id);
+      byUser.set(r.user_id, list);
+    }
+    return { users: res.rows.map((u) => serializeUser(u, byUser.get(u.id) ?? [])) };
   });
 
   // POST /api/users
@@ -112,7 +141,10 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
         ],
       );
       invalidateUserCountCache();
-      return reply.status(201).send({ user: serializeUser(res.rows[0]) });
+      const wsIds = parsed.data.workspace_ids
+        ? await replaceUserWorkspaces(db, id, parsed.data.workspace_ids)
+        : [];
+      return reply.status(201).send({ user: serializeUser(res.rows[0], wsIds) });
     } catch (err: any) {
       if (err?.code === '23505') {
         return reply.status(409).send({ error: `Username "${username}" already exists.` });
@@ -158,7 +190,18 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
       await revokeAllUserSessions(db, id);
     }
 
-    return { user: serializeUser(res.rows[0]) };
+    let wsIds: string[];
+    if (parsed.data.workspace_ids !== undefined) {
+      wsIds = await replaceUserWorkspaces(db, id, parsed.data.workspace_ids);
+    } else {
+      const wsRes = await db.query<{ workspace_id: string }>(
+        'SELECT workspace_id FROM user_workspaces WHERE user_id = $1',
+        [id],
+      );
+      wsIds = wsRes.rows.map((r) => r.workspace_id);
+    }
+
+    return { user: serializeUser(res.rows[0], wsIds) };
   });
 
   // POST /api/users/:id/reset-password

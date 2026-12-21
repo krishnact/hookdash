@@ -17,7 +17,14 @@ import { RetrySettings } from './components/RetrySettings.tsx';
 import { Analytics } from './components/Analytics.tsx';
 import { LoginPage } from './components/LoginPage.tsx';
 import type { AuthUserInfo } from './components/AccountSettings.tsx';
-import { api, connectSSE, setUnauthorizedHandler } from './api/client.ts';
+import type { WorkspaceSummary } from './components/WorkspaceSettings.tsx';
+import {
+  api,
+  connectSSE,
+  getActiveWorkspace,
+  setActiveWorkspace,
+  setUnauthorizedHandler,
+} from './api/client.ts';
 import {
   buildPath,
   parseLocation,
@@ -94,6 +101,8 @@ export default function App() {
   const [endpoints, setEndpoints] = useState<any[]>([]);
   const [stats, setStats] = useState<any>(null);
   const [systemStatus, setSystemStatus] = useState<any>(null);
+  const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([]);
+  const [activeWorkspaceSlug, setActiveWorkspaceSlugState] = useState<string>(() => getActiveWorkspace());
 
   const [events, setEvents] = useState<any[]>([]);
   const [totalEvents, setTotalEvents] = useState(0);
@@ -116,6 +125,24 @@ export default function App() {
   const filtersRef = useRef(filters);
   pageRef.current = page;
   filtersRef.current = filters;
+
+  const loadWorkspaces = useCallback(async (preferredSlug?: string) => {
+    try {
+      const list = await api.getWorkspaces();
+      const arr: WorkspaceSummary[] = Array.isArray(list) ? list : [];
+      setWorkspaces(arr);
+      if (arr.length === 0) return;
+      const desired = preferredSlug || getActiveWorkspace();
+      const exists = arr.find((w) => w.slug === desired);
+      const nextSlug = exists ? exists.slug : arr[0].slug;
+      if (nextSlug !== getActiveWorkspace()) {
+        setActiveWorkspace(nextSlug);
+      }
+      setActiveWorkspaceSlugState(nextSlug);
+    } catch (err) {
+      console.error('Failed to load workspaces:', err);
+    }
+  }, []);
 
   const loadSharedData = useCallback(async () => {
     try {
@@ -178,13 +205,18 @@ export default function App() {
 
   useEffect(() => {
     if (!isAuthenticated) return;
+    void loadWorkspaces();
+  }, [isAuthenticated, loadWorkspaces]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
     loadSharedData();
-  }, [isAuthenticated, loadSharedData]);
+  }, [isAuthenticated, activeWorkspaceSlug, loadSharedData]);
 
   useEffect(() => {
     if (!isAuthenticated) return;
     loadEvents(page, filters);
-  }, [isAuthenticated, page, filters, loadEvents]);
+  }, [isAuthenticated, activeWorkspaceSlug, page, filters, loadEvents]);
 
   useEffect(() => {
     if (!isAuthenticated || updatesPaused) {
@@ -237,7 +269,7 @@ export default function App() {
       if (pendingTimer === null && (pendingNewEvents || pendingDeliveryUpdate)) {
         pendingTimer = window.setTimeout(flushPending, 5000);
       }
-    });
+    }, activeWorkspaceSlug);
 
     return () => {
       if (pendingTimer !== null) {
@@ -246,7 +278,38 @@ export default function App() {
       disconnect();
       setSseConnected(false);
     };
-  }, [isAuthenticated, updatesPaused, loadSharedData, loadEvents]);
+  }, [isAuthenticated, updatesPaused, activeWorkspaceSlug, loadSharedData, loadEvents]);
+
+  const handleSwitchWorkspace = useCallback((slug: string) => {
+    const normalized = (slug || 'default').trim().toLowerCase();
+    setActiveWorkspace(normalized);
+    setActiveWorkspaceSlugState(normalized);
+    setSelectedEventId(null);
+    setEventFilterState(DEFAULT_EVENT_FILTER_STATE);
+    setFilters({
+      search: '',
+      source: '',
+      endpoint_id: '',
+      status: '',
+      event_type: '',
+      from: '',
+      to: '',
+      payload_filter: '',
+    });
+    setPage(1);
+    setEvents([]);
+    setTotalEvents(0);
+  }, []);
+
+  const handleWorkspacesChanged = useCallback(
+    (nextSlug?: string) => {
+      if (nextSlug) {
+        handleSwitchWorkspace(nextSlug);
+      }
+      void loadWorkspaces(nextSlug);
+    },
+    [handleSwitchWorkspace, loadWorkspaces],
+  );
 
   const handleTogglePause = () => {
     setUpdatesPaused((prev) => {
@@ -394,9 +457,13 @@ export default function App() {
       currentPage={selectedEventId ? 'events' : currentPage}
       onNavigate={handleNavigate}
       onOpenAccount={() => navigate({ page: 'retry', subTab: 'account' })}
+      onOpenWorkspaces={() => navigate({ page: 'retry', subTab: 'workspaces' })}
       onLogout={handleLogout}
       currentUser={currentUser}
       authEnabled={authEnabled}
+      workspaces={workspaces}
+      activeWorkspaceSlug={activeWorkspaceSlug}
+      onSwitchWorkspace={handleSwitchWorkspace}
       sseConnected={sseConnected}
       updatesPaused={updatesPaused}
       onTogglePause={handleTogglePause}
@@ -405,12 +472,13 @@ export default function App() {
       pageTitle={meta.title}
       pageSubtitle={meta.subtitle}
     >
-      {selectedEventId && <EventDetail eventId={selectedEventId} onBack={handleBackToEvents} />}
+      {selectedEventId && <EventDetail key={`${activeWorkspaceSlug}:${selectedEventId}`} eventId={selectedEventId} onBack={handleBackToEvents} />}
 
       {!selectedEventId && currentPage === 'events' && (
         <>
           <StatsCards stats={stats} />
           <EventList
+            key={activeWorkspaceSlug}
             events={events}
             total={totalEvents}
             page={page}
@@ -432,17 +500,19 @@ export default function App() {
 
       {!selectedEventId && currentPage === 'sources' && (
         <SourceList
+          key={activeWorkspaceSlug}
           onSourcesChange={loadSharedData}
           isAdmin={!authEnabled || currentUser?.role === 'admin'}
         />
       )}
 
       {!selectedEventId && currentPage === 'tokens' && (
-        <AuthTokens sources={sources} onChanged={loadSharedData} />
+        <AuthTokens key={activeWorkspaceSlug} sources={sources} onChanged={loadSharedData} />
       )}
 
       {!selectedEventId && currentPage === 'endpoints' && (
         <EndpointList
+          key={activeWorkspaceSlug}
           sources={sources}
           onNavigateToSources={() => handleNavigate('sources')}
           isAdmin={!authEnabled || currentUser?.role === 'admin'}
@@ -451,16 +521,18 @@ export default function App() {
 
       {!selectedEventId && currentPage === 'playground' && (
         <Playground
+          key={activeWorkspaceSlug}
           sources={sources}
           onInspectEvent={handleSelectEvent}
           onNavigateToSources={() => handleNavigate('sources')}
         />
       )}
 
-      {!selectedEventId && currentPage === 'cron' && <CronJobs sources={sources} />}
+      {!selectedEventId && currentPage === 'cron' && <CronJobs key={activeWorkspaceSlug} sources={sources} />}
 
       {!selectedEventId && currentPage === 'diagnostics' && (
         <Diagnostics
+          key={activeWorkspaceSlug}
           onSystemStatusChange={setSystemStatus}
           activeTab={(subTab as DiagnosticsTab) || 'overview'}
           onTabChange={handleDiagnosticsTabChange}
@@ -473,12 +545,14 @@ export default function App() {
           onTabChange={handleSettingsTabChange}
           currentUser={currentUser}
           authEnabled={authEnabled}
+          activeWorkspaceSlug={activeWorkspaceSlug}
+          onWorkspacesChanged={handleWorkspacesChanged}
           onPasswordChanged={checkAuth}
         />
       )}
 
       {!selectedEventId && currentPage === 'stats' && (
-        <Analytics stats={stats} onSelectEvent={handleSelectEvent} />
+        <Analytics key={activeWorkspaceSlug} stats={stats} onSelectEvent={handleSelectEvent} />
       )}
     </Layout>
   );

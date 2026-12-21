@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { computeNextRun, validateCronExpression, type CronJobRow } from '../cron/scheduler.js';
+import { requireWorkspace } from '../workspaces.js';
 
 const targetTypeSchema = z.enum(['http', 'webhook', 'sql']);
 const methodSchema = z.enum(['GET', 'POST', 'PUT', 'DELETE']).default('POST');
@@ -37,8 +38,13 @@ function serializeJob(row: CronJobRow) {
 export const cronRoutes: FastifyPluginAsync = async (fastify) => {
   const { db } = fastify;
 
-  fastify.get('/', async () => {
-    const res = await db.query<CronJobRow>('SELECT * FROM cron_jobs ORDER BY created_at DESC');
+  fastify.get('/', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
+    const res = await db.query<CronJobRow>(
+      'SELECT * FROM cron_jobs WHERE workspace_id = $1 ORDER BY created_at DESC',
+      [ws.id],
+    );
     return res.rows.map(serializeJob);
   });
 
@@ -52,6 +58,8 @@ export const cronRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   fastify.post('/', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const parsed = createCronSchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.status(400).send({ error: parsed.error.errors.map((e) => e.message).join('; ') });
@@ -78,11 +86,12 @@ export const cronRoutes: FastifyPluginAsync = async (fastify) => {
     try {
       await db.query(
         `INSERT INTO cron_jobs (
-           id, name, schedule, target_type, source_name, target_url, method,
+           id, workspace_id, name, schedule, target_type, source_name, target_url, method,
            headers, payload, sql_query, enabled, next_run_at
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
         [
           id,
+          ws.id,
           data.name,
           data.schedule.trim(),
           data.target_type,
@@ -98,7 +107,7 @@ export const cronRoutes: FastifyPluginAsync = async (fastify) => {
       );
     } catch (err) {
       if ((err as { code?: string }).code === '23505') {
-        return reply.status(409).send({ error: `A cron job named "${data.name}" already exists` });
+        return reply.status(409).send({ error: `A cron job named "${data.name}" already exists in workspace "${ws.slug}"` });
       }
       throw err;
     }
@@ -108,8 +117,13 @@ export const cronRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   fastify.put('/:id', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const { id } = request.params as { id: string };
-    const existingRes = await db.query<CronJobRow>('SELECT * FROM cron_jobs WHERE id = $1', [id]);
+    const existingRes = await db.query<CronJobRow>(
+      'SELECT * FROM cron_jobs WHERE id = $1 AND workspace_id = $2',
+      [id, ws.id],
+    );
     const existing = existingRes.rows[0];
     if (!existing) {
       return reply.status(404).send({ error: 'Cron job not found' });
@@ -163,8 +177,13 @@ export const cronRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   fastify.delete('/:id', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const { id } = request.params as { id: string };
-    const result = await db.query('DELETE FROM cron_jobs WHERE id = $1', [id]);
+    const result = await db.query(
+      'DELETE FROM cron_jobs WHERE id = $1 AND workspace_id = $2',
+      [id, ws.id],
+    );
     if ((result.rowCount ?? 0) === 0) {
       return reply.status(404).send({ error: 'Cron job not found' });
     }
@@ -172,7 +191,13 @@ export const cronRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   fastify.post('/:id/run', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const { id } = request.params as { id: string };
+    const own = await db.query('SELECT id FROM cron_jobs WHERE id = $1 AND workspace_id = $2', [id, ws.id]);
+    if ((own.rowCount ?? 0) === 0) {
+      return reply.status(404).send({ error: 'Cron job not found' });
+    }
     try {
       return await fastify.cronScheduler.runJobById(id);
     } catch (err) {
@@ -181,8 +206,14 @@ export const cronRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
-  fastify.get('/:id/runs', async (request) => {
+  fastify.get('/:id/runs', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const { id } = request.params as { id: string };
+    const own = await db.query('SELECT id FROM cron_jobs WHERE id = $1 AND workspace_id = $2', [id, ws.id]);
+    if ((own.rowCount ?? 0) === 0) {
+      return reply.status(404).send({ error: 'Cron job not found' });
+    }
     const res = await db.query(
       'SELECT * FROM cron_runs WHERE job_id = $1 ORDER BY started_at DESC LIMIT 30',
       [id],

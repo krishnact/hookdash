@@ -56,12 +56,17 @@ export class SourceTokenCache {
   async refresh(): Promise<void> {
     try {
       const res = await this.db.query<{
+        workspace_slug: string;
         source_name: string;
         token_hash: string;
         expires_at: Date | string | null;
       }>(
-        `SELECT s.name AS source_name, t.token_hash, t.expires_at
+        `SELECT COALESCE(w.slug, 'default') AS workspace_slug,
+                s.name AS source_name,
+                t.token_hash,
+                t.expires_at
          FROM sources s
+         LEFT JOIN workspaces w ON w.id = s.workspace_id
          JOIN source_auth_tokens sat ON sat.source_id = s.id
          JOIN auth_tokens t ON t.id = sat.token_id
          WHERE t.active = 1`,
@@ -69,8 +74,10 @@ export class SourceTokenCache {
 
       const nextSources: Record<string, CachedTokenEntry[]> = {};
       for (const row of res.rows) {
-        if (!nextSources[row.source_name]) nextSources[row.source_name] = [];
-        nextSources[row.source_name].push({
+        const wsSlug = (row.workspace_slug || 'default').trim().toLowerCase();
+        const key = `${wsSlug}/${row.source_name}`;
+        if (!nextSources[key]) nextSources[key] = [];
+        nextSources[key].push({
           token_hash: row.token_hash,
           expires_at:
             row.expires_at instanceof Date ? row.expires_at.toISOString() : row.expires_at ?? null,
@@ -106,8 +113,12 @@ export class SourceTokenCache {
   verify(
     sourceName: string,
     headers: Record<string, string>,
+    workspaceSlug = 'default',
   ): { allowed: boolean; reason?: string } {
-    const entries = this.snapshot.sources[sourceName];
+    const normalizedWs = (workspaceSlug || 'default').trim().toLowerCase();
+    const entries =
+      this.snapshot.sources[`${normalizedWs}/${sourceName}`] ??
+      (normalizedWs === 'default' ? this.snapshot.sources[sourceName] : undefined);
     if (!entries || entries.length === 0) {
       return { allowed: true };
     }

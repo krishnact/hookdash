@@ -1,11 +1,14 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { getDeliverySettings } from '../delivery/settings.js';
 import { deliveryEvents } from '../delivery/worker.js';
+import { requireWorkspace } from '../workspaces.js';
 
 export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
   const { db } = fastify;
 
-  fastify.get('/', async () => {
+  fastify.get('/', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const settings = await getDeliverySettings(db, fastify.hookrelayConfig?.delivery);
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
@@ -87,8 +90,10 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
              WHEN d.status IN ('pending', 'retrying') AND d.next_retry_at IS NOT NULL AND d.next_retry_at > $2::timestamptz THEN d.next_retry_at
            END) AS earliest_next_retry_at
          FROM deliveries d
-         LEFT JOIN endpoints e ON d.endpoint_id = e.id`,
-        [circuitCutoff, nowIso],
+         LEFT JOIN endpoints e ON d.endpoint_id = e.id
+         LEFT JOIN events ev ON d.event_id = ev.id
+         WHERE COALESCE(ev.workspace_id, e.workspace_id) = $3`,
+        [circuitCutoff, nowIso, ws.id],
       ),
       db.query(
         `SELECT
@@ -104,11 +109,12 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
            (SELECT d2.last_error FROM deliveries d2 WHERE d2.endpoint_id = e.id AND d2.last_error IS NOT NULL ORDER BY COALESCE(d2.completed_at, d2.created_at) DESC LIMIT 1) AS last_error
          FROM endpoints e
          LEFT JOIN deliveries d ON d.endpoint_id = e.id
+         WHERE e.workspace_id = $2
          GROUP BY e.id
          ORDER BY (COUNT(CASE WHEN d.status IN ('pending', 'retrying') THEN 1 END)) DESC,
                   COUNT(CASE WHEN d.status = 'dead' THEN 1 END) DESC,
                   e.url ASC`,
-        [nowIso],
+        [nowIso, ws.id],
       ),
     ]);
 
@@ -192,6 +198,7 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
 
     return {
       timestamp: nowIso,
+      workspace: ws.slug,
       worker: effectiveWorkerDiag,
       worker_pods: workerPods,
       spool: fastify.webhookSpool?.getStatus() ?? null,

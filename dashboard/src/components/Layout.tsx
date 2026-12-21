@@ -14,14 +14,19 @@ import {
 } from './Icons.tsx';
 
 import type { AuthUserInfo } from './AccountSettings.tsx';
+import type { WorkspaceSummary } from './WorkspaceSettings.tsx';
 
 interface LayoutProps {
   currentPage: string;
   onNavigate: (page: string) => void;
   onOpenAccount?: () => void;
+  onOpenWorkspaces?: () => void;
   onLogout?: () => void;
   currentUser?: AuthUserInfo | null;
   authEnabled?: boolean;
+  workspaces?: WorkspaceSummary[];
+  activeWorkspaceSlug?: string;
+  onSwitchWorkspace?: (slug: string) => void;
   sseConnected: boolean;
   updatesPaused: boolean;
   onTogglePause: () => void;
@@ -78,9 +83,13 @@ export function Layout({
   currentPage,
   onNavigate,
   onOpenAccount,
+  onOpenWorkspaces,
   onLogout,
   currentUser,
   authEnabled,
+  workspaces = [],
+  activeWorkspaceSlug = 'default',
+  onSwitchWorkspace,
   sseConnected,
   updatesPaused,
   onTogglePause,
@@ -102,6 +111,71 @@ export function Layout({
             <div className="brand-subtitle">Webhook Gateway</div>
           </div>
         </div>
+
+        {workspaces.length > 0 && onSwitchWorkspace && (
+          <div
+            style={{
+              padding: '0 12px 10px 12px',
+              borderBottom: '1px solid var(--border-color)',
+              marginBottom: '6px',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginBottom: '4px',
+              }}
+            >
+              <span
+                style={{
+                  fontSize: '10px',
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.06em',
+                  color: 'var(--text-muted)',
+                  fontWeight: 600,
+                }}
+              >
+                Workspace
+              </span>
+              {onOpenWorkspaces && (
+                <button
+                  type="button"
+                  onClick={onOpenWorkspaces}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: 'var(--text-muted)',
+                    fontSize: '10.5px',
+                    cursor: 'pointer',
+                    padding: 0,
+                  }}
+                >
+                  Manage
+                </button>
+              )}
+            </div>
+            <select
+              aria-label="Active workspace"
+              className="input"
+              value={activeWorkspaceSlug}
+              onChange={(e) => onSwitchWorkspace(e.target.value)}
+              style={{
+                width: '100%',
+                padding: '6px 8px',
+                fontSize: '12.5px',
+                fontWeight: 500,
+              }}
+            >
+              {workspaces.map((ws) => (
+                <option key={ws.id} value={ws.slug}>
+                  {ws.name} ({ws.slug})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         <nav className="sidebar-nav" aria-label="Primary Navigation">
           {NAV_GROUPS.map((group) => (

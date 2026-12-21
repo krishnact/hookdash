@@ -10,12 +10,20 @@ interface LocalUser {
   role: 'operator' | 'admin';
   active: boolean;
   must_change_password: boolean;
+  workspace_ids?: string[];
   last_login_at: string | null;
   created_at: string;
 }
 
+interface WorkspaceOption {
+  id: string;
+  slug: string;
+  name: string;
+}
+
 export function UserManagement() {
   const [users, setUsers] = useState<LocalUser[]>([]);
+  const [workspaces, setWorkspaces] = useState<WorkspaceOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -25,6 +33,7 @@ export function UserManagement() {
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [role, setRole] = useState<'operator' | 'admin'>('operator');
+  const [workspaceIds, setWorkspaceIds] = useState<string[]>([]);
   const [password, setPassword] = useState('');
   const [mustChange, setMustChange] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -37,8 +46,12 @@ export function UserManagement() {
   const loadUsers = async () => {
     try {
       setLoading(true);
-      const res = await api.getUsers();
+      const [res, wsList] = await Promise.all([
+        api.getUsers(),
+        api.getWorkspaces().catch(() => []),
+      ]);
       setUsers(Array.isArray(res?.users) ? res.users : []);
+      setWorkspaces(Array.isArray(wsList) ? wsList : []);
     } catch (err: any) {
       setFeedback({ type: 'error', message: err.message || 'Failed to load users.' });
     } finally {
@@ -55,6 +68,7 @@ export function UserManagement() {
     setUsername('');
     setDisplayName('');
     setRole('operator');
+    setWorkspaceIds([]);
     setPassword('');
     setMustChange(true);
     setDrawerOpen(true);
@@ -66,6 +80,7 @@ export function UserManagement() {
     setUsername(u.username);
     setDisplayName(u.display_name || '');
     setRole(u.role);
+    setWorkspaceIds(Array.isArray(u.workspace_ids) ? u.workspace_ids : []);
     setPassword('');
     setMustChange(u.must_change_password);
     setDrawerOpen(true);
@@ -82,6 +97,7 @@ export function UserManagement() {
           display_name: displayName.trim() || null,
           role,
           must_change_password: mustChange,
+          workspace_ids: role === 'admin' ? [] : workspaceIds,
         });
         setFeedback({ type: 'success', message: `Updated user "${editing.username}".` });
       } else {
@@ -91,6 +107,7 @@ export function UserManagement() {
           role,
           password,
           must_change_password: mustChange,
+          workspace_ids: role === 'admin' ? [] : workspaceIds,
         });
         setFeedback({ type: 'success', message: `Created user "${username.trim().toLowerCase()}".` });
       }
@@ -277,6 +294,51 @@ export function UserManagement() {
         width="460px"
       >
         <form onSubmit={handleSave} style={{ padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          {role === 'operator' && workspaces.length > 0 && (
+            <div className="field">
+              <span className="field-label">Allowed Workspaces</span>
+              <span className="field-hint">Leave all unchecked to allow access to every workspace.</span>
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '6px',
+                  marginTop: '6px',
+                  padding: '10px',
+                  border: '1px solid var(--border-color)',
+                  borderRadius: '8px',
+                  maxHeight: '160px',
+                  overflowY: 'auto',
+                }}
+              >
+                {workspaces.map((ws) => {
+                  const checked = workspaceIds.includes(ws.id);
+                  return (
+                    <label
+                      key={ws.id}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', cursor: 'pointer' }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={submitting}
+                        onChange={() =>
+                          setWorkspaceIds((prev) =>
+                            checked ? prev.filter((id) => id !== ws.id) : [...prev, ws.id],
+                          )
+                        }
+                      />
+                      <span>{ws.name}</span>
+                      <code className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                        {ws.slug}
+                      </code>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {!editing && (
             <div className="field">
               <label htmlFor="usr-username" className="field-label">Username</label>
@@ -320,6 +382,51 @@ export function UserManagement() {
               <option value="admin">admin — full access + lock/unlock (cannot manage users)</option>
             </select>
           </div>
+
+          {role === 'operator' && workspaces.length > 0 && (
+            <div className="field">
+              <span className="field-label">Allowed Workspaces</span>
+              <span className="field-hint">Leave all unchecked to allow access to every workspace.</span>
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '6px',
+                  marginTop: '6px',
+                  padding: '10px',
+                  border: '1px solid var(--border-color)',
+                  borderRadius: '8px',
+                  maxHeight: '160px',
+                  overflowY: 'auto',
+                }}
+              >
+                {workspaces.map((ws) => {
+                  const checked = workspaceIds.includes(ws.id);
+                  return (
+                    <label
+                      key={ws.id}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', cursor: 'pointer' }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={submitting}
+                        onChange={() =>
+                          setWorkspaceIds((prev) =>
+                            checked ? prev.filter((id) => id !== ws.id) : [...prev, ws.id],
+                          )
+                        }
+                      />
+                      <span>{ws.name}</span>
+                      <code className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                        {ws.slug}
+                      </code>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {!editing && (
             <div className="field">

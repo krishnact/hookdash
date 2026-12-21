@@ -4,8 +4,19 @@ export type CircuitState = 'closed' | 'open' | 'half-open';
 export type DrainPolicy = 'fifo' | 'lifo' | 'random';
 
 // ─── Database Models ────────────────────────────────────────────
+export interface Workspace {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  is_default: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Source {
   id: string;
+  workspace_id?: string;
   name: string;
   provider: string;
   signing_secret: string | null;
@@ -17,6 +28,7 @@ export interface Source {
 
 export interface Endpoint {
   id: string;
+  workspace_id?: string;
   url: string;
   source_id: string | null;
   event_filter: string | null;   // JSON array of glob patterns

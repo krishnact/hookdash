@@ -8,6 +8,7 @@ import {
   hashAuthToken,
   invalidateAuthTokenCache,
 } from '../auth-tokens.js';
+import { requireWorkspace } from '../workspaces.js';
 
 const createTokenSchema = z.object({
   name: z.string().trim().min(1, 'Token name is required').max(120),
@@ -33,12 +34,14 @@ function toIso(val: Date | string | null | undefined): string | null {
   return val instanceof Date ? val.toISOString() : String(val);
 }
 
-async function fetchTokens(db: any, filterId?: string) {
-  const params: unknown[] = [];
-  const where = filterId ? (params.push(filterId), 'WHERE t.id = $1') : '';
+async function fetchTokens(db: any, workspaceId: string, filterId?: string) {
+  const params: unknown[] = [workspaceId];
+  const where = filterId
+    ? (params.push(filterId), 'WHERE t.workspace_id = $1 AND t.id = $2')
+    : 'WHERE t.workspace_id = $1';
   const res = await db.query(
     `SELECT
-       t.id, t.name, t.token_prefix, t.active, t.expires_at, t.last_used_at, t.created_at,
+       t.id, t.workspace_id, t.name, t.token_prefix, t.active, t.expires_at, t.last_used_at, t.created_at,
        COALESCE(
          JSON_AGG(
            JSON_BUILD_OBJECT('id', s.id, 'name', s.name)
@@ -60,6 +63,7 @@ async function fetchTokens(db: any, filterId?: string) {
     const isExpired = Boolean(expiresAt && Date.parse(expiresAt) <= Date.now());
     return {
       id: r.id,
+      workspace_id: r.workspace_id,
       name: r.name,
       token_prefix: r.token_prefix,
       active: Number(r.active) === 1,
@@ -76,12 +80,16 @@ export const authTokenRoutes: FastifyPluginAsync = async (fastify) => {
   const { db } = fastify;
 
   // GET /api/auth-tokens
-  fastify.get('/', async () => {
-    return fetchTokens(db);
+  fastify.get('/', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
+    return fetchTokens(db, ws.id);
   });
 
   // POST /api/auth-tokens — returns plaintext `token` ONCE
   fastify.post('/', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const parsed = createTokenSchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.status(400).send({ error: parsed.error.errors.map((e) => e.message).join('; ') });
@@ -101,11 +109,22 @@ export const authTokenRoutes: FastifyPluginAsync = async (fastify) => {
 
     try {
       await withTransaction(async (client) => {
+        if (uniqueSourceIds.length > 0) {
+          const validSrc = await client.query<{ id: string }>(
+            'SELECT id FROM sources WHERE workspace_id = $1 AND id = ANY($2::text[])',
+            [ws.id, uniqueSourceIds],
+          );
+          if (validSrc.rows.length !== uniqueSourceIds.length) {
+            const err = new Error('SOURCE_SCOPE_ERR');
+            throw err;
+          }
+        }
         await client.query(
-          `INSERT INTO auth_tokens (id, name, token_hash, token_prefix, active, expires_at)
-           VALUES ($1, $2, $3, $4, $5, $6)`,
+          `INSERT INTO auth_tokens (id, workspace_id, name, token_hash, token_prefix, active, expires_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
           [
             id,
+            ws.id,
             name,
             generated.hash,
             generated.prefix,
@@ -124,6 +143,9 @@ export const authTokenRoutes: FastifyPluginAsync = async (fastify) => {
         }
       });
     } catch (err) {
+      if ((err as Error).message === 'SOURCE_SCOPE_ERR') {
+        return reply.status(400).send({ error: 'One or more selected source IDs do not belong to this workspace.' });
+      }
       if (isUniqueError(err)) {
         return reply.status(409).send({ error: 'A token with that name or value already exists.' });
       }
@@ -134,7 +156,7 @@ export const authTokenRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     invalidateAuthTokenCache();
-    const [created] = await fetchTokens(db, id);
+    const [created] = await fetchTokens(db, ws.id, id);
     return reply.status(201).send({
       ...created,
       token: generated.plaintext,
@@ -143,8 +165,10 @@ export const authTokenRoutes: FastifyPluginAsync = async (fastify) => {
 
   // PUT /api/auth-tokens/:id
   fastify.put('/:id', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const { id } = request.params as { id: string };
-    const existingRes = await db.query('SELECT * FROM auth_tokens WHERE id = $1', [id]);
+    const existingRes = await db.query('SELECT * FROM auth_tokens WHERE id = $1 AND workspace_id = $2', [id, ws.id]);
     const existing = existingRes.rows[0];
     if (!existing) {
       return reply.status(404).send({ error: 'Auth token not found' });
@@ -163,11 +187,21 @@ export const authTokenRoutes: FastifyPluginAsync = async (fastify) => {
 
     try {
       await withTransaction(async (client) => {
+        if (data.source_ids !== undefined && data.source_ids.length > 0) {
+          const uniqueIds = [...new Set(data.source_ids)];
+          const validSrc = await client.query<{ id: string }>(
+            'SELECT id FROM sources WHERE workspace_id = $1 AND id = ANY($2::text[])',
+            [ws.id, uniqueIds],
+          );
+          if (validSrc.rows.length !== uniqueIds.length) {
+            throw new Error('SOURCE_SCOPE_ERR');
+          }
+        }
         await client.query(
           `UPDATE auth_tokens
            SET name = $1, active = $2, expires_at = $3
-           WHERE id = $4`,
-          [nextName, nextActive, nextExpiresAt, id],
+           WHERE id = $4 AND workspace_id = $5`,
+          [nextName, nextActive, nextExpiresAt, id, ws.id],
         );
 
         if (data.source_ids !== undefined) {
@@ -184,6 +218,9 @@ export const authTokenRoutes: FastifyPluginAsync = async (fastify) => {
         }
       });
     } catch (err) {
+      if ((err as Error).message === 'SOURCE_SCOPE_ERR') {
+        return reply.status(400).send({ error: 'One or more selected source IDs do not belong to this workspace.' });
+      }
       if (isUniqueError(err)) {
         return reply.status(409).send({ error: `A token named "${nextName}" already exists.` });
       }
@@ -194,27 +231,29 @@ export const authTokenRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     invalidateAuthTokenCache();
-    const [updated] = await fetchTokens(db, id);
+    const [updated] = await fetchTokens(db, ws.id, id);
     return updated;
   });
 
   // POST /api/auth-tokens/:id/rotate — generates a new secret while keeping linked sources
   fastify.post('/:id/rotate', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const { id } = request.params as { id: string };
     const generated = generateAuthToken();
     const res = await db.query(
       `UPDATE auth_tokens
        SET token_hash = $1, token_prefix = $2, active = 1
-       WHERE id = $3
+       WHERE id = $3 AND workspace_id = $4
        RETURNING id`,
-      [generated.hash, generated.prefix, id],
+      [generated.hash, generated.prefix, id, ws.id],
     );
     if ((res.rowCount ?? 0) === 0) {
       return reply.status(404).send({ error: 'Auth token not found' });
     }
 
     invalidateAuthTokenCache();
-    const [updated] = await fetchTokens(db, id);
+    const [updated] = await fetchTokens(db, ws.id, id);
     return {
       ...updated,
       token: generated.plaintext,
@@ -223,8 +262,10 @@ export const authTokenRoutes: FastifyPluginAsync = async (fastify) => {
 
   // DELETE /api/auth-tokens/:id
   fastify.delete('/:id', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const { id } = request.params as { id: string };
-    const res = await db.query('DELETE FROM auth_tokens WHERE id = $1', [id]);
+    const res = await db.query('DELETE FROM auth_tokens WHERE id = $1 AND workspace_id = $2', [id, ws.id]);
     if ((res.rowCount ?? 0) === 0) {
       return reply.status(404).send({ error: 'Auth token not found' });
     }

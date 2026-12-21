@@ -7,6 +7,7 @@ import { RuntimeLimitsSettings } from './RuntimeLimitsSettings.tsx';
 import { AccountSettings, type AuthUserInfo } from './AccountSettings.tsx';
 import { UserManagement } from './UserManagement.tsx';
 import { OidcProvidersSettings } from './OidcProvidersSettings.tsx';
+import { WorkspaceSettings } from './WorkspaceSettings.tsx';
 import { HelpTooltip } from './HelpTooltip.tsx';
 import { XIcon } from './Icons.tsx';
 
@@ -31,7 +32,7 @@ interface SettingsStateResponse {
   updated_at: string | null;
 }
 
-type SettingsTab = 'retry' | 'worker' | 'limits' | 'retention' | 'backup' | 'account' | 'users' | 'sso' | 'about';
+type SettingsTab = 'retry' | 'worker' | 'limits' | 'retention' | 'backup' | 'workspaces' | 'account' | 'users' | 'sso' | 'about';
 
 function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return '—';
@@ -49,6 +50,8 @@ interface RetrySettingsProps {
   onTabChange?: (tab: SettingsTab) => void;
   currentUser?: AuthUserInfo | null;
   authEnabled?: boolean;
+  activeWorkspaceSlug?: string;
+  onWorkspacesChanged?: (nextSlug?: string) => void;
   onPasswordChanged?: () => void;
 }
 
@@ -57,6 +60,8 @@ export function RetrySettings({
   onTabChange,
   currentUser,
   authEnabled,
+  activeWorkspaceSlug = 'default',
+  onWorkspacesChanged,
   onPasswordChanged,
 }: RetrySettingsProps = {}) {
   const [internalTab, setInternalTab] = useState<SettingsTab>('retry');
@@ -185,6 +190,7 @@ export function RetrySettings({
     { id: 'limits', label: 'Limits' },
     { id: 'retention', label: 'Data Retention' },
     { id: 'backup', label: 'Backup & Restore' },
+    { id: 'workspaces', label: 'Workspaces' },
     ...(authEnabled ? [{ id: 'account' as SettingsTab, label: 'Account' }] : []),
     ...(currentUser?.is_env_admin ? [{ id: 'users' as SettingsTab, label: 'Users' }] : []),
     ...(currentUser?.is_env_admin ? [{ id: 'sso' as SettingsTab, label: 'SSO / OIDC' }] : []),
@@ -253,7 +259,7 @@ export function RetrySettings({
         </span>
       </div>
 
-      {feedback && !['limits', 'retention', 'backup', 'account', 'users', 'sso', 'about'].includes(activeTab) && (
+      {feedback && !['limits', 'retention', 'backup', 'workspaces', 'account', 'users', 'sso', 'about'].includes(activeTab) && (
         <div className={`banner ${feedback.type === 'success' ? 'banner-success' : 'banner-error'}`}>
           <span>{feedback.message}</span>
           <button type="button" className="banner-close" onClick={() => setFeedback(null)} aria-label="Dismiss">
@@ -647,7 +653,16 @@ export function RetrySettings({
       {activeTab === 'retention' && <RetentionSettings />}
 
       {/* TAB 4: Backup & Restore */}
-      {activeTab === 'backup' && <BackupSettings />}
+      {activeTab === 'backup' && <BackupSettings key={activeWorkspaceSlug} />}
+
+      {/* TAB: Workspaces / Projects */}
+      {activeTab === 'workspaces' && (
+        <WorkspaceSettings
+          activeWorkspaceSlug={activeWorkspaceSlug}
+          isAdmin={!authEnabled || currentUser?.role === 'admin'}
+          onWorkspacesChanged={(nextSlug) => onWorkspacesChanged?.(nextSlug)}
+        />
+      )}
 
       {/* TAB 5: Account & Password */}
       {activeTab === 'account' && (

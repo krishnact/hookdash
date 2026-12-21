@@ -98,7 +98,12 @@ export async function runStandaloneIngest(options: {
     });
   });
 
-  app.post<{ Params: { source: string } }>('/webhook/:source', async (request, reply) => {
+  const handleWebhook = async (
+    request: any,
+    reply: any,
+    workspaceSlug: string,
+    sourceName: string,
+  ) => {
     if (!systemState.isReady()) {
       const sys = systemState.getState();
       return reply
@@ -114,7 +119,7 @@ export async function runStandaloneIngest(options: {
         });
     }
 
-    const { source: sourceName } = request.params;
+    const normalizedWs = (workspaceSlug || 'default').trim().toLowerCase();
     const headers = normalizeHeaders(
       request.headers as Record<string, string | string[] | undefined>,
     );
@@ -135,7 +140,7 @@ export async function runStandaloneIngest(options: {
     }
 
     // Verified against in-memory/on-disk SHA-256 snapshot (works even during PG outages)
-    const tokenCheck = tokenCache.verify(sourceName, headers);
+    const tokenCheck = tokenCache.verify(sourceName, headers, normalizedWs);
     if (!tokenCheck.allowed) {
       return reply
         .header('WWW-Authenticate', 'Bearer realm="hookrelay-webhook"')
@@ -145,12 +150,14 @@ export async function runStandaloneIngest(options: {
 
     try {
       const appended = await wal.appendAndVerify({
+        workspaceSlug: normalizedWs,
         sourceName,
         headers,
         rawBody,
       });
       return reply.status(202).send({
         event_id: appended.eventId,
+        workspace: normalizedWs,
         source: sourceName,
         wal_segment: appended.segment,
         wal_offset: appended.offset,
@@ -158,12 +165,22 @@ export async function runStandaloneIngest(options: {
         received_at: appended.receivedAt,
       });
     } catch (err) {
-      app.log.error(err, `WAL append failed for "${sourceName}"`);
+      app.log.error(err, `WAL append failed for "${normalizedWs}/${sourceName}"`);
       return reply.status(503).send({
         error: 'Failed to durably persist incoming webhook to WAL; please retry.',
       });
     }
-  });
+  };
+
+  app.post<{ Params: { workspace: string; source: string } }>(
+    '/webhook/:workspace/:source',
+    async (request, reply) => handleWebhook(request, reply, request.params.workspace, request.params.source),
+  );
+
+  app.post<{ Params: { source: string } }>(
+    '/webhook/:source',
+    async (request, reply) => handleWebhook(request, reply, 'default', request.params.source),
+  );
 
   let shuttingDown = false;
   const shutdown = async (signal: string) => {

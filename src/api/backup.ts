@@ -5,6 +5,7 @@ import { invalidateAuthTokenCache } from '../auth-tokens.js';
 import { settingsEvents, getDeliverySettings } from '../delivery/settings.js';
 import { deliveryEvents } from '../delivery/worker.js';
 import { computeNextRun, validateCronExpression } from '../cron/scheduler.js';
+import { requireWorkspace } from '../workspaces.js';
 
 function toIso(val: Date | string | null | undefined): string | null {
   if (!val) return null;
@@ -15,9 +16,11 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
   const { db } = fastify;
 
   // GET /api/backup/export?include_pending_events=false&include_secrets=false
-  // Exports ALL configuration (sources, endpoints, auth_tokens hashes, settings, cron_jobs).
+  // Exports workspace configuration (sources, endpoints, auth_tokens hashes, settings, cron_jobs).
   // Optionally exports ONLY pending/retrying events — NEVER delivered ('success') events.
   fastify.get('/export', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const query = (request.query ?? {}) as {
       include_pending_events?: string;
       include_secrets?: string;
@@ -28,7 +31,8 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
     const [sourcesRes, endpointsRes, tokensRes, settingsRes, cronRes] = await Promise.all([
       db.query(
         `SELECT name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active
-         FROM sources ORDER BY name ASC`,
+         FROM sources WHERE workspace_id = $1 ORDER BY name ASC`,
+        [ws.id],
       ),
       db.query(
         `SELECT e.url, s.name AS source_name, e.event_filter, e.headers, e.timeout_ms,
@@ -37,7 +41,9 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
                 e.transform_script, e.active
          FROM endpoints e
          LEFT JOIN sources s ON e.source_id = s.id
+         WHERE e.workspace_id = $1
          ORDER BY e.url ASC`,
+        [ws.id],
       ),
       db.query(
         `SELECT t.name, t.token_hash, t.token_prefix, t.active, t.expires_at,
@@ -48,14 +54,17 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
          FROM auth_tokens t
          LEFT JOIN source_auth_tokens sat ON sat.token_id = t.id
          LEFT JOIN sources s ON s.id = sat.source_id
+         WHERE t.workspace_id = $1
          GROUP BY t.id
          ORDER BY t.name ASC`,
+        [ws.id],
       ),
       db.query('SELECT key, value FROM settings ORDER BY key ASC'),
       db.query(
         `SELECT name, schedule, target_type, source_name, target_url, method,
                 headers, payload, sql_query, enabled
-         FROM cron_jobs ORDER BY name ASC`,
+         FROM cron_jobs WHERE workspace_id = $1 ORDER BY name ASC`,
+        [ws.id],
       ),
     ]);
 
@@ -67,11 +76,13 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
                 e.content_type, e.signature_valid, e.received_at
          FROM events e
          JOIN sources s ON e.source_id = s.id
-         WHERE EXISTS (
-           SELECT 1 FROM deliveries d
-           WHERE d.event_id = e.id AND d.status IN ('pending', 'retrying')
-         )
+         WHERE e.workspace_id = $1
+           AND EXISTS (
+             SELECT 1 FROM deliveries d
+             WHERE d.event_id = e.id AND d.status IN ('pending', 'retrying')
+           )
          ORDER BY e.received_at ASC`,
+        [ws.id],
       );
 
       if (evRes.rows.length > 0) {
@@ -122,10 +133,11 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
     const dateTag = new Date().toISOString().slice(0, 10);
     return reply
       .header('Content-Type', 'application/json; charset=utf-8')
-      .header('Content-Disposition', `attachment; filename="hookrelay-backup-${dateTag}.json"`)
+      .header('Content-Disposition', `attachment; filename="hookrelay-backup-${ws.slug}-${dateTag}.json"`)
       .send({
         format: 'hookrelay-backup',
         version: 1,
+        workspace: ws.slug,
         exported_at: new Date().toISOString(),
         includes_pending_events: includePending,
         includes_secrets: includeSecrets,
@@ -182,6 +194,8 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
   // Accepts either `{ backup: <obj>, import_pending_events: boolean }` or raw backup object.
   // NEVER imports delivered ('success') events or deliveries.
   fastify.post('/import', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const rawBody = (request.body ?? {}) as any;
     const backup = rawBody?.backup ?? rawBody;
     const importPendingEvents = Boolean(
@@ -210,8 +224,11 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
     await withTransaction(async (client) => {
       const sourceByName = new Map<string, string>();
 
-      // Load existing sources first
-      const existingSources = await client.query<{ id: string; name: string }>('SELECT id, name FROM sources');
+      // Load existing sources in this workspace first
+      const existingSources = await client.query<{ id: string; name: string }>(
+        'SELECT id, name FROM sources WHERE workspace_id = $1',
+        [ws.id],
+      );
       for (const s of existingSources.rows) sourceByName.set(s.name, s.id);
 
       // 1. Sources
@@ -226,7 +243,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
                  rate_limit_count = $3,
                  rate_limit_window_sec = $4,
                  active = $5
-             WHERE id = $6`,
+             WHERE id = $6 AND workspace_id = $7`,
             [
               s.provider || 'generic',
               s.signing_secret ?? null,
@@ -234,15 +251,17 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
               s.rate_limit_window_sec ?? null,
               s.active === false ? 0 : 1,
               existingId,
+              ws.id,
             ],
           );
         } else {
           const newId = `src_${nanoid(12)}`;
           await client.query(
-            `INSERT INTO sources (id, name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            `INSERT INTO sources (id, workspace_id, name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
             [
               newId,
+              ws.id,
               s.name,
               s.provider || 'generic',
               s.signing_secret ?? null,
@@ -259,7 +278,8 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
       // 2. Endpoints
       const endpointByKey = new Map<string, string>();
       const existingEps = await client.query<{ id: string; url: string; source_id: string | null }>(
-        'SELECT id, url, source_id FROM endpoints',
+        'SELECT id, url, source_id FROM endpoints WHERE workspace_id = $1',
+        [ws.id],
       );
       for (const ep of existingEps.rows) {
         endpointByKey.set(`${ep.source_id ?? ''}::${ep.url}`, ep.id);
@@ -305,12 +325,13 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           const newId = `ep_${nanoid(12)}`;
           await client.query(
             `INSERT INTO endpoints (
-               id, url, source_id, event_filter, headers, timeout_ms, max_retries,
+               id, workspace_id, url, source_id, event_filter, headers, timeout_ms, max_retries,
                rate_limit_count, rate_limit_window_sec, max_in_flight, drain_policy,
                batch_size, batch_window_ms, transform_script, active
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
             [
               newId,
+              ws.id,
               ep.url,
               resolvedSourceId,
               ep.event_filter ? JSON.stringify(ep.event_filter) : null,
@@ -336,9 +357,9 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
       for (const tok of Array.isArray(backup.auth_tokens) ? backup.auth_tokens : []) {
         if (!tok?.name || !tok?.token_hash || !tok?.token_prefix) continue;
         const tokRes = await client.query<{ id: string }>(
-          `INSERT INTO auth_tokens (id, name, token_hash, token_prefix, active, expires_at)
-           VALUES ($1, $2, $3, $4, $5, $6)
-           ON CONFLICT (name) DO UPDATE SET
+          `INSERT INTO auth_tokens (id, workspace_id, name, token_hash, token_prefix, active, expires_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           ON CONFLICT (workspace_id, name) DO UPDATE SET
              token_hash = EXCLUDED.token_hash,
              token_prefix = EXCLUDED.token_prefix,
              active = EXCLUDED.active,
@@ -346,6 +367,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
            RETURNING id`,
           [
             `tok_${nanoid(12)}`,
+            ws.id,
             tok.name,
             tok.token_hash,
             tok.token_prefix,
@@ -388,10 +410,10 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
         const nextRun = computeNextRun(job.schedule).toISOString();
         await client.query(
           `INSERT INTO cron_jobs (
-             id, name, schedule, target_type, source_name, target_url, method,
+             id, workspace_id, name, schedule, target_type, source_name, target_url, method,
              headers, payload, sql_query, enabled, next_run_at
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-           ON CONFLICT (name) DO UPDATE SET
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+           ON CONFLICT (workspace_id, name) DO UPDATE SET
              schedule = EXCLUDED.schedule,
              target_type = EXCLUDED.target_type,
              source_name = EXCLUDED.source_name,
@@ -405,6 +427,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
              updated_at = NOW()`,
           [
             `cron_${nanoid(12)}`,
+            ws.id,
             job.name,
             job.schedule,
             job.target_type || 'http',
@@ -438,11 +461,12 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           }
 
           await client.query(
-            `INSERT INTO events (id, source_id, event_type, headers, body, content_type, signature_valid, received_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8::timestamptz, NOW()))
+            `INSERT INTO events (id, workspace_id, source_id, event_type, headers, body, content_type, signature_valid, received_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9::timestamptz, NOW()))
              ON CONFLICT (id) DO NOTHING`,
             [
               ev.id,
+              ws.id,
               sId,
               ev.event_type ?? null,
               typeof ev.headers === 'string' ? ev.headers : JSON.stringify(ev.headers ?? {}),

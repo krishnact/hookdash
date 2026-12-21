@@ -11,6 +11,7 @@ import {
   PAYLOAD_FILTER_OPS,
   type PayloadFieldFilter,
 } from '../delivery/payload-filter.js';
+import { requireWorkspace } from '../workspaces.js';
 
 export interface EventFilterInput {
   source?: string | string[];
@@ -82,7 +83,7 @@ const bulkRetrySchema = z.object({
 });
 
 export function buildEventFilterClause(
-  query: EventFilterInput,
+  query: EventFilterInput & { workspace_id?: string },
   initialParams: unknown[] = [],
 ): { whereClause: string; params: unknown[] } {
   const conditions: string[] = [];
@@ -91,6 +92,10 @@ export function buildEventFilterClause(
     params.push(value);
     return `$${params.length}`;
   };
+
+  if (query.workspace_id) {
+    conditions.push(`e.workspace_id = ${addParam(query.workspace_id)}`);
+  }
 
   const sources = parseMultiParam(query.source);
   if (sources.length === 1) {
@@ -194,18 +199,22 @@ export function buildEventFilterClause(
 
 function buildTargetEventsSql(
   input: { ids?: string[]; all_matching?: boolean; filters?: EventFilterInput },
+  workspaceId: string,
 ): { sql: string; params: unknown[] } | null {
   if (input.all_matching) {
-    const { whereClause, params } = buildEventFilterClause(input.filters ?? {});
+    const { whereClause, params } = buildEventFilterClause({
+      ...(input.filters ?? {}),
+      workspace_id: workspaceId,
+    });
     return {
-      sql: `SELECT e.id, e.source_id FROM events e JOIN sources s ON e.source_id = s.id ${whereClause}`,
+      sql: `SELECT e.id, e.source_id, e.workspace_id FROM events e JOIN sources s ON e.source_id = s.id ${whereClause}`,
       params,
     };
   }
   if (input.ids && input.ids.length > 0) {
     return {
-      sql: `SELECT e.id, e.source_id FROM events e WHERE e.id = ANY($1::text[])`,
-      params: [input.ids],
+      sql: `SELECT e.id, e.source_id, e.workspace_id FROM events e WHERE e.workspace_id = $1 AND e.id = ANY($2::text[])`,
+      params: [workspaceId, input.ids],
     };
   }
   return null;
@@ -215,13 +224,15 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
   const { db } = fastify;
 
   // GET /api/events
-  fastify.get('/', async (request) => {
+  fastify.get('/', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const query = request.query as any;
     const page = Math.max(1, parseInt(query.page) || 1);
     const perPage = Math.min(100, Math.max(1, parseInt(query.per_page) || 20));
     const offset = (page - 1) * perPage;
 
-    const { whereClause, params } = buildEventFilterClause(query);
+    const { whereClause, params } = buildEventFilterClause({ ...query, workspace_id: ws.id });
 
     const totalRes = await db.query<{ count: string }>(
       `SELECT COUNT(DISTINCT e.id)::text AS count
@@ -270,12 +281,14 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
 
   // POST /api/events/bulk/cancel — Remove selected (or all filter-matching) events from further processing
   fastify.post('/bulk/cancel', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const parsed = bulkCancelSchema.safeParse(request.body ?? {});
     if (!parsed.success) {
       return reply.status(400).send({ error: parsed.error.errors.map((e) => e.message).join('; ') });
     }
 
-    const target = buildTargetEventsSql(parsed.data);
+    const target = buildTargetEventsSql(parsed.data, ws.id);
     if (!target) {
       return reply.status(400).send({ error: 'Provide either non-empty ids or all_matching=true.' });
     }
@@ -370,12 +383,14 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
 
   // POST /api/events/bulk/retry — Immediately retry selected (or all filter-matching) events
   fastify.post('/bulk/retry', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const parsed = bulkRetrySchema.safeParse(request.body ?? {});
     if (!parsed.success) {
       return reply.status(400).send({ error: parsed.error.errors.map((e) => e.message).join('; ') });
     }
 
-    const target = buildTargetEventsSql(parsed.data);
+    const target = buildTargetEventsSql(parsed.data, ws.id);
     if (!target) {
       return reply.status(400).send({ error: 'Provide either non-empty ids or all_matching=true.' });
     }
@@ -417,7 +432,7 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
                 'pending',
                 0
          FROM target t
-         JOIN endpoints ep ON (ep.source_id = t.source_id OR ep.source_id IS NULL) AND ep.active = 1
+         JOIN endpoints ep ON ep.workspace_id = t.workspace_id AND (ep.source_id = t.source_id OR ep.source_id IS NULL) AND ep.active = 1
          WHERE NOT EXISTS (
            SELECT 1 FROM deliveries d
            WHERE d.event_id = t.id
@@ -452,14 +467,16 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
 
   // GET /api/events/:id
   fastify.get('/:id', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const { id } = request.params as { id: string };
 
     const eventRes = await db.query(
       `SELECT e.*, s.name AS source_name, s.provider AS source_provider
        FROM events e
        JOIN sources s ON e.source_id = s.id
-       WHERE e.id = $1`,
-      [id],
+       WHERE e.id = $1 AND e.workspace_id = $2`,
+      [id, ws.id],
     );
     const event = eventRes.rows[0];
     if (!event) {
@@ -492,17 +509,22 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
 
   // POST /api/events/:id/replay
   fastify.post('/:id/replay', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const { id } = request.params as { id: string };
 
-    const eventRes = await db.query('SELECT id, source_id FROM events WHERE id = $1', [id]);
+    const eventRes = await db.query(
+      'SELECT id, source_id FROM events WHERE id = $1 AND workspace_id = $2',
+      [id, ws.id],
+    );
     const event = eventRes.rows[0];
     if (!event) {
       return reply.status(404).send({ error: 'Event not found' });
     }
 
     const epRes = await db.query<{ id: string }>(
-      'SELECT id FROM endpoints WHERE (source_id = $1 OR source_id IS NULL) AND active = 1',
-      [event.source_id],
+      'SELECT id FROM endpoints WHERE workspace_id = $1 AND (source_id = $2 OR source_id IS NULL) AND active = 1',
+      [ws.id, event.source_id],
     );
 
     const newDeliveryIds: string[] = [];
@@ -534,8 +556,13 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
 
   // DELETE /api/events/:id
   fastify.delete('/:id', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const { id } = request.params as { id: string };
-    const result = await db.query('DELETE FROM events WHERE id = $1', [id]);
+    const result = await db.query(
+      'DELETE FROM events WHERE id = $1 AND workspace_id = $2',
+      [id, ws.id],
+    );
     if ((result.rowCount ?? 0) === 0) {
       return reply.status(404).send({ error: 'Event not found' });
     }

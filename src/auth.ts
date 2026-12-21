@@ -19,6 +19,8 @@ export interface AuthenticatedUser {
   is_env_admin: boolean;
   must_change_password: boolean;
   owner_key: string;
+  /** Explicit assigned workspace IDs for operators (empty = access to all workspaces). */
+  workspace_ids?: string[];
 }
 
 export const SESSION_COOKIE_NAME = 'hr_session';
@@ -93,6 +95,7 @@ export function buildEnvAdminUser(auth: AuthConfig): AuthenticatedUser {
     is_env_admin: true,
     must_change_password: false,
     owner_key: `env:${auth.username.toLowerCase()}`,
+    workspace_ids: [],
   };
 }
 
@@ -240,6 +243,7 @@ export function buildAnonymousUser(): AuthenticatedUser {
     is_env_admin: false,
     must_change_password: false,
     owner_key: 'anon',
+    workspace_ids: [],
   };
 }
 
@@ -338,17 +342,31 @@ export async function resolveRequestUser(
 ): Promise<AuthenticatedUser | null> {
   const cookieToken = (request as FastifyRequest & { cookies?: Record<string, string | undefined> })
     .cookies?.[SESSION_COOKIE_NAME];
+  let user: AuthenticatedUser | null = null;
   if (cookieToken) {
-    const cookieUser = await resolveSessionCookieUser(cookieToken, db, envAuth);
-    if (cookieUser) return cookieUser;
+    user = await resolveSessionCookieUser(cookieToken, db, envAuth);
   }
 
-  const creds = parseBasicAuthHeader(request.headers.authorization);
-  if (creds) {
-    return authenticateCredentials(creds.username, creds.password, db, envAuth);
+  if (!user) {
+    const creds = parseBasicAuthHeader(request.headers.authorization);
+    if (creds) {
+      user = await authenticateCredentials(creds.username, creds.password, db, envAuth);
+    }
   }
 
-  return null;
+  if (user && db && !user.is_env_admin && user.id !== 'anon' && user.role !== 'admin') {
+    try {
+      const wsRes = await db.query<{ workspace_id: string }>(
+        'SELECT workspace_id FROM user_workspaces WHERE user_id = $1',
+        [user.id],
+      );
+      user.workspace_ids = wsRes.rows.map((r) => r.workspace_id);
+    } catch {
+      user.workspace_ids = [];
+    }
+  }
+
+  return user;
 }
 
 /**
@@ -359,7 +377,10 @@ export function isPublicRoute(method: string, routeUrl: string | undefined): boo
   if (method === 'OPTIONS') {
     return true;
   }
-  if (routeUrl === '/webhook/:source' && method === 'POST') {
+  if (
+    (routeUrl === '/webhook/:source' || routeUrl === '/webhook/:workspace/:source') &&
+    method === 'POST'
+  ) {
     return true;
   }
   if (

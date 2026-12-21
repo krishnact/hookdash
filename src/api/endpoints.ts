@@ -57,6 +57,7 @@ import {
   parseUnlockRequest,
   serializeLockFields,
 } from '../artifact-lock.js';
+import { requireWorkspace } from '../workspaces.js';
 
 function parseDrainPolicy(
   raw: unknown,
@@ -105,24 +106,32 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
   const { db } = fastify;
 
   // GET /api/endpoints
-  fastify.get('/', async () => {
-    const res = await db.query(`
-      SELECT e.*, s.name AS source_name, s.provider AS source_provider
-      FROM endpoints e
-      LEFT JOIN sources s ON e.source_id = s.id
-      ORDER BY e.created_at DESC
-    `);
+  fastify.get('/', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
+    const res = await db.query(
+      `SELECT e.*, s.name AS source_name, s.provider AS source_provider
+       FROM endpoints e
+       LEFT JOIN sources s ON e.source_id = s.id
+       WHERE e.workspace_id = $1
+       ORDER BY e.created_at DESC`,
+      [ws.id],
+    );
     return res.rows.map(serializeEndpoint);
   });
 
   // GET /api/endpoints/export — download portable endpoints JSON (linked by source_name)
-  fastify.get('/export', async (_request, reply) => {
-    const res = await db.query(`
-      SELECT e.*, s.name AS source_name
-      FROM endpoints e
-      LEFT JOIN sources s ON e.source_id = s.id
-      ORDER BY e.url ASC
-    `);
+  fastify.get('/export', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
+    const res = await db.query(
+      `SELECT e.*, s.name AS source_name
+       FROM endpoints e
+       LEFT JOIN sources s ON e.source_id = s.id
+       WHERE e.workspace_id = $1
+       ORDER BY e.url ASC`,
+      [ws.id],
+    );
     const endpoints = res.rows.map((ep: any) => ({
       url: ep.url,
       source_name: ep.source_name ?? null,
@@ -143,17 +152,20 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     const dateTag = new Date().toISOString().slice(0, 10);
     return reply
       .header('Content-Type', 'application/json; charset=utf-8')
-      .header('Content-Disposition', `attachment; filename="hookrelay-endpoints-${dateTag}.json"`)
+      .header('Content-Disposition', `attachment; filename="hookrelay-endpoints-${ws.slug}-${dateTag}.json"`)
       .send({
         format: 'hookrelay-endpoints',
         version: 1,
+        workspace: ws.slug,
         exported_at: new Date().toISOString(),
         endpoints,
       });
   });
 
-  // POST /api/endpoints/import — idempotent upsert by (url, source_id)
+  // POST /api/endpoints/import — idempotent upsert by (workspace_id, url, source_id)
   fastify.post('/import', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const raw = request.body as any;
     const list: unknown[] = Array.isArray(raw)
       ? raw
@@ -165,7 +177,10 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     const defaults = await getDeliverySettings(db, fastify.hookrelayConfig?.delivery);
-    const sourcesRes = await db.query<{ id: string; name: string }>('SELECT id, name FROM sources');
+    const sourcesRes = await db.query<{ id: string; name: string }>(
+      'SELECT id, name FROM sources WHERE workspace_id = $1',
+      [ws.id],
+    );
     const sourceByName = new Map(sourcesRes.rows.map((s) => [s.name, s.id]));
 
     let created = 0;
@@ -232,9 +247,9 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         unlocked_until: Date | string | null;
       }>(
         resolvedSourceId
-          ? 'SELECT id, locked, unlocked_until FROM endpoints WHERE url = $1 AND source_id = $2'
-          : 'SELECT id, locked, unlocked_until FROM endpoints WHERE url = $1 AND source_id IS NULL',
-        resolvedSourceId ? [item.url.trim(), resolvedSourceId] : [item.url.trim()],
+          ? 'SELECT id, locked, unlocked_until FROM endpoints WHERE workspace_id = $1 AND url = $2 AND source_id = $3'
+          : 'SELECT id, locked, unlocked_until FROM endpoints WHERE workspace_id = $1 AND url = $2 AND source_id IS NULL',
+        resolvedSourceId ? [ws.id, item.url.trim(), resolvedSourceId] : [ws.id, item.url.trim()],
       );
 
       if (existing.rows[0] && isArtifactLocked(existing.rows[0])) {
@@ -279,12 +294,13 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       } else {
         await db.query(
           `INSERT INTO endpoints (
-             id, url, source_id, event_filter, headers, timeout_ms, max_retries,
+             id, workspace_id, url, source_id, event_filter, headers, timeout_ms, max_retries,
              rate_limit_count, rate_limit_window_sec, max_in_flight, drain_policy,
              batch_size, batch_window_ms, transform_script, active
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
           [
             `ep_${nanoid(12)}`,
+            ws.id,
             item.url.trim(),
             resolvedSourceId,
             eventFilter,
@@ -354,9 +370,20 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
 
   // POST /api/endpoints
   fastify.post('/', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const body = (request.body ?? {}) as any;
     if (!body.url) {
       return reply.status(400).send({ error: 'url is required' });
+    }
+    if (body.source_id) {
+      const srcCheck = await db.query(
+        'SELECT id FROM sources WHERE id = $1 AND workspace_id = $2',
+        [body.source_id, ws.id],
+      );
+      if ((srcCheck.rowCount ?? 0) === 0) {
+        return reply.status(400).send({ error: 'Selected source does not belong to this workspace.' });
+      }
     }
 
     const rateLimit = parseRateLimit(body.rate_limit_count, body.rate_limit_window_sec);
@@ -387,11 +414,12 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
 
     await db.query(
       `INSERT INTO endpoints (
-         id, url, source_id, event_filter, headers, timeout_ms, max_retries,
+         id, workspace_id, url, source_id, event_filter, headers, timeout_ms, max_retries,
          rate_limit_count, rate_limit_window_sec, max_in_flight, drain_policy, batch_size, batch_window_ms, transform_script, active
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
       [
         id,
+        ws.id,
         body.url,
         body.source_id || null,
         eventFilter,
@@ -419,10 +447,15 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
 
   // PUT /api/endpoints/:id
   fastify.put('/:id', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const { id } = request.params as { id: string };
     const body = (request.body ?? {}) as any;
 
-    const existingRes = await db.query('SELECT * FROM endpoints WHERE id = $1', [id]);
+    const existingRes = await db.query(
+      'SELECT * FROM endpoints WHERE id = $1 AND workspace_id = $2',
+      [id, ws.id],
+    );
     const existing = existingRes.rows[0];
     if (!existing) {
       return reply.status(404).send({ error: 'Endpoint not found' });
@@ -511,10 +544,12 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
 
   // DELETE /api/endpoints/:id
   fastify.delete('/:id', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const { id } = request.params as { id: string };
     const existingRes = await db.query(
-      'SELECT id, url, locked, unlocked_until FROM endpoints WHERE id = $1',
-      [id],
+      'SELECT id, url, locked, unlocked_until FROM endpoints WHERE id = $1 AND workspace_id = $2',
+      [id, ws.id],
     );
     const existing = existingRes.rows[0];
     if (!existing) {
@@ -531,14 +566,16 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
 
   // POST /api/endpoints/:id/lock (admin only)
   fastify.post('/:id/lock', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const { id } = request.params as { id: string };
     const actor = request.authUser?.username ?? 'admin';
     const res = await db.query(
       `UPDATE endpoints
        SET locked = 1, unlocked_until = NULL, locked_by = $1, locked_at = NOW()
-       WHERE id = $2
+       WHERE id = $2 AND workspace_id = $3
        RETURNING id`,
-      [actor, id],
+      [actor, id, ws.id],
     );
     if ((res.rowCount ?? 0) === 0) {
       return reply.status(404).send({ error: 'Endpoint not found' });
@@ -553,6 +590,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
 
   // POST /api/endpoints/:id/unlock (admin only — defaults to 4-hour temporary unlock)
   fastify.post('/:id/unlock', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const { id } = request.params as { id: string };
     const parsed = parseUnlockRequest(request.body);
     if (!parsed.ok) {
@@ -562,16 +601,16 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       ? await db.query(
           `UPDATE endpoints
            SET locked = 0, unlocked_until = NULL, locked_by = NULL, locked_at = NULL
-           WHERE id = $1
+           WHERE id = $1 AND workspace_id = $2
            RETURNING id`,
-          [id],
+          [id, ws.id],
         )
       : await db.query(
           `UPDATE endpoints
            SET locked = 1, unlocked_until = $1::timestamptz
-           WHERE id = $2
+           WHERE id = $2 AND workspace_id = $3
            RETURNING id`,
-          [parsed.unlockedUntil, id],
+          [parsed.unlockedUntil, id, ws.id],
         );
     if ((res.rowCount ?? 0) === 0) {
       return reply.status(404).send({ error: 'Endpoint not found' });
@@ -586,8 +625,13 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
 
   // POST /api/endpoints/:id/test
   fastify.post('/:id/test', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
     const { id } = request.params as { id: string };
-    const res = await db.query('SELECT url, headers, timeout_ms FROM endpoints WHERE id = $1', [id]);
+    const res = await db.query(
+      'SELECT url, headers, timeout_ms FROM endpoints WHERE id = $1 AND workspace_id = $2',
+      [id, ws.id],
+    );
     const ep = res.rows[0];
     if (!ep) {
       return reply.status(404).send({ error: 'Endpoint not found' });
