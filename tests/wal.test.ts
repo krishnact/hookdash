@@ -389,6 +389,103 @@ describe('SegmentedWal', () => {
       wal2.close();
     }
   });
+
+  it('enforces disk capacity reserve with hysteresis and refuses writes on short write or fsync failure (#5)', async () => {
+    let freeBytes = 10_000;
+    const walCap = new SegmentedWal(tmpDir, async () => 'accepted', {
+      groupCommitMs: 0,
+      freeSpaceWarnBytes: 2_000,
+      freeSpaceCriticalBytes: 1_000,
+      freeSpaceHysteresisBytes: 300,
+      getAvailableBytes: () => freeBytes,
+    });
+
+    try {
+      expect(walCap.getStatus().disk_pressure).toBe('ok');
+
+      // Drop below warn threshold -> warning
+      freeBytes = 1_800;
+      expect(walCap.getStatus().disk_pressure).toBe('warning');
+      expect(walCap.getStatus().warnings.length).toBeGreaterThan(0);
+
+      // Drop below critical -> refuses new write with WalCapacityError (no false 202!)
+      freeBytes = 900;
+      await expect(
+        walCap.appendAndVerify({ sourceName: 's', headers: {}, rawBody: Buffer.from('{"drop":true}') }),
+      ).rejects.toThrow(/Insufficient disk space/i);
+      expect(walCap.getStatus().write_failures_total).toBe(1);
+
+      // Hysteresis: 1100 is > critical (1000) but < critical + hysteresis (1300) -> STILL critical!
+      freeBytes = 1_100;
+      expect(walCap.getStatus().disk_pressure).toBe('critical');
+
+      // Clear hysteresis -> recovers to warning, then ok
+      freeBytes = 1_500;
+      expect(walCap.getStatus().disk_pressure).toBe('warning');
+      freeBytes = 5_000;
+      expect(walCap.getStatus().disk_pressure).toBe('ok');
+    } finally {
+      walCap.close();
+    }
+
+    // Separate temp dir for short-write + fsync-failure recovery test
+    const ioDir = mkdtempSync(join(tmpdir(), 'hookrelay-wal-io-'));
+    try {
+      let failWrite = false;
+      let failFsync = false;
+      const realWrite = (await import('node:fs')).writeSync;
+      const realFsync = (await import('node:fs')).fsyncSync;
+      const persisted: string[] = [];
+
+      const walIo = new SegmentedWal(
+        ioDir,
+        async (env) => {
+          persisted.push(env.event_id);
+          return 'accepted';
+        },
+        {
+          groupCommitMs: 0,
+          writeSyncFn: ((fd: any, buf: any, off: any, len: any, pos: any) => {
+            if (failWrite) return 0; // simulate short/zero write (e.g. ENOSPC)
+            return realWrite(fd, buf, off, len, pos);
+          }) as any,
+          fsyncSyncFn: ((fd: any) => {
+            if (failFsync) {
+              const e: any = new Error('EIO: fsync failed');
+              e.code = 'EIO';
+              throw e;
+            }
+            return realFsync(fd);
+          }) as any,
+        },
+      );
+
+      // Accept first event cleanly
+      await walIo.appendAndVerify({ eventId: 'accepted-1', sourceName: 's', headers: {}, rawBody: Buffer.from('{"ok":1}') });
+
+      // Short write must reject and NOT corrupt earlier accepted event
+      failWrite = true;
+      await expect(
+        walIo.appendAndVerify({ eventId: 'failed-short', sourceName: 's', headers: {}, rawBody: Buffer.from('{"ok":2}') }),
+      ).rejects.toThrow(/Short WAL write/i);
+      failWrite = false;
+
+      // fsync failure must reject and rollback partial bytes
+      failFsync = true;
+      await expect(
+        walIo.appendAndVerify({ eventId: 'failed-fsync', sourceName: 's', headers: {}, rawBody: Buffer.from('{"ok":3}') }),
+      ).rejects.toThrow(/fsync failed/i);
+      failFsync = false;
+
+      const drain = await walIo.drainOnce();
+      expect(drain.drained).toBe(1);
+      expect(persisted).toEqual(['accepted-1']);
+      expect(walIo.getStatus().write_failures_total).toBe(2);
+      walIo.close();
+    } finally {
+      rmSync(ioDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('SourceTokenCache', () => {

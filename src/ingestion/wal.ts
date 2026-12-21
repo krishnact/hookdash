@@ -10,6 +10,7 @@ import {
   readFileSync,
   readSync,
   renameSync,
+  statfsSync,
   statSync,
   unlinkSync,
   writeSync,
@@ -35,6 +36,18 @@ export const WAL_MAX_RECORD_BYTES = 16 * 1024 * 1024;
 export const WAL_DEFAULT_SEGMENT_BYTES = 64 * 1024 * 1024; // 64 MB rotation limit (NOT a write buffer!)
 export const WAL_DEFAULT_GROUP_COMMIT_MS = 3;
 export const WAL_DEFAULT_REJECTED_MAX_BYTES = 256 * 1024 * 1024;
+export const WAL_DEFAULT_FREE_WARN_BYTES = 512 * 1024 * 1024; // 512 MB warning threshold
+export const WAL_DEFAULT_FREE_CRITICAL_BYTES = 128 * 1024 * 1024; // 128 MB critical reserve
+
+export type WalDiskPressure = 'ok' | 'warning' | 'critical';
+
+export class WalCapacityError extends Error {
+  readonly code = 'WAL_CAPACITY_CRITICAL';
+  constructor(message: string) {
+    super(message);
+    this.name = 'WalCapacityError';
+  }
+}
 
 const SEGMENT_FILE_REGEX = /^wal-(\d{6,})\.log$/;
 
@@ -54,6 +67,16 @@ export interface WalOptions {
   verifyReadBack?: boolean;
   /** Soft cap on rejected.log before overflowing to recycle-bin.log. Default: 256 MB. */
   rejectedMaxBytes?: number;
+  /** Warn when available filesystem bytes fall below this threshold. Default: 512 MB. */
+  freeSpaceWarnBytes?: number;
+  /** Refuse new writes (retryable 503) when free bytes minus queued writes fall below this reserve. Default: 128 MB. */
+  freeSpaceCriticalBytes?: number;
+  /** Hysteresis margin in bytes required above threshold before clearing warning/critical state. Default: 10% of critical (min 1 byte). */
+  freeSpaceHysteresisBytes?: number;
+  /** Optional injectable hooks for testing ENOSPC, short writes, and fsync failures. */
+  getAvailableBytes?: () => number | null;
+  writeSyncFn?: typeof writeSync;
+  fsyncSyncFn?: typeof fsyncSync;
 }
 
 export interface WalCorruptionEvent {
@@ -82,6 +105,14 @@ export interface WalStatus {
   draining: boolean;
   recovery_halted: boolean;
   corruption_events: WalCorruptionEvent[];
+  disk_pressure: WalDiskPressure;
+  available_bytes: number | null;
+  queued_write_bytes: number;
+  free_space_warn_bytes: number;
+  free_space_critical_bytes: number;
+  oldest_pending_age_ms: number | null;
+  write_failures_total: number;
+  warnings: string[];
   last_drain_at: string | null;
   last_drain_error: string | null;
 }
@@ -146,6 +177,12 @@ export class SegmentedWal {
   private readonly maxBatchSize: number;
   private readonly verifyReadBack: boolean;
   private readonly rejectedMaxBytes: number;
+  private readonly freeSpaceWarnBytes: number;
+  private readonly freeSpaceCriticalBytes: number;
+  private readonly freeSpaceHysteresisBytes: number;
+  private readonly getAvailableBytesFn: () => number | null;
+  private readonly writeSyncFn: typeof writeSync;
+  private readonly fsyncSyncFn: typeof fsyncSync;
 
   private activeSegment = 1;
   private activeSegmentBytes = 0;
@@ -175,6 +212,10 @@ export class SegmentedWal {
   private lastDrainError: string | null = null;
   private recoveryHalted = false;
   private corruptionEvents: WalCorruptionEvent[] = [];
+  private writeFailuresTotal = 0;
+  private diskPressure: WalDiskPressure = 'ok';
+  private queuedWriteBytes = 0;
+  private oldestPendingAtMs: number | null = null;
 
   private handler: WalDrainHandler;
   private rateLimiter: EndpointRateLimiter | null = null;
@@ -190,6 +231,13 @@ export class SegmentedWal {
     this.maxBatchSize = options.maxBatchSize ?? 64;
     this.verifyReadBack = options.verifyReadBack ?? true;
     this.rejectedMaxBytes = options.rejectedMaxBytes ?? WAL_DEFAULT_REJECTED_MAX_BYTES;
+    this.freeSpaceWarnBytes = options.freeSpaceWarnBytes ?? parseNonNegativeEnv('WAL_FREE_SPACE_WARN_BYTES', WAL_DEFAULT_FREE_WARN_BYTES);
+    this.freeSpaceCriticalBytes = options.freeSpaceCriticalBytes ?? parseNonNegativeEnv('WAL_FREE_SPACE_CRITICAL_BYTES', WAL_DEFAULT_FREE_CRITICAL_BYTES);
+    this.freeSpaceHysteresisBytes =
+      options.freeSpaceHysteresisBytes ?? Math.max(1, Math.floor(this.freeSpaceCriticalBytes * 0.1));
+    this.getAvailableBytesFn = options.getAvailableBytes ?? (() => readFilesystemFreeBytes(this.walDir));
+    this.writeSyncFn = options.writeSyncFn ?? writeSync;
+    this.fsyncSyncFn = options.fsyncSyncFn ?? fsyncSync;
 
     mkdirSync(this.walDir, { recursive: true });
     this.handler = customHandler ?? ((env) => this.defaultDrainToPostgres(env));
@@ -257,17 +305,63 @@ export class SegmentedWal {
     return { segment: 1, offset: 0 };
   }
 
+  private evaluateDiskPressure(incomingBytes = 0): {
+    pressure: WalDiskPressure;
+    availableBytes: number | null;
+  } {
+    const rawFree = this.getAvailableBytesFn();
+    if (rawFree === null || !Number.isFinite(rawFree)) {
+      return { pressure: this.diskPressure, availableBytes: null };
+    }
+    const effectiveFree = Math.max(0, rawFree - this.queuedWriteBytes - incomingBytes);
+    const prev = this.diskPressure;
+    let next: WalDiskPressure = 'ok';
+
+    if (effectiveFree <= this.freeSpaceCriticalBytes) {
+      next = 'critical';
+    } else if (prev === 'critical' && effectiveFree < this.freeSpaceCriticalBytes + this.freeSpaceHysteresisBytes) {
+      next = 'critical';
+    } else if (effectiveFree <= this.freeSpaceWarnBytes) {
+      next = 'warning';
+    } else if (prev === 'warning' && effectiveFree < this.freeSpaceWarnBytes + this.freeSpaceHysteresisBytes) {
+      next = 'warning';
+    }
+
+    this.diskPressure = next;
+    return { pressure: next, availableBytes: rawFree };
+  }
+
+  private fsyncDirectory(): void {
+    // Directory fsync makes file creations, renames, and checkpoints crash-durable on POSIX.
+    // Windows rejects fsync on directory handles, so skip only EPERM/EINVAL/EBADF/EISDIR.
+    try {
+      const dirFd = openSync(this.walDir, 'r');
+      try {
+        this.fsyncSyncFn(dirFd);
+      } finally {
+        closeSync(dirFd);
+      }
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code === 'EPERM' || code === 'EINVAL' || code === 'EBADF' || code === 'EISDIR' || code === 'ENOTSUP') {
+        return;
+      }
+      throw err;
+    }
+  }
+
   private persistCheckpoint(cp: WalCheckpoint): void {
     const tmpPath = `${this.checkpointPath}.tmp`;
     const bytes = Buffer.from(JSON.stringify(cp), 'utf8');
     const fd = openSync(tmpPath, 'w');
     try {
-      writeAllSync(fd, bytes);
-      fsyncSync(fd);
+      writeAllSync(fd, bytes, undefined, this.writeSyncFn);
+      this.fsyncSyncFn(fd);
     } finally {
       closeSync(fd);
     }
     renameSync(tmpPath, this.checkpointPath);
+    this.fsyncDirectory();
     this.checkpoint = cp;
   }
 
@@ -389,8 +483,13 @@ export class SegmentedWal {
       this.activeFd = null;
     }
     const filePath = this.segmentPath(segment);
+    const createdNew = !existsSync(filePath);
     // Use r+/w+ instead of a+ so POSIX O_APPEND never overrides positioned pwrite offsets
-    this.activeFd = existsSync(filePath) ? openSync(filePath, 'r+') : openSync(filePath, 'w+');
+    this.activeFd = createdNew ? openSync(filePath, 'w+') : openSync(filePath, 'r+');
+    if (createdNew) {
+      this.fsyncSyncFn(this.activeFd);
+      this.fsyncDirectory();
+    }
     const size = statSync(filePath).size;
     this.activeSegment = segment;
     this.activeSegmentBytes = size;
@@ -426,6 +525,26 @@ export class SegmentedWal {
     const payloadBytes = Buffer.from(JSON.stringify(envelope), 'utf8');
     const frame = encodeWalFrame(payloadBytes);
 
+    if (this.recoveryHalted) {
+      this.writeFailuresTotal++;
+      return Promise.reject(new WalCapacityError('WAL recovery is halted pending manual inspection; refusing new writes.'));
+    }
+
+    const capacity = this.evaluateDiskPressure(frame.length);
+    if (capacity.pressure === 'critical') {
+      this.writeFailuresTotal++;
+      return Promise.reject(
+        new WalCapacityError(
+          `Insufficient disk space for WAL durability (available=${capacity.availableBytes ?? 0}B, reserve=${this.freeSpaceCriticalBytes}B, queued=${this.queuedWriteBytes}B).`,
+        ),
+      );
+    }
+
+    this.queuedWriteBytes += frame.length;
+    if (this.oldestPendingAtMs === null) {
+      this.oldestPendingAtMs = Date.now();
+    }
+
     return new Promise((resolvePromise, rejectPromise) => {
       this.writeQueue.push({
         frame,
@@ -457,6 +576,8 @@ export class SegmentedWal {
     this.isFlushing = true;
     const batch = this.writeQueue;
     this.writeQueue = [];
+    const batchTotalBytes = batch.reduce((sum, i) => sum + i.frame.length, 0);
+    this.queuedWriteBytes = Math.max(0, this.queuedWriteBytes - batchTotalBytes);
 
     try {
       // Group items per segment (rotating when active segment hits maxSegmentBytes)
@@ -469,8 +590,8 @@ export class SegmentedWal {
         if (batchFrames.length === 0) return;
         const combined = batchFrames.length === 1 ? batchFrames[0] : Buffer.concat(batchFrames);
         const fd = this.activeFd!;
-        writeAllSync(fd, combined, batchStartOffset);
-        fsyncSync(fd);
+        writeAllSync(fd, combined, batchStartOffset, this.writeSyncFn);
+        this.fsyncSyncFn(fd);
         this.fsyncBatchesTotal++;
 
         if (this.verifyReadBack) {
@@ -528,7 +649,17 @@ export class SegmentedWal {
       commitGroup();
       this.scheduleDrain();
     } catch (err) {
+      this.writeFailuresTotal += batch.length;
       const errorObj = err instanceof Error ? err : new Error(String(err));
+      // Best-effort truncate any partial bytes beyond last acknowledged offset so earlier records remain intact
+      if (this.activeFd !== null) {
+        try {
+          ftruncateSync(this.activeFd, this.activeSegmentBytes);
+          this.fsyncSyncFn(this.activeFd);
+        } catch {
+          // Best-effort rollback only
+        }
+      }
       for (const item of batch) {
         item.reject(errorObj);
       }
@@ -923,13 +1054,40 @@ export class SegmentedWal {
   }
 
   getStatus(): WalStatus {
+    const capacity = this.evaluateDiskPressure(0);
+    const pendingBytes = this.computePendingBytes();
+    if (pendingBytes === 0 && this.queuedWriteBytes === 0) {
+      this.oldestPendingAtMs = null;
+    }
+    const oldestAgeMs =
+      pendingBytes > 0 && this.oldestPendingAtMs !== null
+        ? Math.max(0, Date.now() - this.oldestPendingAtMs)
+        : null;
+
+    const warnings: string[] = [];
+    if (this.recoveryHalted) {
+      warnings.push('WAL recovery is halted due to ambiguous corruption; inspect corruption_events.');
+    }
+    if (capacity.pressure === 'critical') {
+      warnings.push(
+        `WAL disk free space is CRITICAL (${capacity.availableBytes ?? 0}B available, reserve ${this.freeSpaceCriticalBytes}B). Refusing new writes with HTTP 503.`,
+      );
+    } else if (capacity.pressure === 'warning') {
+      warnings.push(
+        `WAL disk free space is low (${capacity.availableBytes ?? 0}B available, warn threshold ${this.freeSpaceWarnBytes}B).`,
+      );
+    }
+    if (this.recycleBinBytes > 0) {
+      warnings.push(`WAL recycle-bin.log contains ${this.recycleBinBytes}B of preserved payloads.`);
+    }
+
     return {
       wal_dir: this.walDir,
       active_segment: this.activeSegment,
       active_segment_bytes: this.activeSegmentBytes,
       segment_count: this.segmentSizes.size,
       checkpoint: { ...this.checkpoint },
-      pending_bytes: this.computePendingBytes(),
+      pending_bytes: pendingBytes,
       rejected_bytes: this.rejectedBytes,
       recycle_bin_bytes: this.recycleBinBytes,
       recycle_bin_non_empty: this.recycleBinBytes > 0,
@@ -942,16 +1100,42 @@ export class SegmentedWal {
       draining: this.isDraining,
       recovery_halted: this.recoveryHalted,
       corruption_events: [...this.corruptionEvents],
+      disk_pressure: capacity.pressure,
+      available_bytes: capacity.availableBytes,
+      queued_write_bytes: this.queuedWriteBytes,
+      free_space_warn_bytes: this.freeSpaceWarnBytes,
+      free_space_critical_bytes: this.freeSpaceCriticalBytes,
+      oldest_pending_age_ms: oldestAgeMs,
+      write_failures_total: this.writeFailuresTotal,
+      warnings,
       last_drain_at: this.lastDrainAt,
       last_drain_error: this.lastDrainError,
     };
   }
 }
 
-function writeAllSync(fd: number, buf: Buffer, position?: number): void {
+function readFilesystemFreeBytes(dirPath: string): number | null {
+  try {
+    const stats = statfsSync(dirPath);
+    return Number(stats.bavail) * Number(stats.bsize);
+  } catch {
+    return null;
+  }
+}
+
+function writeAllSync(
+  fd: number,
+  buf: Buffer,
+  position?: number,
+  writeFn: typeof writeSync = writeSync,
+): void {
   let written = 0;
   while (written < buf.length) {
-    written += writeSync(fd, buf, written, buf.length - written, position !== undefined ? position + written : undefined);
+    const n = writeFn(fd, buf, written, buf.length - written, position !== undefined ? position + written : undefined);
+    if (n <= 0) {
+      throw new Error(`Short WAL write: wrote ${written} of ${buf.length} bytes`);
+    }
+    written += n;
   }
 }
 

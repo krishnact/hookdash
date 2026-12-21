@@ -177,9 +177,13 @@ export async function runStandaloneIngest(options: {
       });
     } catch (err) {
       app.log.error(err, `WAL append failed for "${normalizedWs}/${sourceName}"`);
-      return reply.status(503).send({
-        error: 'Failed to durably persist incoming webhook to WAL; please retry.',
-      });
+      return reply
+        .header('Retry-After', '5')
+        .header('Cache-Control', 'no-store')
+        .status(503)
+        .send({
+          error: 'Failed to durably persist incoming webhook to WAL; please retry.',
+        });
     }
   };
 
