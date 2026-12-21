@@ -238,6 +238,69 @@ describe('SegmentedWal', () => {
       wal.close();
     }
   });
+
+  it('does not retire a segment when records are appended and rotated during an in-flight drain (#1)', async () => {
+    let releaseFirst!: () => void;
+    let firstEntered!: () => void;
+    const firstEnteredPromise = new Promise<void>((r) => { firstEntered = r; });
+    const firstBarrier = new Promise<void>((r) => { releaseFirst = r; });
+
+    const persisted: string[] = [];
+    const wal = new SegmentedWal(
+      tmpDir,
+      async (env) => {
+        if (env.event_id === 'race-1') {
+          firstEntered();
+          await firstBarrier;
+        }
+        persisted.push(env.event_id);
+        return 'accepted';
+      },
+      { maxSegmentBytes: 1100, groupCommitMs: 0, verifyReadBack: true },
+    );
+
+    try {
+      // Write race-1 into segment 1 (~420 bytes, still plenty of room under 1100)
+      await wal.appendAndVerify({
+        eventId: 'race-1',
+        sourceName: 'stripe',
+        headers: {},
+        rawBody: Buffer.from('{"step":1,"pad":"' + 'a'.repeat(100) + '"}'),
+      });
+
+      // Start draining race-1 (pauses inside handler with snapshotted size of segment 1)
+      const drainPromise = wal.drainOnce();
+      await firstEnteredPromise;
+
+      // Append race-2 to SAME segment 1 (now ~840 bytes <= 1100)
+      const r2 = await wal.appendAndVerify({
+        eventId: 'race-2',
+        sourceName: 'stripe',
+        headers: {},
+        rawBody: Buffer.from('{"step":2,"pad":"' + 'b'.repeat(100) + '"}'),
+      });
+      expect(r2.segment).toBe(1);
+
+      // Append race-3 which forces rotation to segment 2 (> 1100 bytes)
+      const r3 = await wal.appendAndVerify({
+        eventId: 'race-3',
+        sourceName: 'stripe',
+        headers: {},
+        rawBody: Buffer.from('{"step":3,"pad":"' + 'c'.repeat(250) + '"}'),
+      });
+      expect(r3.segment).toBe(2);
+
+      // Resume drain; keep draining until empty
+      releaseFirst();
+      await drainPromise;
+      await wal.drainOnce();
+
+      expect(persisted).toEqual(['race-1', 'race-2', 'race-3']);
+      expect(wal.getStatus().pending_bytes).toBe(0);
+    } finally {
+      wal.close();
+    }
+  });
 });
 
 describe('SourceTokenCache', () => {

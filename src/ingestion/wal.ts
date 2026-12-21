@@ -566,14 +566,24 @@ export class SegmentedWal {
 
       for (const seg of segments) {
         if (this.stopRequested || processed >= maxRecords) break;
-        if (seg < this.checkpoint.segment) continue;
 
         const filePath = this.segmentPath(seg);
-        if (!existsSync(filePath)) continue;
-        const size = this.segmentSizes.get(seg) ?? statSync(filePath).size;
+        if (!existsSync(filePath)) {
+          this.segmentSizes.delete(seg);
+          continue;
+        }
+
+        if (seg < this.checkpoint.segment) {
+          if (seg < this.activeSegment) {
+            this.retireSegment(seg);
+          }
+          continue;
+        }
+
+        let liveSize = this.getLiveSegmentSize(seg, filePath);
         let pos = seg === this.checkpoint.segment ? this.checkpoint.offset : 0;
 
-        if (pos >= size) {
+        if (pos >= liveSize) {
           if (seg < this.activeSegment) {
             this.retireSegment(seg);
           }
@@ -583,12 +593,15 @@ export class SegmentedWal {
         const fd = openSync(filePath, 'r');
         const header = Buffer.allocUnsafe(WAL_FRAME_HEADER_BYTES);
         try {
-          while (pos < size && !this.stopRequested && processed < maxRecords) {
-            if (size - pos < WAL_FRAME_HEADER_BYTES) break;
+          while (!this.stopRequested && processed < maxRecords) {
+            // Always refresh live segment size so appends committed during an await are never skipped
+            liveSize = this.getLiveSegmentSize(seg, filePath);
+            if (pos >= liveSize) break;
+            if (liveSize - pos < WAL_FRAME_HEADER_BYTES) break;
             readFullySync(fd, header, pos);
             const payloadLen = header.readUInt32BE(0);
             const frameLen = WAL_FRAME_HEADER_BYTES + payloadLen;
-            if (payloadLen > WAL_MAX_RECORD_BYTES || pos + frameLen > size) break;
+            if (payloadLen > WAL_MAX_RECORD_BYTES || pos + frameLen > liveSize) break;
 
             const frameBuf = Buffer.allocUnsafe(frameLen);
             readFullySync(fd, frameBuf, pos);
@@ -635,7 +648,9 @@ export class SegmentedWal {
           closeSync(fd);
         }
 
-        if (pos >= size && seg < this.activeSegment) {
+        // Recheck live size AND sealed status right before retiring
+        liveSize = this.getLiveSegmentSize(seg, filePath);
+        if (pos >= liveSize && seg < this.activeSegment) {
           this.retireSegment(seg);
         }
       }
@@ -650,17 +665,46 @@ export class SegmentedWal {
     }
   }
 
-  private retireSegment(segment: number): void {
-    const filePath = this.segmentPath(segment);
-    try {
-      unlinkSync(filePath);
-    } catch {
-      // Ignore
+  private getLiveSegmentSize(segment: number, filePath: string): number {
+    const tracked = this.segmentSizes.get(segment) ?? 0;
+    const disk = existsSync(filePath) ? statSync(filePath).size : 0;
+    const live = Math.max(tracked, disk);
+    if (existsSync(filePath)) {
+      this.segmentSizes.set(segment, live);
     }
-    this.segmentSizes.delete(segment);
+    return live;
+  }
+
+  private retireSegment(segment: number): boolean {
+    if (segment >= this.activeSegment) {
+      return false;
+    }
+    const filePath = this.segmentPath(segment);
+    if (!existsSync(filePath)) {
+      this.segmentSizes.delete(segment);
+      return false;
+    }
+
+    const liveSize = statSync(filePath).size;
+    // Refuse to retire if checkpoint has not reached the live end of this sealed segment
+    if (
+      this.checkpoint.segment < segment ||
+      (this.checkpoint.segment === segment && this.checkpoint.offset < liveSize)
+    ) {
+      this.segmentSizes.set(segment, liveSize);
+      return false;
+    }
+
     if (this.checkpoint.segment <= segment) {
       this.persistCheckpoint({ segment: segment + 1, offset: 0 });
     }
+    try {
+      unlinkSync(filePath);
+    } catch {
+      // Ignore; checkpoint already advanced past this sealed segment
+    }
+    this.segmentSizes.delete(segment);
+    return true;
   }
 
   private computePendingBytes(): number {
