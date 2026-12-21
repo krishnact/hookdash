@@ -82,17 +82,21 @@ export async function runStandaloneIngest(options: {
   });
 
   app.get('/readyz', async (_req, reply) => {
-    const ready = systemState.isReady();
+    const authPolicy = tokenCache.getHealth();
+    const walStatus = wal.getStatus();
+    const ready = systemState.isReady() && !walStatus.recovery_halted && !authPolicy.stale;
     return reply.header('Cache-Control', 'no-store').status(ready ? 200 : 503).send({
       status: systemState.getState().mode,
       ready,
-      wal: wal.getStatus(),
+      auth_policy: authPolicy,
+      wal: walStatus,
     });
   });
 
   app.get('/status', async (_req, reply) => {
     return reply.header('Cache-Control', 'no-store').send({
       status: systemState.getState().mode,
+      auth_policy: tokenCache.getHealth(),
       wal: wal.getStatus(),
       rate_limiter: rateLimiter.getStatus(),
     });
@@ -139,9 +143,16 @@ export async function runStandaloneIngest(options: {
       return reply.status(400).send({ error: 'Missing raw body.' });
     }
 
-    // Verified against in-memory/on-disk SHA-256 snapshot (works even during PG outages)
+    // Verified against in-memory/on-disk SHA-256 snapshot (works even during PG outages up to maxAgeMs)
     const tokenCheck = tokenCache.verify(sourceName, headers, normalizedWs);
     if (!tokenCheck.allowed) {
+      if (tokenCheck.httpStatus === 503) {
+        return reply
+          .header('Retry-After', '5')
+          .header('Cache-Control', 'no-store')
+          .status(503)
+          .send({ error: tokenCheck.reason || 'Authorization policy unavailable; please retry.' });
+      }
       return reply
         .header('WWW-Authenticate', 'Bearer realm="hookrelay-webhook"')
         .status(401)

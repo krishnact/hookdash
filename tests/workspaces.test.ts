@@ -157,6 +157,18 @@ describe('Workspaces / Projects', () => {
         expect(cache.verify('stripe', { authorization: `Bearer ${prodToken}` }, 'prod').allowed).toBe(true);
         expect(cache.verify('stripe', {}, 'prod').allowed).toBe(false);
         expect(cache.verify('stripe', {}, 'staging').allowed).toBe(true);
+
+        // Cold unloaded cache returns 503 unavailable (never silently fails open)
+        const coldDir = mkdtempSync(join(tmpdir(), 'hookrelay-ws-cold-'));
+        try {
+          const coldCache = new SourceTokenCache(mockPool, coldDir);
+          const coldRes = coldCache.verify('stripe', {}, 'prod');
+          expect(coldRes.allowed).toBe(false);
+          expect(coldRes.policy).toBe('unavailable');
+          expect(coldRes.httpStatus).toBe(503);
+        } finally {
+          rmSync(coldDir, { recursive: true, force: true });
+        }
       } finally {
         rmSync(tmpDir, { recursive: true, force: true });
       }

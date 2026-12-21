@@ -1,6 +1,8 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Pool } from 'pg';
 
+export type SourceAuthPolicyState = 'public' | 'protected' | 'unavailable';
+
 export interface CachedTokenEntry {
   id: string;
   name: string;
@@ -12,16 +14,37 @@ export interface CachedTokenEntry {
 export interface AuthTokenVerifyResult {
   allowed: boolean;
   required: boolean;
+  policy: SourceAuthPolicyState;
+  httpStatus: 200 | 401 | 503;
   matchedTokenId?: string;
   matchedTokenName?: string;
   reason?: string;
 }
 
+export interface AuthPolicyHealth {
+  loaded: boolean;
+  updated_at: string | null;
+  age_ms: number | null;
+  max_age_ms: number;
+  stale: boolean;
+  protected_source_count: number;
+  last_error: string | null;
+}
+
 const CACHE_TTL_MS = 5_000;
+export const DEFAULT_AUTH_SNAPSHOT_MAX_AGE_MS = 5 * 60 * 1000; // 5 minutes
+
+export function getAuthSnapshotMaxAgeMs(): number {
+  const raw = process.env.AUTH_SNAPSHOT_MAX_AGE_MS;
+  if (!raw) return DEFAULT_AUTH_SNAPSHOT_MAX_AGE_MS;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_AUTH_SNAPSHOT_MAX_AGE_MS;
+}
 
 let cachedBySource = new Map<string, CachedTokenEntry[]>();
 let cacheLoadedAt = 0;
 let cacheHasLoadedOnce = false;
+let cacheLastError: string | null = null;
 
 export function hashAuthToken(token: string): string {
   return createHash('sha256').update(token, 'utf8').digest('hex');
@@ -79,6 +102,20 @@ export function resetAuthTokenCacheForTests(): void {
   cachedBySource = new Map();
   cacheLoadedAt = 0;
   cacheHasLoadedOnce = false;
+  cacheLastError = null;
+}
+
+export function getEmbeddedAuthPolicyHealth(maxAgeMs = getAuthSnapshotMaxAgeMs()): AuthPolicyHealth {
+  const ageMs = cacheHasLoadedOnce ? Math.max(0, Date.now() - cacheLoadedAt) : null;
+  return {
+    loaded: cacheHasLoadedOnce,
+    updated_at: cacheHasLoadedOnce ? new Date(cacheLoadedAt).toISOString() : null,
+    age_ms: ageMs,
+    max_age_ms: maxAgeMs,
+    stale: !cacheHasLoadedOnce || (ageMs !== null && ageMs > maxAgeMs),
+    protected_source_count: cachedBySource.size,
+    last_error: cacheLastError,
+  };
 }
 
 async function refreshCache(db: Pool): Promise<void> {
@@ -124,43 +161,64 @@ async function refreshCache(db: Pool): Promise<void> {
   cachedBySource = next;
   cacheLoadedAt = Date.now();
   cacheHasLoadedOnce = true;
+  cacheLastError = null;
 }
 
 /**
  * Verify a request's auth token against the tokens linked to `(workspaceSlug, sourceName)`.
  *
- * - If no tokens are linked to the source, access is open (returns allowed=true, required=false).
- * - If one or more tokens are linked, the request must supply a matching active, non-expired token.
- * - If PostgreSQL is temporarily unreachable, falls back to the last-known cache (or fails open
- *   to disk spool if the cache has never loaded so valid events are not lost during a boot outage).
+ * Consistent outage policy (matches `SourceTokenCache` in isolated `ingest`):
+ * - `policy: 'public'`    → explicitly open source (200 allowed).
+ * - `policy: 'protected'` → token required (200 allowed or 401 unauthorized).
+ * - `policy: 'unavailable'` → cold start with DB down, or snapshot exceeded
+ *   `AUTH_SNAPSHOT_MAX_AGE_MS` while DB is unreachable → returns retryable 503
+ *   instead of silently failing open.
  */
 export async function verifySourceAuthToken(
   db: Pool | undefined,
   sourceName: string,
   headers: Record<string, string>,
   workspaceSlug = 'default',
+  options: { maxAgeMs?: number } = {},
 ): Promise<AuthTokenVerifyResult> {
   if (!db) {
-    return { allowed: true, required: false };
+    return { allowed: true, required: false, policy: 'public', httpStatus: 200 };
   }
 
+  const maxAgeMs = options.maxAgeMs ?? getAuthSnapshotMaxAgeMs();
   const now = Date.now();
-  if (!cacheHasLoadedOnce || now - cacheLoadedAt > CACHE_TTL_MS) {
+  if (!cacheHasLoadedOnce || now - cacheLoadedAt > Math.min(CACHE_TTL_MS, maxAgeMs)) {
     try {
       await refreshCache(db);
-    } catch {
-      if (!cacheHasLoadedOnce) {
-        // DB unavailable on cold start: preserve zero-loss ingestion by allowing into spool
-        return { allowed: true, required: false };
+    } catch (err) {
+      cacheLastError = err instanceof Error ? err.message : 'Database unavailable';
+      if (!cacheHasLoadedOnce || now - cacheLoadedAt > maxAgeMs) {
+        return {
+          allowed: false,
+          required: false,
+          policy: 'unavailable',
+          httpStatus: 503,
+          reason: 'Source authorization policy is temporarily unavailable; please retry.',
+        };
       }
-      // Otherwise keep using the last-known cache
+      // Within max snapshot age: continue serving last verified policy
     }
   }
 
   const normalizedWs = (workspaceSlug || 'default').trim().toLowerCase();
   const linked = cachedBySource.get(`${normalizedWs}/${sourceName}`);
   if (!linked || linked.length === 0) {
-    return { allowed: true, required: false };
+    if (cacheLastError) {
+      // Unknown/unlisted source during a degraded DB state -> fail closed (retryable 503)
+      return {
+        allowed: false,
+        required: false,
+        policy: 'unavailable',
+        httpStatus: 503,
+        reason: 'Source authorization policy could not be verified while database is degraded; please retry.',
+      };
+    }
+    return { allowed: true, required: false, policy: 'public', httpStatus: 200 };
   }
 
   const provided = extractSourceAuthToken(headers);
@@ -168,6 +226,8 @@ export async function verifySourceAuthToken(
     return {
       allowed: false,
       required: true,
+      policy: 'protected',
+      httpStatus: 401,
       reason: 'Missing auth token. Pass Authorization: Bearer <token>, X-API-Key, or X-HookRelay-Token.',
     };
   }
@@ -194,12 +254,30 @@ export async function verifySourceAuthToken(
 
   if (!matched) {
     if (revokedMatch) {
-      return { allowed: false, required: true, reason: 'Auth token has been disabled/revoked.' };
+      return {
+        allowed: false,
+        required: true,
+        policy: 'protected',
+        httpStatus: 401,
+        reason: 'Auth token has been disabled/revoked.',
+      };
     }
     if (expiredMatch) {
-      return { allowed: false, required: true, reason: 'Auth token has expired.' };
+      return {
+        allowed: false,
+        required: true,
+        policy: 'protected',
+        httpStatus: 401,
+        reason: 'Auth token has expired.',
+      };
     }
-    return { allowed: false, required: true, reason: 'Invalid auth token for this source.' };
+    return {
+      allowed: false,
+      required: true,
+      policy: 'protected',
+      httpStatus: 401,
+      reason: 'Invalid auth token for this source.',
+    };
   }
 
   // Non-blocking usage timestamp update
@@ -210,6 +288,8 @@ export async function verifySourceAuthToken(
   return {
     allowed: true,
     required: true,
+    policy: 'protected',
+    httpStatus: 200,
     matchedTokenId: matched.id,
     matchedTokenName: matched.name,
   };

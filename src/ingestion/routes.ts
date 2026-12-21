@@ -76,6 +76,13 @@ export default async function ingestionRoutes(fastify: FastifyInstance): Promise
 
     const tokenCheck = await verifySourceAuthToken(fastify.db, sourceName, headers, normalizedWs);
     if (!tokenCheck.allowed) {
+      if (tokenCheck.httpStatus === 503) {
+        return reply
+          .header('Retry-After', '5')
+          .header('Cache-Control', 'no-store')
+          .status(503)
+          .send({ error: tokenCheck.reason || 'Authorization policy unavailable; please retry.' });
+      }
       return reply
         .header('WWW-Authenticate', 'Bearer realm="hookrelay-webhook"')
         .status(401)
