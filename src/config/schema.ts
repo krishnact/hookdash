@@ -22,6 +22,7 @@ const endpointConfigSchema = z.object({
   max_retries: z.number().int().min(0).max(50).optional(),
   rate_limit: rateLimitSchema.optional(),
   max_in_flight: z.number().int().min(1).max(500).optional(),
+  initial_delay_ms: z.number().int().min(0).max(86400000).default(0).optional(),
   drain_policy: z.enum(DRAIN_POLICIES).default('fifo').optional(),
   batch: batchConfigSchema.optional(),
   transform: z.string().max(10000).optional(),

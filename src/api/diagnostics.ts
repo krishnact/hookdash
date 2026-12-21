@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify';
+import { firstEligibleDueSql, nextGateSql, retryBackoffDueSql } from '../delivery/delay.js';
 import { getDeliverySettings } from '../delivery/settings.js';
 import { deliveryEvents } from '../delivery/worker.js';
 import { requireWorkspace } from '../workspaces.js';
@@ -79,16 +80,15 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
            COUNT(CASE
              WHEN d.status IN ('pending', 'retrying') AND e.id IS NOT NULL AND e.active = 1
                AND (e.circuit_state != 'open' OR e.circuit_last_failure_at IS NULL OR e.circuit_last_failure_at <= $1::timestamptz)
-               AND d.next_retry_at IS NOT NULL AND d.next_retry_at > $2::timestamptz THEN 1
+               AND NOT (${firstEligibleDueSql('d', '$2::timestamptz')} AND ${retryBackoffDueSql('d', '$2::timestamptz')}) THEN 1
            END)::int AS deferred_future,
            COUNT(CASE
              WHEN d.status IN ('pending', 'retrying') AND e.id IS NOT NULL AND e.active = 1
                AND (e.circuit_state != 'open' OR e.circuit_last_failure_at IS NULL OR e.circuit_last_failure_at <= $1::timestamptz)
-               AND (d.next_retry_at IS NULL OR d.next_retry_at <= $2::timestamptz) THEN 1
+               AND ${firstEligibleDueSql('d', '$2::timestamptz')}
+               AND ${retryBackoffDueSql('d', '$2::timestamptz')} THEN 1
            END)::int AS due_now,
-           MIN(CASE
-             WHEN d.status IN ('pending', 'retrying') AND d.next_retry_at IS NOT NULL AND d.next_retry_at > $2::timestamptz THEN d.next_retry_at
-           END) AS earliest_next_retry_at
+           MIN(${nextGateSql('d', '$2::timestamptz')}) AS earliest_next_retry_at
          FROM deliveries d
          LEFT JOIN endpoints e ON d.endpoint_id = e.id
          LEFT JOIN events ev ON d.event_id = ev.id
@@ -99,13 +99,13 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
         `SELECT
            e.id, e.url, e.active, e.circuit_state, e.circuit_failure_count,
            e.circuit_last_failure_at, e.rate_limit_count, e.rate_limit_window_sec,
-           e.max_in_flight, e.drain_policy, e.batch_size, e.batch_window_ms,
+           e.max_in_flight, e.initial_delay_ms, e.drain_policy, e.batch_size, e.batch_window_ms,
            COUNT(CASE WHEN d.status = 'pending' THEN 1 END)::int AS pending_count,
            COUNT(CASE WHEN d.status = 'retrying' THEN 1 END)::int AS retrying_count,
            COUNT(CASE WHEN d.status = 'dead' THEN 1 END)::int AS dead_count,
-           COUNT(CASE WHEN d.status IN ('pending', 'retrying') AND (d.next_retry_at IS NULL OR d.next_retry_at <= $1::timestamptz) THEN 1 END)::int AS due_now_count,
-           COUNT(CASE WHEN d.status IN ('pending', 'retrying') AND d.next_retry_at IS NOT NULL AND d.next_retry_at > $1::timestamptz THEN 1 END)::int AS deferred_count,
-           MIN(CASE WHEN d.status IN ('pending', 'retrying') AND d.next_retry_at IS NOT NULL AND d.next_retry_at > $1::timestamptz THEN d.next_retry_at END) AS next_retry_at,
+           COUNT(CASE WHEN d.status IN ('pending', 'retrying') AND ${firstEligibleDueSql('d', '$1::timestamptz')} AND ${retryBackoffDueSql('d', '$1::timestamptz')} THEN 1 END)::int AS due_now_count,
+           COUNT(CASE WHEN d.status IN ('pending', 'retrying') AND NOT (${firstEligibleDueSql('d', '$1::timestamptz')} AND ${retryBackoffDueSql('d', '$1::timestamptz')}) THEN 1 END)::int AS deferred_count,
+           MIN(${nextGateSql('d', '$1::timestamptz')}) AS next_eligible_at,
            (SELECT d2.last_error FROM deliveries d2 WHERE d2.endpoint_id = e.id AND d2.last_error IS NOT NULL ORDER BY COALESCE(d2.completed_at, d2.created_at) DESC LIMIT 1) AS last_error
          FROM endpoints e
          LEFT JOIN deliveries d ON d.endpoint_id = e.id
@@ -177,6 +177,7 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
         rate_limit_count: ep.rate_limit_count ?? null,
         rate_limit_window_sec: ep.rate_limit_window_sec ?? null,
         max_in_flight: ep.max_in_flight ?? null,
+        initial_delay_ms: Number(ep.initial_delay_ms ?? 0),
         drain_policy: ep.drain_policy ?? 'fifo',
         effective_max_in_flight: effectiveMaxInFlight,
         batch_size: ep.batch_size ?? null,
@@ -189,8 +190,10 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
         in_flight_count: inFlight,
         in_flight_requests: inFlightRequests,
         waiting_batch: waitingBatch,
+        next_eligible_at:
+          ep.next_eligible_at instanceof Date ? ep.next_eligible_at.toISOString() : ep.next_eligible_at ?? null,
         next_retry_at:
-          ep.next_retry_at instanceof Date ? ep.next_retry_at.toISOString() : ep.next_retry_at ?? null,
+          ep.next_eligible_at instanceof Date ? ep.next_eligible_at.toISOString() : ep.next_eligible_at ?? null,
         last_error: ep.last_error ?? null,
         blocker,
       };
@@ -240,10 +243,16 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
     const body = (request.body ?? {}) as { include_retrying?: boolean };
     const info = body.include_retrying
       ? await db.query(
-          "UPDATE deliveries SET next_retry_at = NULL WHERE status IN ('pending', 'retrying') AND next_retry_at IS NOT NULL",
+          `UPDATE deliveries
+           SET next_retry_at = NULL, first_eligible_at = NULL
+           WHERE status IN ('pending', 'retrying')
+             AND (next_retry_at IS NOT NULL OR first_eligible_at IS NOT NULL)`,
         )
       : await db.query(
-          "UPDATE deliveries SET next_retry_at = NULL WHERE status = 'pending' AND next_retry_at IS NOT NULL",
+          `UPDATE deliveries
+           SET next_retry_at = NULL, first_eligible_at = NULL
+           WHERE status = 'pending'
+             AND (next_retry_at IS NOT NULL OR first_eligible_at IS NOT NULL)`,
         );
 
     const result = await fastify.forceWakeWorker();

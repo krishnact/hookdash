@@ -37,7 +37,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
       db.query(
         `SELECT e.url, s.name AS source_name, e.event_filter, e.headers, e.timeout_ms,
                 e.max_retries, e.rate_limit_count, e.rate_limit_window_sec,
-                e.max_in_flight, e.drain_policy, e.batch_size, e.batch_window_ms,
+                e.max_in_flight, e.initial_delay_ms, e.drain_policy, e.batch_size, e.batch_window_ms,
                 e.transform_script, e.active
          FROM endpoints e
          LEFT JOIN sources s ON e.source_id = s.id
@@ -89,7 +89,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
         const eventIds = evRes.rows.map((r: any) => r.id);
         const delRes = await db.query(
           `SELECT d.id, d.event_id, ep.url AS endpoint_url, s.name AS endpoint_source_name,
-                  d.status, d.attempts, d.next_retry_at, d.last_error, d.created_at
+                  d.status, d.attempts, d.next_retry_at, d.first_eligible_at, d.last_error, d.created_at
            FROM deliveries d
            JOIN endpoints ep ON d.endpoint_id = ep.id
            LEFT JOIN sources s ON ep.source_id = s.id
@@ -108,6 +108,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
             status: d.status,
             attempts: d.attempts,
             next_retry_at: toIso(d.next_retry_at),
+            first_eligible_at: toIso(d.first_eligible_at),
             last_error: d.last_error ?? null,
             created_at: toIso(d.created_at),
           };
@@ -159,6 +160,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           rate_limit_count: ep.rate_limit_count ?? null,
           rate_limit_window_sec: ep.rate_limit_window_sec ?? null,
           max_in_flight: ep.max_in_flight ?? null,
+          initial_delay_ms: Number(ep.initial_delay_ms ?? 0),
           drain_policy: ep.drain_policy ?? 'fifo',
           batch_size: ep.batch_size ?? null,
           batch_window_ms: ep.batch_window_ms ?? null,
@@ -302,9 +304,9 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
             `UPDATE endpoints
              SET event_filter = $1, headers = $2, timeout_ms = $3, max_retries = $4,
                  rate_limit_count = $5, rate_limit_window_sec = $6, max_in_flight = $7,
-                 drain_policy = $8, batch_size = $9, batch_window_ms = $10,
-                 transform_script = $11, active = $12
-             WHERE id = $13`,
+                 initial_delay_ms = $8, drain_policy = $9, batch_size = $10, batch_window_ms = $11,
+                 transform_script = $12, active = $13
+             WHERE id = $14`,
             [
               ep.event_filter ? JSON.stringify(ep.event_filter) : null,
               ep.headers ? JSON.stringify(ep.headers) : null,
@@ -313,6 +315,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
               ep.rate_limit_count ?? null,
               ep.rate_limit_window_sec ?? null,
               ep.max_in_flight ?? null,
+              Math.max(0, Math.min(86400000, Math.floor(Number(ep.initial_delay_ms ?? 0) || 0))),
               policy,
               ep.batch_size ?? null,
               ep.batch_window_ms ?? null,
@@ -326,9 +329,9 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           await client.query(
             `INSERT INTO endpoints (
                id, workspace_id, url, source_id, event_filter, headers, timeout_ms, max_retries,
-               rate_limit_count, rate_limit_window_sec, max_in_flight, drain_policy,
+               rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy,
                batch_size, batch_window_ms, transform_script, active
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
             [
               newId,
               ws.id,
@@ -341,6 +344,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
               ep.rate_limit_count ?? null,
               ep.rate_limit_window_sec ?? null,
               ep.max_in_flight ?? null,
+              Math.max(0, Math.min(86400000, Math.floor(Number(ep.initial_delay_ms ?? 0) || 0))),
               policy,
               ep.batch_size ?? null,
               ep.batch_window_ms ?? null,
@@ -486,8 +490,8 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
             if (!epId) continue;
 
             const ins = await client.query(
-              `INSERT INTO deliveries (id, event_id, endpoint_id, status, attempts, next_retry_at, last_error, created_at)
-               VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7, COALESCE($8::timestamptz, NOW()))
+              `INSERT INTO deliveries (id, event_id, endpoint_id, status, attempts, next_retry_at, first_eligible_at, last_error, created_at)
+               VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7::timestamptz, $8, COALESCE($9::timestamptz, NOW()))
                ON CONFLICT (id) DO NOTHING`,
               [
                 d.id || `del_${nanoid(12)}`,
@@ -496,6 +500,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
                 d.status,
                 d.attempts ?? 0,
                 d.next_retry_at ?? null,
+                d.first_eligible_at ?? null,
                 d.last_error ?? null,
                 d.created_at ?? null,
               ],

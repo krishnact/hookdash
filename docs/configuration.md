@@ -70,6 +70,7 @@ sources:
         timeout_ms: 15000
         max_retries: 8
         max_in_flight: 10        # optional per-endpoint override (1-500)
+        initial_delay_ms: 0      # optional delay after receipt time in ms (0-86400000; 0 = immediate)
         drain_policy: fifo       # fifo (default) | lifo | random
         rate_limit:
           count: 5               # max outbound deliveries per window
@@ -88,6 +89,15 @@ sources:
 ```
 
 > **Note:** Retry, delivery, `default_max_in_flight`, and retention settings edited in the Dashboard (**Operations → Settings**) are persisted in PostgreSQL (`settings` table) and override YAML defaults at runtime without restarting. Disabling a YAML-seeded source in the UI also persists across restarts.
+
+### Initial delivery delay
+
+`initial_delay_ms` holds the first delivery until `received_at + delay`. `0` delivers immediately. The gate is stored on the delivery as `first_eligible_at`, separate from retry backoff (`next_retry_at`).
+
+- A WAL or spool backlog uses the original receipt time. If that time plus the delay is already in the past when the row is inserted, the worker claims it immediately.
+- The timestamp is in PostgreSQL, so a restart does not extend the wait.
+- Replay, bulk retry, and Diagnostics → Release Deferred clear the gate and deliver now.
+- Editing the endpoint delay, including a YAML value applied only when the endpoint is first seeded, does not move deliveries already queued.
 
 ---
 

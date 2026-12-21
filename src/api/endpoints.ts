@@ -4,6 +4,18 @@ import { getDeliverySettings } from '../delivery/settings.js';
 import { applyTransform, validateTransformScript } from '../delivery/transform.js';
 import { buildDeliveryContext, renderHeadersTemplate } from '../delivery/templates.js';
 import { appendQueryParamsToUrl, flattenObjectToQueryParams } from '../delivery/query-params.js';
+import { MAX_INITIAL_DELAY_MS } from '../delivery/delay.js';
+
+function parseInitialDelayMs(
+  raw: unknown,
+): { ok: true; value: number } | { ok: false; error: string } {
+  if (raw === undefined || raw === null || raw === '') return { ok: true, value: 0 };
+  const val = Number(raw);
+  if (!Number.isInteger(val) || val < 0 || val > MAX_INITIAL_DELAY_MS) {
+    return { ok: false, error: `initial_delay_ms must be an integer between 0 and ${MAX_INITIAL_DELAY_MS} (24 hours).` };
+  }
+  return { ok: true, value: val };
+}
 
 function parseHttpMethod(
   raw: unknown,
@@ -103,6 +115,7 @@ function serializeEndpoint(ep: any) {
     rate_limit_count: ep.rate_limit_count ?? null,
     rate_limit_window_sec: ep.rate_limit_window_sec ?? null,
     max_in_flight: ep.max_in_flight ?? null,
+    initial_delay_ms: Number(ep.initial_delay_ms ?? 0),
     drain_policy: (ep.drain_policy ?? 'fifo') as DrainPolicy,
     batch_size: ep.batch_size ?? null,
     batch_window_ms: ep.batch_window_ms ?? null,
@@ -157,6 +170,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       rate_limit_count: ep.rate_limit_count ?? null,
       rate_limit_window_sec: ep.rate_limit_window_sec ?? null,
       max_in_flight: ep.max_in_flight ?? null,
+      initial_delay_ms: Number(ep.initial_delay_ms ?? 0),
       drain_policy: ep.drain_policy ?? 'fifo',
       batch_size: ep.batch_size ?? null,
       batch_window_ms: ep.batch_window_ms ?? null,
@@ -235,6 +249,12 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         errors.push(`Item #${i + 1}: ${httpMethod.error}`);
         continue;
       }
+      const initialDelay = parseInitialDelayMs(item.initial_delay_ms);
+      if (!initialDelay.ok) {
+        skipped++;
+        errors.push(`Item #${i + 1}: ${initialDelay.error}`);
+        continue;
+      }
       const batch = parseBatchConfig(item.batch_size, item.batch_window_ms);
       if (!batch.ok) {
         skipped++;
@@ -292,9 +312,9 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
           `UPDATE endpoints
            SET http_method = $1, event_filter = $2, headers = $3, timeout_ms = $4, max_retries = $5,
                rate_limit_count = $6, rate_limit_window_sec = $7, max_in_flight = $8,
-               drain_policy = $9, batch_size = $10, batch_window_ms = $11,
-               transform_script = $12, active = $13
-           WHERE id = $14`,
+               initial_delay_ms = $9, drain_policy = $10, batch_size = $11, batch_window_ms = $12,
+               transform_script = $13, active = $14
+           WHERE id = $15`,
           [
             httpMethod.value,
             eventFilter,
@@ -304,6 +324,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
             rateLimit.count,
             rateLimit.windowSec,
             maxInFlight.value,
+            initialDelay.value,
             drainPolicy.value,
             batch.size,
             batch.windowMs,
@@ -317,9 +338,9 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         await db.query(
           `INSERT INTO endpoints (
              id, workspace_id, url, http_method, source_id, event_filter, headers, timeout_ms, max_retries,
-             rate_limit_count, rate_limit_window_sec, max_in_flight, drain_policy,
+             rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy,
              batch_size, batch_window_ms, transform_script, active
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
           [
             `ep_${nanoid(12)}`,
             ws.id,
@@ -333,6 +354,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
             rateLimit.count,
             rateLimit.windowSec,
             maxInFlight.value,
+            initialDelay.value,
             drainPolicy.value,
             batch.size,
             batch.windowMs,
@@ -441,6 +463,9 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     const httpMethod = parseHttpMethod(body.http_method);
     if (!httpMethod.ok) return reply.status(400).send({ error: httpMethod.error });
 
+    const initialDelay = parseInitialDelayMs(body.initial_delay_ms);
+    if (!initialDelay.ok) return reply.status(400).send({ error: initialDelay.error });
+
     const batch = parseBatchConfig(body.batch_size, body.batch_window_ms);
     if (!batch.ok) return reply.status(400).send({ error: batch.error });
 
@@ -461,8 +486,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     await db.query(
       `INSERT INTO endpoints (
          id, workspace_id, url, http_method, source_id, event_filter, headers, timeout_ms, max_retries,
-         rate_limit_count, rate_limit_window_sec, max_in_flight, drain_policy, batch_size, batch_window_ms, transform_script, active
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+         rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy, batch_size, batch_window_ms, transform_script, active
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
       [
         id,
         ws.id,
@@ -476,6 +501,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         rateLimit.count,
         rateLimit.windowSec,
         maxInFlight.value,
+        initialDelay.value,
         drainPolicy.value,
         batch.size,
         batch.windowMs,
@@ -573,17 +599,25 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     const nextMaxRetries = body.max_retries !== undefined ? body.max_retries : existing.max_retries;
     const nextActive = body.active !== undefined ? (body.active ? 1 : 0) : existing.active;
 
+    // Snapshotted onto new deliveries as first_eligible_at. Does not rewrite queued rows.
+    let nextInitialDelayMs = Number(existing.initial_delay_ms ?? 0);
+    if ('initial_delay_ms' in body) {
+      const parsedDelay = parseInitialDelayMs(body.initial_delay_ms);
+      if (!parsedDelay.ok) return reply.status(400).send({ error: parsedDelay.error });
+      nextInitialDelayMs = parsedDelay.value;
+    }
+
     await db.query(
       `UPDATE endpoints
        SET url = $1, http_method = $2, source_id = $3, event_filter = $4, headers = $5,
            timeout_ms = $6, max_retries = $7, rate_limit_count = $8,
-           rate_limit_window_sec = $9, max_in_flight = $10, drain_policy = $11, batch_size = $12, batch_window_ms = $13,
-           transform_script = $14, active = $15
-       WHERE id = $16`,
+           rate_limit_window_sec = $9, max_in_flight = $10, initial_delay_ms = $11, drain_policy = $12, batch_size = $13, batch_window_ms = $14,
+           transform_script = $15, active = $16
+       WHERE id = $17`,
       [
         nextUrl, nextHttpMethod, nextSourceId, nextEventFilter, nextHeaders,
         nextTimeout, nextMaxRetries, nextRateLimitCount,
-        nextRateLimitWindow, nextMaxInFlight, nextDrainPolicy, nextBatchSize, nextBatchWindowMs,
+        nextRateLimitWindow, nextMaxInFlight, nextInitialDelayMs, nextDrainPolicy, nextBatchSize, nextBatchWindowMs,
         nextTransformScript, nextActive, id,
       ],
     );

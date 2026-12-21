@@ -361,6 +361,14 @@ export function EventDetail({ eventId, onBack }: EventDetailProps) {
                       </div>
                     )}
 
+                    {del.first_eligible_at &&
+                      (del.status === 'pending' || del.status === 'retrying') &&
+                      Date.parse(del.first_eligible_at) > Date.now() && (
+                      <div style={{ marginTop: '4px', fontSize: '11px', color: '#93c5fd' }}>
+                        Eligible at: {new Date(del.first_eligible_at).toLocaleString()}
+                      </div>
+                    )}
+
                     {del.next_retry_at && del.status !== 'success' && del.status !== 'dead' && (
                       <div style={{ marginTop: '4px', fontSize: '11px', color: '#fbbf24' }}>
                         Next attempt: {new Date(del.next_retry_at).toLocaleString()}

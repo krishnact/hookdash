@@ -57,6 +57,7 @@ export function EndpointList({ sources, onNavigateToSources, isAdmin = true }: E
   const [rateLimitCountStr, setRateLimitCountStr] = useState('');
   const [rateLimitWindowStr, setRateLimitWindowStr] = useState('');
   const [maxInFlightStr, setMaxInFlightStr] = useState('');
+  const [initialDelaySecStr, setInitialDelaySecStr] = useState('');
   const [drainPolicy, setDrainPolicy] = useState<'fifo' | 'lifo' | 'random'>('fifo');
   const [batchSizeStr, setBatchSizeStr] = useState('');
   const [batchWindowMsStr, setBatchWindowMsStr] = useState('');
@@ -159,6 +160,7 @@ export function EndpointList({ sources, onNavigateToSources, isAdmin = true }: E
     setRateLimitCountStr('');
     setRateLimitWindowStr('');
     setMaxInFlightStr('');
+    setInitialDelaySecStr('');
     setDrainPolicy('fifo');
     setBatchSizeStr('');
     setBatchWindowMsStr('');
@@ -184,6 +186,7 @@ export function EndpointList({ sources, onNavigateToSources, isAdmin = true }: E
     setRateLimitCountStr(ep.rate_limit_count ? String(ep.rate_limit_count) : '');
     setRateLimitWindowStr(ep.rate_limit_window_sec ? String(ep.rate_limit_window_sec) : '');
     setMaxInFlightStr(ep.max_in_flight ? String(ep.max_in_flight) : '');
+    setInitialDelaySecStr(ep.initial_delay_ms > 0 ? String(Math.round(ep.initial_delay_ms / 1000 * 1000) / 1000) : '');
     setDrainPolicy(ep.drain_policy === 'lifo' || ep.drain_policy === 'random' ? ep.drain_policy : 'fifo');
     setBatchSizeStr(ep.batch_size ? String(ep.batch_size) : '');
     setBatchWindowMsStr(ep.batch_window_ms ? String(ep.batch_window_ms) : '');
@@ -273,6 +276,16 @@ export function EndpointList({ sources, onNavigateToSources, isAdmin = true }: E
       }
     }
 
+    let initial_delay_ms = 0;
+    if (initialDelaySecStr.trim() !== '') {
+      const sec = Number(initialDelaySecStr);
+      if (!Number.isFinite(sec) || sec < 0 || sec > 86400) {
+        setFeedback({ type: 'error', message: 'Initial Delay must be between 0 and 86400 seconds (24h).' });
+        return;
+      }
+      initial_delay_ms = Math.round(sec * 1000);
+    }
+
     const payload = {
       url,
       http_method: httpMethod,
@@ -284,6 +297,7 @@ export function EndpointList({ sources, onNavigateToSources, isAdmin = true }: E
       rate_limit_count,
       rate_limit_window_sec,
       max_in_flight,
+      initial_delay_ms,
       drain_policy: drainPolicy,
       batch_size,
       batch_window_ms,
@@ -583,6 +597,15 @@ export function EndpointList({ sources, onNavigateToSources, isAdmin = true }: E
                             {ep.batch_size && ep.batch_window_ms && (
                               <span className="badge badge-accent mono" style={{ fontSize: '10px', padding: '0px 6px' }}>
                                 Batch {ep.batch_size}/{ep.batch_window_ms >= 1000 ? `${ep.batch_window_ms / 1000}s` : `${ep.batch_window_ms}ms`}
+                              </span>
+                            )}
+                            {Number(ep.initial_delay_ms) > 0 && (
+                              <span
+                                className="badge badge-pending mono"
+                                style={{ fontSize: '10px', padding: '0px 6px' }}
+                                title="Initial delivery delay derived from webhook receipt time"
+                              >
+                                Delay {ep.initial_delay_ms >= 1000 ? `${ep.initial_delay_ms / 1000}s` : `${ep.initial_delay_ms}ms`}
                               </span>
                             )}
                             {ep.is_locked && (
@@ -914,6 +937,23 @@ export function EndpointList({ sources, onNavigateToSources, isAdmin = true }: E
             <span className="field-hint" style={{ marginTop: '-6px' }}>
               Caps concurrent requests to this receiver and controls delivery ordering when queued. Default: <code className="mono">FIFO</code>.
             </span>
+
+            <div className="field">
+              <label className="field-label">Initial Delivery Delay (sec)</label>
+              <input
+                type="number"
+                className="input mono"
+                placeholder="0 (immediate)"
+                value={initialDelaySecStr}
+                onChange={(e) => setInitialDelaySecStr(e.target.value)}
+                min={0}
+                max={86400}
+                step="any"
+              />
+              <span className="field-hint">
+                Wait after webhook receipt time before the first delivery (0–86400 seconds). Retry backoff is separate. Replay, bulk retry, and Release Deferred send immediately. Saving a new value applies only to events ingested after the change.
+              </span>
+            </div>
 
             <div className="form-grid-2">
               <div className="field">

@@ -226,7 +226,7 @@ export function Diagnostics({
   };
 
   const handleReleaseDeferred = async () => {
-    if (!window.confirm('Clear scheduled wait timers on pending (rate-limited/deferred) deliveries and wake worker?')) {
+    if (!window.confirm('Clear initial-delay and retry timers on pending deliveries and wake the worker?')) {
       return;
     }
     try {
@@ -282,7 +282,8 @@ export function Diagnostics({
       case 'due_ready':
         return <span className="badge badge-pending"><span className="badge-dot" />Ready (should drain)</span>;
       case 'deferred': {
-        const waitMs = ep.next_retry_at ? Math.max(0, Date.parse(ep.next_retry_at) - Date.now()) : 0;
+        const gate = ep.next_eligible_at || ep.next_retry_at;
+        const waitMs = gate ? Math.max(0, Date.parse(gate) - Date.now()) : 0;
         return (
           <span className="badge badge-pending mono">
             <span className="badge-dot" />Deferred ({formatMs(waitMs)})
@@ -570,7 +571,7 @@ export function Diagnostics({
         <div className="stat-card">
           <span className="stat-label">
             Deferred (Timer)
-            <HelpTooltip label="Deferred" text="Deliveries waiting for a future next_retry_at timestamp (either rate-limit deferral or exponential backoff retry)." />
+            <HelpTooltip label="Deferred" text="Queued deliveries excluded from due counts until a future time. That timer is the initial delivery delay, a rate-limit deferral, or retry backoff." />
           </span>
           <span className="stat-value" style={{ color: summary.deferred_future > 0 ? '#60a5fa' : 'var(--text-primary)' }}>
             {summary.deferred_future.toLocaleString()}

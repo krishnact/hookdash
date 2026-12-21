@@ -40,6 +40,7 @@ export interface Endpoint {
   rate_limit_count: number | null;
   rate_limit_window_sec: number | null;
   max_in_flight: number | null;
+  initial_delay_ms?: number;
   drain_policy: DrainPolicy;
   batch_size: number | null;
   batch_window_ms: number | null;
@@ -69,6 +70,7 @@ export interface Delivery {
   status: DeliveryStatus;
   attempts: number;
   next_retry_at: string | null;
+  first_eligible_at?: string | null;
   locked_by: string | null;
   locked_at: string | null;
   last_status_code: number | null;
@@ -134,6 +136,7 @@ export interface EndpointConfig {
   max_retries?: number;
   rate_limit?: RateLimitConfig;
   max_in_flight?: number;
+  initial_delay_ms?: number;
   drain_policy?: DrainPolicy;
   batch?: BatchConfig;
   transform?: string;

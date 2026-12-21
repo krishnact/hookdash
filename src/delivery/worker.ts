@@ -12,6 +12,7 @@ import { applyTransform } from './transform.js';
 import { buildDeliveryContext, renderHeadersTemplate } from './templates.js';
 import { appendQueryParamsToUrl, flattenObjectToQueryParams } from './query-params.js';
 import { metrics } from '../metrics.js';
+import { firstEligibleDueSql } from './delay.js';
 
 export const deliveryEvents = new EventEmitter();
 
@@ -423,6 +424,7 @@ export class DeliveryWorker {
            FROM deliveries d
            JOIN endpoints e ON d.endpoint_id = e.id
            WHERE e.active = 1
+             AND ${firstEligibleDueSql('d', 'NOW()')}
              AND (
                (d.status = 'pending' AND (d.next_retry_at IS NULL OR d.next_retry_at <= NOW()))
                OR (d.status = 'retrying' AND d.next_retry_at <= NOW())
@@ -591,6 +593,7 @@ export class DeliveryWorker {
            FROM deliveries d
            JOIN endpoints e ON d.endpoint_id = e.id
            WHERE e.active = 1
+             AND ${firstEligibleDueSql('d', '$1::timestamptz')}
              AND (
                (d.status = 'pending' AND (d.next_retry_at IS NULL OR d.next_retry_at <= $1::timestamptz))
                OR (d.status = 'retrying' AND d.next_retry_at <= $1::timestamptz)

@@ -115,6 +115,9 @@ async function applySchema(pgPool: Pool): Promise<void> {
     ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS lock_token TEXT;
     ALTER TABLE sources ADD COLUMN IF NOT EXISTS allow_get SMALLINT NOT NULL DEFAULT 0;
     ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS http_method TEXT NOT NULL DEFAULT 'POST';
+    ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS initial_delay_ms INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS first_eligible_at TIMESTAMPTZ;
+    CREATE INDEX IF NOT EXISTS idx_deliveries_first_eligible ON deliveries(first_eligible_at) WHERE first_eligible_at IS NOT NULL;
 
     DO $$
     BEGIN
@@ -191,8 +194,9 @@ export async function seedFromConfig(config: HookRelayConfig): Promise<void> {
           await client.query(
             `INSERT INTO endpoints (
                id, workspace_id, url, source_id, event_filter, headers, timeout_ms, max_retries,
-               rate_limit_count, rate_limit_window_sec, max_in_flight, drain_policy, batch_size, batch_window_ms, transform_script
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+               rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms,
+               drain_policy, batch_size, batch_window_ms, transform_script
+             ) VALUES ($1, 'ws_default', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
             [
               generateId('ep_'),
               endpoint.url,
@@ -204,6 +208,7 @@ export async function seedFromConfig(config: HookRelayConfig): Promise<void> {
               endpoint.rate_limit?.count ?? null,
               endpoint.rate_limit?.window_sec ?? null,
               endpoint.max_in_flight ?? null,
+              endpoint.initial_delay_ms ?? 0,
               endpoint.drain_policy ?? 'fifo',
               endpoint.batch?.size ?? null,
               endpoint.batch?.window_ms ?? null,

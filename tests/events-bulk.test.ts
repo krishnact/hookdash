@@ -13,13 +13,15 @@ import { buildEventFilterClause, eventRoutes } from '../src/api/events.js';
 describe('events bulk cancel/retry API & filter builder', () => {
   let app: FastifyInstance;
   let forceWakeMock: ReturnType<typeof vi.fn>;
+  let dbQuery: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
     mockClientQuery.mockReset();
     forceWakeMock = vi.fn().mockResolvedValue({ dispatched: 2, in_flight_count: 2 });
+    dbQuery = vi.fn();
 
     app = Fastify();
-    app.decorate('db', { query: vi.fn() } as any);
+    app.decorate('db', { query: dbQuery } as any);
     app.decorate('forceWakeWorker', forceWakeMock);
     await app.register(eventRoutes, { prefix: '/api/events' });
     await app.ready();
@@ -171,6 +173,29 @@ describe('events bulk cancel/retry API & filter builder', () => {
     });
     expect(forceWakeMock).toHaveBeenCalledTimes(1);
     expect(mockClientQuery.mock.calls[1][0]).toContain('next_retry_at = NULL');
+    expect(mockClientQuery.mock.calls[1][0]).toContain('first_eligible_at = NULL');
+    expect(mockClientQuery.mock.calls[2][0]).toContain('NULL');
+    expect(mockClientQuery.mock.calls[2][0]).toContain('first_eligible_at');
     expect(mockClientQuery.mock.calls[3][0]).toContain('pg_notify');
+  });
+
+  it('replays immediately and does not re-apply the endpoint initial delay', async () => {
+    dbQuery
+      .mockResolvedValueOnce({ rows: [{ id: 'evt_1', source_id: 'src_1' }] })
+      .mockResolvedValueOnce({ rows: [{ id: 'ep_delayed' }] });
+    mockClientQuery.mockResolvedValue({ rows: [], rowCount: 1 });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/events/evt_1/replay',
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().delivery_ids).toHaveLength(1);
+    const insertSql = String(mockClientQuery.mock.calls[0][0]);
+    expect(insertSql).toContain('first_eligible_at');
+    expect(insertSql).toContain('NULL');
+    expect(insertSql).not.toContain('initial_delay_ms');
+    expect(mockClientQuery.mock.calls[0][1]).toHaveLength(3);
   });
 });

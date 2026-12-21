@@ -18,6 +18,7 @@ import { nanoid } from 'nanoid';
 import { getPool, withTransaction } from '../db/connection.js';
 import { getProvider } from '../providers/registry.js';
 import { parseBodyEventType, matchesEventFilter } from './parser.js';
+import { computeFirstEligibleAt } from '../delivery/delay.js';
 import type { Endpoint, Source } from '../types/index.js';
 import type { EndpointRateLimiter } from '../delivery/rate-limiter.js';
 import { deliveryEvents } from '../delivery/worker.js';
@@ -883,10 +884,11 @@ export class WebhookSpool {
         if (!matchesEventFilter(eventType, filterPatterns)) continue;
 
         const deliveryId = nanoid();
+        const firstEligibleAt = computeFirstEligibleAt(envelope.received_at, endpoint.initial_delay_ms);
         await client.query(
-          `INSERT INTO deliveries (id, event_id, endpoint_id, status)
-           VALUES ($1, $2, $3, 'pending')`,
-          [deliveryId, envelope.event_id, endpoint.id],
+          `INSERT INTO deliveries (id, event_id, endpoint_id, status, first_eligible_at)
+           VALUES ($1, $2, $3, 'pending', $4::timestamptz)`,
+          [deliveryId, envelope.event_id, endpoint.id, firstEligibleAt],
         );
         deliveryCount++;
       }

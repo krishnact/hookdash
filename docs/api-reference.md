@@ -61,10 +61,10 @@ See [Users, Roles & SSO / OIDC](./auth-and-sso.md) for the full RBAC matrix and 
 |---|---|---|
 | `GET` | `/api/events` | Paginated event list with filters (see below) |
 | `GET` | `/api/events/:id` | Event detail + delivery attempts |
-| `POST` | `/api/events/:id/replay` | Replay an event to active matching endpoints (`operator` + `admin`) |
+| `POST` | `/api/events/:id/replay` | Replay immediately to active matching endpoints. Does not re-apply `initial_delay_ms` (`operator` + `admin`) |
 | `DELETE` | `/api/events/:id` | Permanently delete an event (`admin` only; cascades to deliveries) |
 | `POST` | `/api/events/bulk/cancel` | Stop processing (`mode`: `mark_dead` \| `delete_deliveries` \| `delete_events`) for `ids` or `all_matching: true` + `filters` (`operator` + `admin`) |
-| `POST` | `/api/events/bulk/retry` | Immediately retry (`next_retry_at = NULL` + wake workers) for `ids` or `all_matching: true` + `filters` (`operator` + `admin`) |
+| `POST` | `/api/events/bulk/retry` | Immediately retry (clears `next_retry_at` and `first_eligible_at`, then wakes workers) for `ids` or `all_matching: true` + `filters` (`operator` + `admin`) |
 
 ### Event Filter Parameters (`GET /api/events` and `filters` in bulk endpoints)
 
@@ -135,6 +135,7 @@ Supported payload field operators (`op`): `eq`, `neq`, `contains`, `exists`, `no
 | `rate_limit_count` | `number \| null` | `1–100000` (paired with `rate_limit_window_sec`) |
 | `rate_limit_window_sec` | `number \| null` | `1–86400` seconds |
 | `max_in_flight` | `number \| null` | `1–500` concurrent requests per receiver (`null` = global `default_max_in_flight`) |
+| `initial_delay_ms` | `number` | `0–86400000` ms after webhook receipt before the first delivery (`0` = immediate). Stored on the delivery as `first_eligible_at`. Later edits apply only to newly ingested events. Replay and bulk retry bypass it. |
 | `drain_policy` | `'fifo' \| 'lifo' \| 'random'` | Per-endpoint queue ordering when draining (`'fifo'` default, fair round-robin across endpoints) |
 | `batch_size` | `number \| null` | `2–500` events per POST (paired with `batch_window_ms`) |
 | `batch_window_ms` | `number \| null` | `100–300000` ms max flush wait |

@@ -20,6 +20,7 @@ import { nanoid } from 'nanoid';
 import { getPool, withTransaction } from '../db/connection.js';
 import { getProvider } from '../providers/registry.js';
 import { parseBodyEventType, matchesEventFilter } from './parser.js';
+import { computeFirstEligibleAt } from '../delivery/delay.js';
 import type { SpoolEnvelope } from './spool.js';
 import type { Endpoint, Source } from '../types/index.js';
 import type { EndpointRateLimiter } from '../delivery/rate-limiter.js';
@@ -1023,10 +1024,11 @@ export class SegmentedWal {
         }
         if (!matchesEventFilter(eventType, filterPatterns)) continue;
 
+        const firstEligibleAt = computeFirstEligibleAt(envelope.received_at, endpoint.initial_delay_ms);
         await client.query(
-          `INSERT INTO deliveries (id, event_id, endpoint_id, status)
-           VALUES ($1, $2, $3, 'pending')`,
-          [nanoid(), envelope.event_id, endpoint.id],
+          `INSERT INTO deliveries (id, event_id, endpoint_id, status, first_eligible_at)
+           VALUES ($1, $2, $3, 'pending', $4::timestamptz)`,
+          [nanoid(), envelope.event_id, endpoint.id, firstEligibleAt],
         );
         deliveryCount++;
       }

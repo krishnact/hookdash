@@ -403,12 +403,13 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
       );
       const matchedEvents = matchedRes.rows[0]?.count ?? 0;
 
-      // 1. Reset existing non-success, unlocked deliveries so workers pick them up immediately
+      // Operator retry bypasses the endpoint initial delay and any backoff.
       const requeueRes = await client.query<{ event_id: string }>(
         `WITH target AS (${target.sql})
          UPDATE deliveries d
          SET status = 'pending',
              next_retry_at = NULL,
+             first_eligible_at = NULL,
              locked_by = NULL,
              locked_at = NULL,
              lock_token = NULL,
@@ -427,12 +428,13 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
       //    insert fresh pending deliveries in a single set-based query for active matching endpoints.
       const insertRes = await client.query(
         `WITH target AS (${target.sql})
-         INSERT INTO deliveries (id, event_id, endpoint_id, status, attempts)
+         INSERT INTO deliveries (id, event_id, endpoint_id, status, attempts, first_eligible_at)
          SELECT 'del_' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 16),
                 t.id,
                 ep.id,
                 'pending',
-                0
+                0,
+                NULL
          FROM target t
          JOIN endpoints ep ON ep.workspace_id = t.workspace_id AND (ep.source_id = t.source_id OR ep.source_id IS NULL) AND ep.active = 1
          WHERE NOT EXISTS (
@@ -497,6 +499,8 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
     const deliveries = delRes.rows.map((d: any) => ({
       ...d,
       next_retry_at: d.next_retry_at instanceof Date ? d.next_retry_at.toISOString() : d.next_retry_at,
+      first_eligible_at:
+        d.first_eligible_at instanceof Date ? d.first_eligible_at.toISOString() : d.first_eligible_at ?? null,
       created_at: d.created_at instanceof Date ? d.created_at.toISOString() : d.created_at,
       completed_at: d.completed_at instanceof Date ? d.completed_at.toISOString() : d.completed_at,
       locked_at: d.locked_at instanceof Date ? d.locked_at.toISOString() : d.locked_at,
@@ -529,13 +533,14 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
       [ws.id, event.source_id],
     );
 
+    // Manual replay delivers immediately. initial_delay_ms applies only at ingest.
     const newDeliveryIds: string[] = [];
     await withTransaction(async (client) => {
       for (const ep of epRes.rows) {
         const deliveryId = `del_${nanoid(12)}`;
         await client.query(
-          `INSERT INTO deliveries (id, event_id, endpoint_id, status, attempts)
-           VALUES ($1, $2, $3, 'pending', 0)`,
+          `INSERT INTO deliveries (id, event_id, endpoint_id, status, attempts, first_eligible_at)
+           VALUES ($1, $2, $3, 'pending', 0, NULL)`,
           [deliveryId, id, ep.id],
         );
         newDeliveryIds.push(deliveryId);

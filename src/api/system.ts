@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
+import { firstEligibleDueSql, retryBackoffDueSql } from '../delivery/delay.js';
 import { systemState, type SystemStateSnapshot } from '../system-state.js';
 import { getBuildInfo, type BuildInfo } from '../version.js';
 
@@ -138,9 +139,9 @@ async function buildSystemStatus(fastify: FastifyInstance) {
       const res = await fastify.db.query<{ total_queued: number; due_now: number }>(
         `SELECT
            COUNT(*)::int AS total_queued,
-           COUNT(CASE WHEN next_retry_at IS NULL OR next_retry_at <= NOW() THEN 1 END)::int AS due_now
-         FROM deliveries
-         WHERE status IN ('pending', 'retrying')`,
+           COUNT(CASE WHEN ${firstEligibleDueSql('d', 'NOW()')} AND ${retryBackoffDueSql('d', 'NOW()')} THEN 1 END)::int AS due_now
+         FROM deliveries d
+         WHERE d.status IN ('pending', 'retrying')`,
       );
       queuedDeliveries = res.rows[0]?.total_queued ?? 0;
       dueDeliveries = res.rows[0]?.due_now ?? 0;

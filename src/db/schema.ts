@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS endpoints (
   rate_limit_count INTEGER,
   rate_limit_window_sec INTEGER,
   max_in_flight INTEGER,
+  initial_delay_ms INTEGER NOT NULL DEFAULT 0,
   drain_policy TEXT NOT NULL DEFAULT 'fifo',
   batch_size INTEGER,
   batch_window_ms INTEGER,
@@ -93,6 +94,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
   status TEXT NOT NULL DEFAULT 'pending',
   attempts INTEGER NOT NULL DEFAULT 0,
   next_retry_at TIMESTAMPTZ,
+  first_eligible_at TIMESTAMPTZ,
   locked_by TEXT,
   locked_at TIMESTAMPTZ,
   lock_token TEXT,
@@ -279,6 +281,10 @@ CREATE TABLE IF NOT EXISTS user_identities (
 );
 
 CREATE INDEX IF NOT EXISTS idx_user_identities_user ON user_identities(user_id);
+
+-- Existing databases skip CREATE TABLE, so add the column before indexing it.
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS first_eligible_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS idx_deliveries_first_eligible ON deliveries(first_eligible_at) WHERE first_eligible_at IS NOT NULL;
 
 -- Schema version tracking
 CREATE TABLE IF NOT EXISTS schema_version (
