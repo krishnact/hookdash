@@ -20,7 +20,20 @@ interface LayoutProps {
   updatesPaused: boolean;
   onTogglePause: () => void;
   onManualRefresh: () => void;
-  systemStatus?: { status: string; ready: boolean; system?: { mode: string; reason?: string | null } } | null;
+  systemStatus?: {
+    status: string;
+    ready: boolean;
+    system?: { mode: string; reason?: string | null };
+    checks?: {
+      spool?: {
+        pending_files?: number;
+        rejected_files?: number;
+        counts_approximate?: boolean;
+        warning?: boolean;
+        warning_reasons?: string[];
+      };
+    };
+  } | null;
   pageTitle: string;
   pageSubtitle: string;
   children: React.ReactNode;
@@ -220,6 +233,27 @@ export function Layout({
                 onClick={() => onNavigate('diagnostics')}
               >
                 Manage
+              </button>
+            </div>
+          )}
+          {systemStatus?.checks?.spool?.warning && currentPage !== 'diagnostics' && (
+            <div className="banner banner-warning">
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                <AlertTriangleIcon size={15} />
+                <span>
+                  <strong>Disk spool warning:</strong>{' '}
+                  {Array.isArray(systemStatus.checks.spool.warning_reasons) &&
+                  systemStatus.checks.spool.warning_reasons.length > 0
+                    ? systemStatus.checks.spool.warning_reasons.join(' ')
+                    : `Spool backlog is high (pending: ${Number(systemStatus.checks.spool.pending_files ?? 0).toLocaleString()}${systemStatus.checks.spool.counts_approximate ? '+' : ''}, rejected: ${Number(systemStatus.checks.spool.rejected_files ?? 0).toLocaleString()}${systemStatus.checks.spool.counts_approximate ? '+' : ''}).`}
+                </span>
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-xs"
+                onClick={() => onNavigate('diagnostics')}
+              >
+                Inspect Spool
               </button>
             </div>
           )}

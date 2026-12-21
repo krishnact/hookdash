@@ -214,6 +214,7 @@ export const api = {
       body: JSON.stringify(reason ? { reason } : {}),
     }),
   resumeSystem: () => request('/api/system/resume', { method: 'POST' }),
+  clearRejectedSpool: () => request('/api/system/spool/clear-rejected', { method: 'POST' }),
 
   // Stats & Health
   getStats: () => request('/api/stats'),

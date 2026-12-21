@@ -72,4 +72,37 @@ describe('WebhookSpool (durable disk WAL)', () => {
     expect(res.remaining).toBe(0);
     expect(spool.getStatus().rejected_files).toBe(1);
   });
+
+  it('caps rejected/ files on disk, triggers warning threshold, and supports clearRejected()', async () => {
+    const spool = new WebhookSpool(
+      tmpDir,
+      async () => 'rejected',
+      {
+        pendingWarnThreshold: 2,
+        rejectedWarnThreshold: 2,
+        rejectedMaxFiles: 2,
+        rejectedRetentionDays: 7,
+      },
+    );
+
+    spool.writeAndVerify({ sourceName: 'bad', headers: {}, rawBody: Buffer.from('1') });
+    spool.writeAndVerify({ sourceName: 'bad', headers: {}, rawBody: Buffer.from('2') });
+    expect(spool.getStatus().warning).toBe(true);
+
+    spool.writeAndVerify({ sourceName: 'bad', headers: {}, rawBody: Buffer.from('3') });
+    const drainRes = await spool.drainOnce();
+    expect(drainRes.rejected).toBe(3);
+
+    const status = spool.getStatus();
+    expect(status.rejected_files).toBe(2);
+    expect(status.rejected_dropped_total).toBe(1);
+    expect(status.warning).toBe(true);
+    expect(status.warning_reasons.some((r) => r.includes('Rejected spool files'))).toBe(true);
+
+    const cleared = await spool.clearRejected();
+    expect(cleared.deleted).toBe(2);
+    expect(cleared.remaining).toBe(0);
+    expect(spool.getStatus().rejected_files).toBe(0);
+    expect(spool.getStatus().warning).toBe(false);
+  });
 });

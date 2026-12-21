@@ -28,6 +28,13 @@ export interface ReadinessCheckResult {
         ok: boolean;
         pending_files: number;
         rejected_files: number;
+        pending_warn_threshold: number;
+        rejected_warn_threshold: number;
+        rejected_max_files: number;
+        rejected_dropped_total: number;
+        counts_approximate: boolean;
+        warning: boolean;
+        warning_reasons: string[];
         draining: boolean;
       };
     };
@@ -102,6 +109,13 @@ export async function evaluateReadiness(fastify: FastifyInstance): Promise<Readi
           ok: true,
           pending_files: spoolStatus?.pending_files ?? 0,
           rejected_files: spoolStatus?.rejected_files ?? 0,
+          pending_warn_threshold: spoolStatus?.pending_warn_threshold ?? 1000,
+          rejected_warn_threshold: spoolStatus?.rejected_warn_threshold ?? 1000,
+          rejected_max_files: spoolStatus?.rejected_max_files ?? 10000,
+          rejected_dropped_total: spoolStatus?.rejected_dropped_total ?? 0,
+          counts_approximate: spoolStatus?.counts_approximate ?? false,
+          warning: spoolStatus?.warning ?? false,
+          warning_reasons: spoolStatus?.warning_reasons ?? [],
           draining: spoolStatus?.draining ?? false,
         },
       },
@@ -174,5 +188,13 @@ export const systemRoutes: FastifyPluginAsync = async (fastify) => {
     systemState.markUp();
     fastify.log.info('[hookdash] System resumed accepting traffic (health checks return 200 when healthy)');
     return buildSystemStatus(fastify);
+  });
+
+  fastify.post('/spool/clear-rejected', async () => {
+    const res = await fastify.webhookSpool.clearRejected(5000);
+    return {
+      success: true,
+      ...res,
+    };
   });
 };

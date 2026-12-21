@@ -111,6 +111,26 @@ export function Diagnostics({ onSystemStatusChange }: DiagnosticsProps = {}) {
     }
   };
 
+  const handleClearRejected = async () => {
+    if (!window.confirm('Delete rejected spool files from disk (up to 5,000 per batch)?')) {
+      return;
+    }
+    try {
+      setBusy(true);
+      setFeedback(null);
+      const res = await api.clearRejectedSpool();
+      await load();
+      setFeedback({
+        type: 'success',
+        message: `Deleted ${Number(res.deleted ?? 0).toLocaleString()} rejected spool file(s). Remaining: ${Number(res.remaining ?? 0).toLocaleString()}${res.counts_approximate ? '+' : ''}${res.more_remaining ? ' — click again to delete more.' : '.'}`,
+      });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err.message || 'Failed to clear rejected spool files.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleCopyHealthUrl = async (path: string) => {
     const ok = await copyToClipboard(`${window.location.origin}${path}`);
     if (ok) {
@@ -285,9 +305,13 @@ export function Diagnostics({ onSystemStatusChange }: DiagnosticsProps = {}) {
           onClick={() => setActiveTab('workers')}
         >
           Workers & Spool
-          {(data.spool?.pending_files ?? 0) > 0 ? (
+          {data.spool?.warning ? (
             <span className="badge badge-pending mono" style={{ fontSize: '10px', padding: '0 6px' }}>
-              {data.spool.pending_files} spool
+              warn
+            </span>
+          ) : (data.spool?.pending_files ?? 0) > 0 ? (
+            <span className="badge badge-pending mono" style={{ fontSize: '10px', padding: '0 6px' }}>
+              {data.spool.pending_files}{data.spool.counts_approximate ? '+' : ''} spool
             </span>
           ) : data.worker_pods?.length > 0 ? (
             <span className="badge badge-success mono" style={{ fontSize: '10px', padding: '0 6px' }}>
@@ -610,12 +634,36 @@ export function Diagnostics({ onSystemStatusChange }: DiagnosticsProps = {}) {
               <h3 className="card-title">Durable Disk Spool (WAL)</h3>
               <p className="card-subtitle mono" style={{ fontSize: '11px' }}>{data.spool.spool_dir}</p>
             </div>
-            <span className={`badge ${data.spool.pending_files > 0 ? 'badge-pending' : 'badge-success'}`}>
-              <span className="badge-dot" />
-              {data.spool.pending_files > 0 ? `${data.spool.pending_files} waiting for DB` : 'Synced'}
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <span className={`badge ${data.spool.warning ? 'badge-pending' : data.spool.pending_files > 0 ? 'badge-pending' : 'badge-success'}`}>
+                <span className="badge-dot" />
+                {data.spool.warning
+                  ? 'Spool threshold reached'
+                  : data.spool.pending_files > 0
+                    ? `${data.spool.pending_files.toLocaleString()}${data.spool.counts_approximate ? '+' : ''} waiting for DB`
+                    : 'Synced'}
+              </span>
+              {(data.spool.rejected_files ?? 0) > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  onClick={handleClearRejected}
+                  disabled={busy}
+                >
+                  Clear Rejected
+                </button>
+              )}
+            </div>
           </div>
           <div className="card-body">
+            {data.spool.warning && Array.isArray(data.spool.warning_reasons) && data.spool.warning_reasons.length > 0 && (
+              <div className="banner banner-warning" style={{ marginBottom: '12px' }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                  <AlertTriangleIcon size={15} />
+                  <span>{data.spool.warning_reasons.join(' ')}</span>
+                </span>
+              </div>
+            )}
             {data.spool.last_drain_error && (
               <div className="banner banner-error" style={{ marginBottom: '12px' }}>
                 <span>Last drain error: <code className="mono">{data.spool.last_drain_error}</code></span>
@@ -624,11 +672,12 @@ export function Diagnostics({ onSystemStatusChange }: DiagnosticsProps = {}) {
             <div className="kpi-grid-4">
               <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
                 <div className="field-hint">Pending on Disk</div>
-                <div className="mono" style={{ fontSize: '18px', fontWeight: 600, marginTop: '2px', color: data.spool.pending_files > 0 ? '#fbbf24' : 'var(--text-primary)' }}>
-                  {data.spool.pending_files}
+                <div className="mono" style={{ fontSize: '18px', fontWeight: 600, marginTop: '2px', color: data.spool.pending_files >= (data.spool.pending_warn_threshold ?? 1000) ? '#fbbf24' : data.spool.pending_files > 0 ? '#fbbf24' : 'var(--text-primary)' }}>
+                  {data.spool.pending_files.toLocaleString()}{data.spool.counts_approximate ? '+' : ''}
                 </div>
                 <div className="field-hint">
                   {data.spool.oldest_pending_age_ms !== null ? `Oldest ${formatMs(data.spool.oldest_pending_age_ms)}` : 'All drained'}
+                  {data.spool.pending_warn_threshold ? ` · warn ≥${Number(data.spool.pending_warn_threshold).toLocaleString()}` : ''}
                 </div>
               </div>
               <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
@@ -648,9 +697,12 @@ export function Diagnostics({ onSystemStatusChange }: DiagnosticsProps = {}) {
               <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
                 <div className="field-hint">Rejected</div>
                 <div className="mono" style={{ fontSize: '18px', fontWeight: 600, marginTop: '2px', color: data.spool.rejected_files > 0 ? '#f87171' : 'var(--text-primary)' }}>
-                  {data.spool.rejected_files}
+                  {data.spool.rejected_files.toLocaleString()}{data.spool.counts_approximate ? '+' : ''}
                 </div>
-                <div className="field-hint">Saved in spool/rejected</div>
+                <div className="field-hint">
+                  Cap {Number(data.spool.rejected_max_files ?? 10000).toLocaleString()}
+                  {(data.spool.rejected_dropped_total ?? 0) > 0 ? ` · ${Number(data.spool.rejected_dropped_total).toLocaleString()} dropped` : ''}
+                </div>
               </div>
             </div>
           </div>

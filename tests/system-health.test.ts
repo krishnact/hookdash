@@ -157,4 +157,23 @@ describe('systemState & health/drain endpoints', () => {
     const drainRes = await app.inject({ method: 'POST', url: '/api/system/drain' });
     expect(drainRes.statusCode).toBe(409);
   });
+
+  it('blocks webhook forwarding loops carrying outgoing Hookdash delivery headers with 409', async () => {
+    const singleLoop = await app.inject({
+      method: 'POST',
+      url: '/webhook/test',
+      headers: { 'x-hookdash-delivery-id': 'dlv_123' },
+      payload: { ok: true },
+    });
+    expect(singleLoop.statusCode).toBe(409);
+    expect(singleLoop.json().error).toContain('loop');
+
+    const batchLoop = await app.inject({
+      method: 'POST',
+      url: '/webhook/test',
+      headers: { 'x-hookdash-batch': 'true' },
+      payload: { batch: true },
+    });
+    expect(batchLoop.statusCode).toBe(409);
+  });
 });

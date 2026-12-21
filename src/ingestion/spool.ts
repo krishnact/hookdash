@@ -12,7 +12,7 @@ import {
   unlinkSync,
   writeSync,
 } from 'node:fs';
-import { opendir } from 'node:fs/promises';
+import { opendir, stat as statAsync, unlink as unlinkAsync } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { nanoid } from 'nanoid';
 import { getPool, withTransaction } from '../db/connection.js';
@@ -43,8 +43,31 @@ export interface SpoolStatus {
   written_total: number;
   drained_total: number;
   rejected_total: number;
+  rejected_dropped_total: number;
+  pending_warn_threshold: number;
+  rejected_warn_threshold: number;
+  rejected_max_files: number;
+  counts_approximate: boolean;
+  warning: boolean;
+  warning_reasons: string[];
   last_drain_at: string | null;
   last_drain_error: string | null;
+}
+
+export interface SpoolOptions {
+  pendingWarnThreshold?: number;
+  rejectedWarnThreshold?: number;
+  rejectedMaxFiles?: number;
+  rejectedRetentionDays?: number;
+  drainBatchSize?: number;
+  countScanCap?: number;
+}
+
+function parseEnvInt(name: string, fallback: number, min = 0): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed >= min ? parsed : fallback;
 }
 
 export type SpoolDrainHandler = (envelope: SpoolEnvelope) => Promise<'accepted' | 'rejected'>;
@@ -73,25 +96,51 @@ export class WebhookSpool {
   private isDraining = false;
   private drainImmediate: NodeJS.Immediate | null = null;
   private retryTimer: NodeJS.Timeout | null = null;
+  private pruneTimer: NodeJS.Timeout | null = null;
   private consecutiveFailures = 0;
+
+  private readonly pendingWarnThreshold: number;
+  private readonly rejectedWarnThreshold: number;
+  private readonly rejectedMaxFiles: number;
+  private readonly rejectedRetentionDays: number;
+  private readonly drainBatchSize: number;
+  private readonly countScanCap: number;
 
   private writtenTotal = 0;
   private drainedTotal = 0;
   private rejectedTotal = 0;
+  private rejectedDroppedTotal = 0;
   private pendingCount = 0;
   private rejectedCount = 0;
+  private pendingCountCapped = false;
+  private rejectedCountCapped = false;
   private oldestPendingMtimeMs: number | null = null;
-  private countingRejected = false;
+  private countingDirs = false;
+  private pruningRejected = false;
+  private lastDropWarnAt = 0;
   private lastDrainAt: string | null = null;
   private lastDrainError: string | null = null;
 
   private handler: SpoolDrainHandler;
 
-  constructor(spoolDir?: string, customHandler?: SpoolDrainHandler) {
+  constructor(spoolDir?: string, customHandler?: SpoolDrainHandler, options: SpoolOptions = {}) {
     this.spoolDir = resolve(spoolDir || process.env.SPOOL_DIR || './data/spool');
     this.pendingDir = join(this.spoolDir, 'pending');
     this.rejectedDir = join(this.spoolDir, 'rejected');
     this.tmpDir = join(this.spoolDir, '.tmp');
+
+    this.pendingWarnThreshold =
+      options.pendingWarnThreshold ?? parseEnvInt('SPOOL_PENDING_WARN_THRESHOLD', 1000, 1);
+    this.rejectedWarnThreshold =
+      options.rejectedWarnThreshold ?? parseEnvInt('SPOOL_REJECTED_WARN_THRESHOLD', 1000, 1);
+    this.rejectedMaxFiles =
+      options.rejectedMaxFiles ?? parseEnvInt('SPOOL_REJECTED_MAX_FILES', 10_000, 0);
+    this.rejectedRetentionDays =
+      options.rejectedRetentionDays ?? parseEnvInt('SPOOL_REJECTED_RETENTION_DAYS', 7, 0);
+    this.drainBatchSize = options.drainBatchSize ?? 500;
+    this.countScanCap =
+      options.countScanCap ??
+      Math.max(Math.max(this.pendingWarnThreshold, this.rejectedWarnThreshold) * 5, 10_000);
 
     mkdirSync(this.pendingDir, { recursive: true });
     mkdirSync(this.rejectedDir, { recursive: true });
@@ -189,33 +238,57 @@ export class WebhookSpool {
     if (this.isStarted) return;
     this.isStarted = true;
     this.stopRequested = false;
-    void this.refreshRejectedCountAsync();
+    void this.refreshCountsAsync();
     this.scheduleDrain();
-    console.log(`[hookdash-spool] Durable disk spool ready at ${this.spoolDir}`);
+    // Periodically prune expired or excess rejected spool files without blocking the event loop
+    this.pruneTimer = setInterval(() => {
+      void this.pruneRejectedOnce();
+    }, 60 * 60 * 1000);
+    this.pruneTimer.unref?.();
+    setTimeout(() => {
+      if (this.isStarted) void this.pruneRejectedOnce();
+    }, 15_000).unref?.();
+    console.log(
+      `[hookdash-spool] Durable disk spool ready at ${this.spoolDir} ` +
+        `(warn: pending>=${this.pendingWarnThreshold}, rejected>=${this.rejectedWarnThreshold}, max rejected=${this.rejectedMaxFiles})`,
+    );
   }
 
   /**
-   * Stream-count existing rejected spool files asynchronously via `opendir`
-   * so startup and `/api/health` never block the event loop or allocate
-   * multi-million-entry arrays with `readdirSync`.
+   * Bounded async count via `opendir` so startup and status checks never block
+   * the event loop or allocate multi-million-entry arrays. Stops at `countScanCap`.
    */
-  private async refreshRejectedCountAsync(): Promise<void> {
-    if (this.countingRejected) return;
-    this.countingRejected = true;
+  private async refreshCountsAsync(): Promise<void> {
+    if (this.countingDirs) return;
+    this.countingDirs = true;
     try {
-      let count = 0;
-      const dir = await opendir(this.rejectedDir);
-      for await (const entry of dir) {
-        if (entry.name.endsWith('.spool')) {
-          count++;
+      const scanDir = async (dirPath: string): Promise<{ count: number; capped: boolean }> => {
+        let count = 0;
+        const dir = await opendir(dirPath);
+        for await (const entry of dir) {
+          if (entry.name.endsWith('.spool')) {
+            count++;
+            if (count >= this.countScanCap) {
+              return { count, capped: true };
+            }
+          }
         }
-      }
-      // Prefer the scanned count unless in-flight rejections already pushed the counter higher
-      this.rejectedCount = Math.max(this.rejectedCount, count);
+        return { count, capped: false };
+      };
+
+      const [pendingScan, rejectedScan] = await Promise.all([
+        scanDir(this.pendingDir),
+        scanDir(this.rejectedDir),
+      ]);
+
+      this.pendingCount = Math.max(this.pendingCount, pendingScan.count);
+      this.pendingCountCapped = pendingScan.capped;
+      this.rejectedCount = Math.max(this.rejectedCount, rejectedScan.count);
+      this.rejectedCountCapped = rejectedScan.capped;
     } catch {
-      // Ignore if directory is unavailable
+      // Ignore if directories are unavailable
     } finally {
-      this.countingRejected = false;
+      this.countingDirs = false;
     }
   }
 
@@ -229,6 +302,10 @@ export class WebhookSpool {
     if (this.retryTimer) {
       clearTimeout(this.retryTimer);
       this.retryTimer = null;
+    }
+    if (this.pruneTimer) {
+      clearInterval(this.pruneTimer);
+      this.pruneTimer = null;
     }
   }
 
@@ -250,28 +327,61 @@ export class WebhookSpool {
     this.retryTimer.unref?.();
   }
 
-  private listPendingFiles(): string[] {
+  /**
+   * Read a bounded FIFO-friendly batch of pending spool filenames via async `opendir`
+   * without loading an unbounded directory into RAM or blocking the event loop.
+   */
+  private async listPendingBatch(maxBatch: number): Promise<{ files: string[]; hasMore: boolean }> {
+    const collected: string[] = [];
+    let hasMore = false;
+    const scanLimit = Math.max(maxBatch * 4, 2000);
+    let scanned = 0;
+
     try {
-      return readdirSync(this.pendingDir)
-        .filter((f) => f.endsWith('.spool'))
-        .sort();
+      const dir = await opendir(this.pendingDir);
+      for await (const entry of dir) {
+        if (!entry.name.endsWith('.spool')) continue;
+        collected.push(entry.name);
+        scanned++;
+        if (scanned >= scanLimit) {
+          hasMore = true;
+          break;
+        }
+      }
     } catch {
-      return [];
+      return { files: [], hasMore: false };
     }
+
+    collected.sort();
+    if (collected.length > maxBatch) {
+      hasMore = true;
+      return { files: collected.slice(0, maxBatch), hasMore };
+    }
+    return { files: collected, hasMore };
   }
 
   async drainOnce(): Promise<{ drained: number; rejected: number; remaining: number }> {
     if (this.isDraining) {
-      return { drained: 0, rejected: 0, remaining: this.listPendingFiles().length };
+      return { drained: 0, rejected: 0, remaining: this.pendingCount };
     }
     this.isDraining = true;
 
     let drained = 0;
     let rejected = 0;
+    let hasMore = false;
 
     try {
-      const files = this.listPendingFiles();
-      this.pendingCount = files.length;
+      const batch = await this.listPendingBatch(this.drainBatchSize);
+      const files = batch.files;
+      hasMore = batch.hasMore;
+
+      if (!hasMore) {
+        this.pendingCount = files.length;
+        this.pendingCountCapped = false;
+      } else if (this.pendingCount < files.length) {
+        this.pendingCount = files.length;
+      }
+
       if (files.length > 0) {
         try {
           this.oldestPendingMtimeMs = statSync(join(this.pendingDir, files[0])).mtimeMs;
@@ -282,6 +392,7 @@ export class WebhookSpool {
         this.oldestPendingMtimeMs = null;
       }
 
+      let dbFailed = false;
       for (let i = 0; i < files.length; i++) {
         if (this.stopRequested) break;
         const file = files[i];
@@ -323,6 +434,7 @@ export class WebhookSpool {
           this.lastDrainAt = new Date().toISOString();
         } catch (dbErr) {
           // PostgreSQL down or transient failure: KEEP file on disk and retry!
+          dbFailed = true;
           this.consecutiveFailures++;
           this.lastDrainError = (dbErr as Error).message;
           this.scheduleRetry();
@@ -330,33 +442,191 @@ export class WebhookSpool {
         }
       }
 
-      const remainingFiles = this.listPendingFiles();
-      this.pendingCount = remainingFiles.length;
-      if (remainingFiles.length > 0) {
-        try {
-          this.oldestPendingMtimeMs = statSync(join(this.pendingDir, remainingFiles[0])).mtimeMs;
-        } catch {
+      if (!hasMore && !dbFailed && !this.stopRequested) {
+        const after = await this.listPendingBatch(1);
+        if (!after.hasMore && after.files.length === 0) {
+          this.pendingCount = 0;
+          this.pendingCountCapped = false;
           this.oldestPendingMtimeMs = null;
         }
-      } else {
-        this.oldestPendingMtimeMs = null;
       }
-      return { drained, rejected, remaining: remainingFiles.length };
+
+      return { drained, rejected, remaining: this.pendingCount };
     } finally {
       this.isDraining = false;
+      if (hasMore && this.isStarted && !this.stopRequested && !this.retryTimer) {
+        this.scheduleDrain();
+      }
     }
   }
 
   private moveToRejected(fullPath: string, filename: string): void {
-    this.rejectedCount++;
-    try {
-      renameSync(fullPath, join(this.rejectedDir, filename));
-    } catch {
+    // Hard cap prevents floods from accumulating millions of files on disk
+    if (this.rejectedMaxFiles === 0 || this.rejectedCount >= this.rejectedMaxFiles) {
       try {
         unlinkSync(fullPath);
       } catch {
         // Ignore
       }
+      this.rejectedDroppedTotal++;
+      const now = Date.now();
+      if (now - this.lastDropWarnAt > 60_000) {
+        this.lastDropWarnAt = now;
+        console.warn(
+          `[hookdash-spool] rejected/ cap reached (${this.rejectedMaxFiles} files); dropping rejected events directly instead of storing them (dropped_total=${this.rejectedDroppedTotal}).`,
+        );
+      }
+      return;
+    }
+
+    this.rejectedCount++;
+    try {
+      renameSync(fullPath, join(this.rejectedDir, filename));
+    } catch {
+      this.rejectedCount = Math.max(0, this.rejectedCount - 1);
+      try {
+        unlinkSync(fullPath);
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  /**
+   * Asynchronously delete expired or over-cap files from `rejected/` in small chunks
+   * yielding to the event loop so it never blocks ingestion or API requests.
+   */
+  async pruneRejectedOnce(maxDeletes = 1000): Promise<{ deleted: number; more_remaining: boolean }> {
+    if (this.pruningRejected) {
+      return { deleted: 0, more_remaining: false };
+    }
+    if (this.rejectedRetentionDays === 0 && this.rejectedCount <= this.rejectedMaxFiles) {
+      return { deleted: 0, more_remaining: false };
+    }
+
+    this.pruningRejected = true;
+    let deleted = 0;
+    let seenMore = false;
+    const cutoffMs =
+      this.rejectedRetentionDays > 0
+        ? Date.now() - this.rejectedRetentionDays * 24 * 60 * 60 * 1000
+        : null;
+    const excessTarget = Math.max(0, this.rejectedCount - this.rejectedMaxFiles);
+
+    try {
+      const dir = await opendir(this.rejectedDir);
+      let checked = 0;
+      for await (const entry of dir) {
+        if (!entry.name.endsWith('.spool')) continue;
+        checked++;
+        const fullPath = join(this.rejectedDir, entry.name);
+        let shouldDelete = false;
+
+        if (deleted < excessTarget) {
+          shouldDelete = true;
+        } else if (cutoffMs !== null) {
+          try {
+            const st = await statAsync(fullPath);
+            if (st.mtimeMs < cutoffMs) {
+              shouldDelete = true;
+            }
+          } catch {
+            // File disappeared concurrently
+          }
+        }
+
+        if (shouldDelete) {
+          try {
+            await unlinkAsync(fullPath);
+            deleted++;
+            this.rejectedCount = Math.max(0, this.rejectedCount - 1);
+          } catch {
+            // Ignore
+          }
+        }
+
+        if (deleted >= maxDeletes) {
+          seenMore = true;
+          break;
+        }
+        if (checked % 100 === 0) {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+      }
+
+      if (!seenMore && !this.rejectedCountCapped && deleted === 0 && excessTarget === 0) {
+        // Scan reached end cleanly
+      } else if (!seenMore) {
+        // We scanned the entire directory to EOF
+        this.rejectedCountCapped = false;
+        this.rejectedCount = Math.max(0, checked - deleted);
+      }
+
+      if (deleted > 0) {
+        console.log(
+          `[hookdash-spool] Pruned ${deleted} file(s) from spool/rejected (remaining: ${this.rejectedCount}${this.rejectedCountCapped ? '+' : ''})`,
+        );
+      }
+      return { deleted, more_remaining: seenMore };
+    } catch {
+      return { deleted, more_remaining: false };
+    } finally {
+      this.pruningRejected = false;
+    }
+  }
+
+  /**
+   * Manually clear rejected spool files in a bounded, non-blocking batch.
+   */
+  async clearRejected(maxDeletes = 5000): Promise<{ deleted: number; remaining: number; counts_approximate: boolean; more_remaining: boolean }> {
+    const startedWait = this.pruningRejected;
+    if (startedWait) {
+      return {
+        deleted: 0,
+        remaining: this.rejectedCount,
+        counts_approximate: this.rejectedCountCapped,
+        more_remaining: true,
+      };
+    }
+
+    this.pruningRejected = true;
+    let deleted = 0;
+    let seenMore = false;
+    let checked = 0;
+    try {
+      const dir = await opendir(this.rejectedDir);
+      for await (const entry of dir) {
+        if (!entry.name.endsWith('.spool')) continue;
+        checked++;
+        try {
+          await unlinkAsync(join(this.rejectedDir, entry.name));
+          deleted++;
+          this.rejectedCount = Math.max(0, this.rejectedCount - 1);
+        } catch {
+          // Ignore
+        }
+        if (deleted >= maxDeletes) {
+          seenMore = true;
+          break;
+        }
+        if (deleted % 100 === 0) {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+      }
+
+      if (!seenMore) {
+        this.rejectedCount = Math.max(0, checked - deleted);
+        this.rejectedCountCapped = false;
+      }
+
+      return {
+        deleted,
+        remaining: this.rejectedCount,
+        counts_approximate: this.rejectedCountCapped,
+        more_remaining: seenMore,
+      };
+    } finally {
+      this.pruningRejected = false;
     }
   }
 
@@ -487,6 +757,18 @@ export class WebhookSpool {
         ? Math.max(0, Date.now() - this.oldestPendingMtimeMs)
         : null;
 
+    const warningReasons: string[] = [];
+    if (this.pendingCount >= this.pendingWarnThreshold) {
+      warningReasons.push(
+        `Pending spool files (${this.pendingCount.toLocaleString()}${this.pendingCountCapped ? '+' : ''}) reached warning threshold (${this.pendingWarnThreshold.toLocaleString()}).`,
+      );
+    }
+    if (this.rejectedCount >= this.rejectedWarnThreshold) {
+      warningReasons.push(
+        `Rejected spool files (${this.rejectedCount.toLocaleString()}${this.rejectedCountCapped ? '+' : ''}) reached warning threshold (${this.rejectedWarnThreshold.toLocaleString()}).`,
+      );
+    }
+
     return {
       spool_dir: this.spoolDir,
       pending_files: this.pendingCount,
@@ -496,6 +778,13 @@ export class WebhookSpool {
       written_total: this.writtenTotal,
       drained_total: this.drainedTotal,
       rejected_total: this.rejectedTotal,
+      rejected_dropped_total: this.rejectedDroppedTotal,
+      pending_warn_threshold: this.pendingWarnThreshold,
+      rejected_warn_threshold: this.rejectedWarnThreshold,
+      rejected_max_files: this.rejectedMaxFiles,
+      counts_approximate: this.pendingCountCapped || this.rejectedCountCapped,
+      warning: warningReasons.length > 0,
+      warning_reasons: warningReasons,
       last_drain_at: this.lastDrainAt,
       last_drain_error: this.lastDrainError,
     };

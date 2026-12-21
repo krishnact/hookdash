@@ -35,6 +35,25 @@ export default async function ingestionRoutes(fastify: FastifyInstance): Promise
       }
 
       const { source: sourceName } = request.params;
+      const headers = normalizeHeaders(
+        request.headers as Record<string, string | string[] | undefined>,
+      );
+
+      // Self-loop guard: reject webhooks carrying outgoing Hookdash delivery headers
+      // unless explicitly opted in via ALLOW_WEBHOOK_LOOPS=true for chaining instances.
+      if (
+        process.env.ALLOW_WEBHOOK_LOOPS !== 'true' &&
+        (headers['x-hookdash-delivery-id'] || headers['x-hookdash-batch'] === 'true')
+      ) {
+        fastify.log.warn(
+          { source: sourceName, delivery_id: headers['x-hookdash-delivery-id'] ?? null },
+          `[hookdash] Blocked webhook forwarding loop on "/webhook/${sourceName}"`,
+        );
+        return reply.status(409).send({
+          error:
+            'Webhook forwarding loop detected: request already carries outgoing Hookdash delivery headers. Set ALLOW_WEBHOOK_LOOPS=true to allow chaining.',
+        });
+      }
 
       const rawBody = (request as FastifyRequest & { rawBody?: Buffer }).rawBody;
       if (!rawBody) {
@@ -42,10 +61,6 @@ export default async function ingestionRoutes(fastify: FastifyInstance): Promise
           error: 'Missing raw body. Ensure @fastify/raw-body is registered.',
         });
       }
-
-      const headers = normalizeHeaders(
-        request.headers as Record<string, string | string[] | undefined>,
-      );
 
       // Enforce named source auth tokens (when one or more tokens are linked to this source)
       const tokenCheck = await verifySourceAuthToken(fastify.db, sourceName, headers);
