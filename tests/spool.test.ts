@@ -73,7 +73,7 @@ describe('WebhookSpool (durable disk WAL)', () => {
     expect(spool.getStatus().rejected_files).toBe(1);
   });
 
-  it('caps rejected/ files on disk, triggers warning threshold, and supports clearRejected()', async () => {
+  it('moves over-cap rejected/ files to recycle-bin, keeps warning active, and requires emptyRecycleBin()', async () => {
     const spool = new WebhookSpool(
       tmpDir,
       async () => 'rejected',
@@ -95,14 +95,27 @@ describe('WebhookSpool (durable disk WAL)', () => {
 
     const status = spool.getStatus();
     expect(status.rejected_files).toBe(2);
-    expect(status.rejected_dropped_total).toBe(1);
+    expect(status.recycle_bin_files).toBe(1);
+    expect(status.recycle_bin_non_empty).toBe(true);
+    expect(status.moved_to_recycle_bin_total).toBe(1);
     expect(status.warning).toBe(true);
-    expect(status.warning_reasons.some((r) => r.includes('Rejected spool files'))).toBe(true);
+    expect(status.warning_reasons.some((r) => r.includes('Recycle bin'))).toBe(true);
 
-    const cleared = await spool.clearRejected();
-    expect(cleared.deleted).toBe(2);
-    expect(cleared.remaining).toBe(0);
+    // Moving rejected -> recycle-bin preserves payloads and keeps warning active
+    const moved = await spool.clearRejected();
+    expect(moved.moved).toBe(2);
+    expect(moved.remaining).toBe(0);
+    expect(moved.recycle_bin_files).toBe(3);
     expect(spool.getStatus().rejected_files).toBe(0);
+    expect(spool.getStatus().recycle_bin_files).toBe(3);
+    expect(spool.getStatus().warning).toBe(true);
+
+    // Explicit emptyRecycleBin() permanently deletes and clears the warning
+    const emptied = await spool.emptyRecycleBin();
+    expect(emptied.deleted).toBe(3);
+    expect(emptied.remaining).toBe(0);
+    expect(spool.getStatus().recycle_bin_files).toBe(0);
+    expect(spool.getStatus().recycle_bin_non_empty).toBe(false);
     expect(spool.getStatus().warning).toBe(false);
   });
 
@@ -123,13 +136,14 @@ describe('WebhookSpool (durable disk WAL)', () => {
 
     // Pass maxChecks=3 on 6 fresh files -> stops early instead of scanning all 6
     const pruned = await spool.pruneRejectedOnce(10, 3);
-    expect(pruned.deleted).toBe(0);
+    expect(pruned.moved).toBe(0);
     expect(pruned.more_remaining).toBe(true);
 
-    // clearRejected() runs immediately and clears all 6
-    const cleared = await spool.clearRejected();
-    expect(cleared.busy).toBeUndefined();
-    expect(cleared.deleted).toBe(6);
-    expect(cleared.remaining).toBe(0);
+    // clearRejected() runs immediately and moves all 6 into recycle-bin
+    const moved = await spool.clearRejected();
+    expect(moved.busy).toBeUndefined();
+    expect(moved.moved).toBe(6);
+    expect(moved.remaining).toBe(0);
+    expect(moved.recycle_bin_files).toBe(6);
   });
 });

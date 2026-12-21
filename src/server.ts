@@ -126,6 +126,10 @@ export async function createServer(config: HookdashConfig) {
       redisConnected: rateLimiter.getStatus().redis_connected,
       spoolPendingFiles: spoolStatus.pending_files,
       spoolRejectedFiles: spoolStatus.rejected_files,
+      spoolRecycleBinFiles: spoolStatus.recycle_bin_files,
+      spoolMovedToRecycleBinTotal: spoolStatus.moved_to_recycle_bin_total,
+      spoolWarning: spoolStatus.warning,
+      spoolCountsApproximate: spoolStatus.counts_approximate,
     });
     return reply.header('Content-Type', 'text/plain; version=0.0.4; charset=utf-8').send(body);
   });

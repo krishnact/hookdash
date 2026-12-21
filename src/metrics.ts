@@ -11,6 +11,7 @@ const deliveriesRateLimited = new Map<string, number>();
 const durationBucketCounts = new Array<number>(DURATION_BUCKETS.length + 1).fill(0);
 let durationSum = 0;
 let durationCount = 0;
+let spoolMovedToRecycleBinTotal = 0;
 
 function incMap(map: Map<string, number>, key: string): void {
   map.set(key, (map.get(key) ?? 0) + 1);
@@ -47,6 +48,9 @@ export const metrics = {
   recordDeliveryRateLimited(endpointId: string): void {
     incMap(deliveriesRateLimited, endpointId);
   },
+  recordSpoolMovedToRecycleBin(): void {
+    spoolMovedToRecycleBinTotal++;
+  },
 };
 
 export interface MetricsSnapshotContext {
@@ -56,6 +60,10 @@ export interface MetricsSnapshotContext {
   redisConnected: boolean;
   spoolPendingFiles?: number;
   spoolRejectedFiles?: number;
+  spoolRecycleBinFiles?: number;
+  spoolMovedToRecycleBinTotal?: number;
+  spoolWarning?: boolean;
+  spoolCountsApproximate?: boolean;
 }
 
 export async function renderPrometheusMetrics(ctx: MetricsSnapshotContext): Promise<string> {
@@ -159,6 +167,28 @@ export async function renderPrometheusMetrics(ctx: MetricsSnapshotContext): Prom
     lines.push('# HELP hookdash_spool_rejected_files Number of rejected webhook files preserved in spool/rejected.');
     lines.push('# TYPE hookdash_spool_rejected_files gauge');
     lines.push(`hookdash_spool_rejected_files ${ctx.spoolRejectedFiles}`);
+  }
+  if (ctx.spoolRecycleBinFiles !== undefined) {
+    lines.push('# HELP hookdash_spool_recycle_bin_files Number of preserved webhook files waiting in spool/recycle-bin (alert when > 0).');
+    lines.push('# TYPE hookdash_spool_recycle_bin_files gauge');
+    lines.push(`hookdash_spool_recycle_bin_files ${ctx.spoolRecycleBinFiles}`);
+
+    lines.push('# HELP hookdash_spool_recycle_bin_non_empty Whether spool/recycle-bin contains files awaiting review or cleanup (1=yes, 0=no).');
+    lines.push('# TYPE hookdash_spool_recycle_bin_non_empty gauge');
+    lines.push(`hookdash_spool_recycle_bin_non_empty ${ctx.spoolRecycleBinFiles > 0 ? 1 : 0}`);
+  }
+  lines.push('# HELP hookdash_spool_moved_to_recycle_bin_total Total webhook files moved to spool/recycle-bin in this process session.');
+  lines.push('# TYPE hookdash_spool_moved_to_recycle_bin_total counter');
+  lines.push(`hookdash_spool_moved_to_recycle_bin_total ${ctx.spoolMovedToRecycleBinTotal ?? spoolMovedToRecycleBinTotal}`);
+  if (ctx.spoolWarning !== undefined) {
+    lines.push('# HELP hookdash_spool_warning Whether any disk spool warning is active (threshold exceeded or recycle bin non-empty) (1=yes, 0=no).');
+    lines.push('# TYPE hookdash_spool_warning gauge');
+    lines.push(`hookdash_spool_warning ${ctx.spoolWarning ? 1 : 0}`);
+  }
+  if (ctx.spoolCountsApproximate !== undefined) {
+    lines.push('# HELP hookdash_spool_counts_approximate Whether spool file counts hit the bounded scan cap (1=approximate, 0=exact).');
+    lines.push('# TYPE hookdash_spool_counts_approximate gauge');
+    lines.push(`hookdash_spool_counts_approximate ${ctx.spoolCountsApproximate ? 1 : 0}`);
   }
 
   lines.push('# HELP hookdash_process_uptime_seconds Process uptime in seconds.');

@@ -112,7 +112,7 @@ export function Diagnostics({ onSystemStatusChange }: DiagnosticsProps = {}) {
   };
 
   const handleClearRejected = async () => {
-    if (!window.confirm('Delete rejected spool files from disk (up to 5,000 per batch)?')) {
+    if (!window.confirm('Move rejected spool files into spool/recycle-bin (up to 5,000 per batch)? Payloads are preserved on disk and never deleted.')) {
       return;
     }
     try {
@@ -123,16 +123,47 @@ export function Diagnostics({ onSystemStatusChange }: DiagnosticsProps = {}) {
       if (res.busy) {
         setFeedback({
           type: 'error',
-          message: 'Background spool cleanup is currently running. Wait a moment and try again, or delete directly on the host with: find ./data/spool/rejected -name \'*.spool\' -delete',
+          message: 'Background spool task is currently running. Wait a moment and try again.',
         });
       } else {
         setFeedback({
           type: 'success',
-          message: `Deleted ${Number(res.deleted ?? 0).toLocaleString()} rejected spool file(s). Remaining: ${Number(res.remaining ?? 0).toLocaleString()}${res.counts_approximate ? '+' : ''}${res.more_remaining ? ' — click again to delete more (for millions of files, host CLI cleanup is fastest).' : '.'}`,
+          message: `Moved ${Number(res.moved ?? 0).toLocaleString()} rejected spool file(s) to spool/recycle-bin. Remaining rejected: ${Number(res.remaining ?? 0).toLocaleString()}${res.counts_approximate ? '+' : ''} · Recycle bin: ${Number(res.recycle_bin_files ?? 0).toLocaleString()}${res.counts_approximate ? '+' : ''}${res.more_remaining ? ' — click again to move more.' : '.'}`,
         });
       }
     } catch (err: any) {
-      setFeedback({ type: 'error', message: err.message || 'Failed to clear rejected spool files.' });
+      setFeedback({ type: 'error', message: err.message || 'Failed to move rejected spool files to recycle bin.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleEmptyRecycleBin = async () => {
+    if (
+      !window.confirm(
+        'PERMANENTLY DELETE up to 5,000 webhook payload files from spool/recycle-bin?\n\nThese files may contain real payloads. Make sure you have inspected or backed them up first.',
+      )
+    ) {
+      return;
+    }
+    try {
+      setBusy(true);
+      setFeedback(null);
+      const res = await api.emptyRecycleBin();
+      await load();
+      if (res.busy) {
+        setFeedback({
+          type: 'error',
+          message: 'Recycle bin cleanup is already running. Please wait a moment and try again.',
+        });
+      } else {
+        setFeedback({
+          type: 'success',
+          message: `Permanently deleted ${Number(res.deleted ?? 0).toLocaleString()} file(s) from spool/recycle-bin. Remaining: ${Number(res.remaining ?? 0).toLocaleString()}${res.counts_approximate ? '+' : ''}${res.more_remaining ? ' — click again to delete more (for millions of files, host CLI deletion is fastest).' : '.'}`,
+        });
+      }
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err.message || 'Failed to empty recycle bin.' });
     } finally {
       setBusy(false);
     }
@@ -645,7 +676,9 @@ export function Diagnostics({ onSystemStatusChange }: DiagnosticsProps = {}) {
               <span className={`badge ${data.spool.warning ? 'badge-pending' : data.spool.pending_files > 0 ? 'badge-pending' : 'badge-success'}`}>
                 <span className="badge-dot" />
                 {data.spool.warning
-                  ? 'Spool threshold reached'
+                  ? data.spool.recycle_bin_non_empty
+                    ? 'Recycle bin non-empty'
+                    : 'Spool threshold reached'
                   : data.spool.pending_files > 0
                     ? `${data.spool.pending_files.toLocaleString()}${data.spool.counts_approximate ? '+' : ''} waiting for DB`
                     : 'Synced'}
@@ -657,7 +690,18 @@ export function Diagnostics({ onSystemStatusChange }: DiagnosticsProps = {}) {
                   onClick={handleClearRejected}
                   disabled={busy}
                 >
-                  Clear Rejected
+                  Move Rejected to Recycle Bin
+                </button>
+              )}
+              {(data.spool.recycle_bin_files ?? 0) > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  style={{ borderColor: 'var(--error-border)', color: '#fca5a5' }}
+                  onClick={handleEmptyRecycleBin}
+                  disabled={busy}
+                >
+                  Empty Recycle Bin
                 </button>
               )}
             </div>
@@ -679,7 +723,7 @@ export function Diagnostics({ onSystemStatusChange }: DiagnosticsProps = {}) {
             <div className="kpi-grid-4">
               <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
                 <div className="field-hint">Pending on Disk</div>
-                <div className="mono" style={{ fontSize: '18px', fontWeight: 600, marginTop: '2px', color: data.spool.pending_files >= (data.spool.pending_warn_threshold ?? 1000) ? '#fbbf24' : data.spool.pending_files > 0 ? '#fbbf24' : 'var(--text-primary)' }}>
+                <div className="mono" style={{ fontSize: '18px', fontWeight: 600, marginTop: '2px', color: data.spool.pending_files > 0 ? '#fbbf24' : 'var(--text-primary)' }}>
                   {data.spool.pending_files.toLocaleString()}{data.spool.counts_approximate ? '+' : ''}
                 </div>
                 <div className="field-hint">
@@ -688,18 +732,11 @@ export function Diagnostics({ onSystemStatusChange }: DiagnosticsProps = {}) {
                 </div>
               </div>
               <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
-                <div className="field-hint">Spooled (Session)</div>
-                <div className="mono" style={{ fontSize: '18px', fontWeight: 600, marginTop: '2px' }}>
-                  {data.spool.written_total.toLocaleString()}
-                </div>
-                <div className="field-hint">fsync + SHA-256 verified</div>
-              </div>
-              <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
                 <div className="field-hint">Drained to PG</div>
                 <div className="mono" style={{ fontSize: '18px', fontWeight: 600, marginTop: '2px', color: '#34d399' }}>
                   {data.spool.drained_total.toLocaleString()}
                 </div>
-                <div className="field-hint">{formatAge(data.spool.last_drain_at)}</div>
+                <div className="field-hint">{data.spool.written_total.toLocaleString()} spooled · {formatAge(data.spool.last_drain_at)}</div>
               </div>
               <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
                 <div className="field-hint">Rejected</div>
@@ -707,8 +744,21 @@ export function Diagnostics({ onSystemStatusChange }: DiagnosticsProps = {}) {
                   {data.spool.rejected_files.toLocaleString()}{data.spool.counts_approximate ? '+' : ''}
                 </div>
                 <div className="field-hint">
-                  Cap {Number(data.spool.rejected_max_files ?? 10000).toLocaleString()}
-                  {(data.spool.rejected_dropped_total ?? 0) > 0 ? ` · ${Number(data.spool.rejected_dropped_total).toLocaleString()} dropped` : ''}
+                  Cap {Number(data.spool.rejected_max_files ?? 10000).toLocaleString()} · overflow goes to recycle bin
+                </div>
+              </div>
+              <div style={{ background: 'var(--surface-2)', border: `1px solid ${data.spool.recycle_bin_files > 0 ? 'var(--warning-border)' : 'var(--border-color)'}`, borderRadius: '8px', padding: '10px 12px' }}>
+                <div className="field-hint">Recycle Bin</div>
+                <div className="mono" style={{ fontSize: '18px', fontWeight: 600, marginTop: '2px', color: data.spool.recycle_bin_files > 0 ? '#fbbf24' : 'var(--text-primary)' }}>
+                  {Number(data.spool.recycle_bin_files ?? 0).toLocaleString()}{data.spool.counts_approximate ? '+' : ''}
+                </div>
+                <div className="field-hint">
+                  {data.spool.recycle_bin_files > 0
+                    ? `Preserved in spool/recycle-bin`
+                    : 'Empty (no payloads awaiting review)'}
+                  {(data.spool.moved_to_recycle_bin_total ?? 0) > 0
+                    ? ` · ${Number(data.spool.moved_to_recycle_bin_total).toLocaleString()} moved`
+                    : ''}
                 </div>
               </div>
             </div>

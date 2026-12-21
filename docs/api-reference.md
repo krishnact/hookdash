@@ -26,7 +26,8 @@ Accepted token headers: `Authorization: Bearer <token>`, `X-API-Key: <token>`, o
 | `GET` | `/api/system/status` | Basic | System mode (`up` / `draining` / `shutting_down`), dependency checks, spool & queue counts (always `200`) |
 | `POST` | `/api/system/drain` | Basic | Mark instance down (`{ "reason": "maintenance" }`); health & ingestion immediately return `503` |
 | `POST` | `/api/system/resume` | Basic | Resume accepting traffic (`409` if shutting down) |
-| `POST` | `/api/system/spool/clear-rejected` | Basic | Delete rejected spool files from disk in a bounded non-blocking batch (up to 5,000 per call) |
+| `POST` | `/api/system/spool/clear-rejected` | Basic | Move rejected spool files into `spool/recycle-bin` in a bounded non-blocking batch (up to 5,000 per call; preserves payloads) |
+| `POST` | `/api/system/spool/empty-recycle-bin` | Basic | Permanently delete files from `spool/recycle-bin` (requires `{ "confirm": true }`, up to 5,000 per call) |
 
 ---
 

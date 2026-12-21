@@ -215,6 +215,11 @@ export const api = {
     }),
   resumeSystem: () => request('/api/system/resume', { method: 'POST' }),
   clearRejectedSpool: () => request('/api/system/spool/clear-rejected', { method: 'POST' }),
+  emptyRecycleBin: () =>
+    request('/api/system/spool/empty-recycle-bin', {
+      method: 'POST',
+      body: JSON.stringify({ confirm: true }),
+    }),
 
   // Stats & Health
   getStats: () => request('/api/stats'),

@@ -12,7 +12,7 @@ import {
   unlinkSync,
   writeSync,
 } from 'node:fs';
-import { opendir, stat as statAsync, unlink as unlinkAsync } from 'node:fs/promises';
+import { opendir, rename as renameAsync, stat as statAsync, unlink as unlinkAsync } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { nanoid } from 'nanoid';
 import { getPool, withTransaction } from '../db/connection.js';
@@ -36,14 +36,17 @@ export interface SpoolEnvelope {
 
 export interface SpoolStatus {
   spool_dir: string;
+  recycle_bin_dir: string;
   pending_files: number;
   rejected_files: number;
+  recycle_bin_files: number;
+  recycle_bin_non_empty: boolean;
   oldest_pending_age_ms: number | null;
   draining: boolean;
   written_total: number;
   drained_total: number;
   rejected_total: number;
-  rejected_dropped_total: number;
+  moved_to_recycle_bin_total: number;
   pending_warn_threshold: number;
   rejected_warn_threshold: number;
   rejected_max_files: number;
@@ -88,6 +91,7 @@ export class WebhookSpool {
   readonly spoolDir: string;
   readonly pendingDir: string;
   readonly rejectedDir: string;
+  readonly recycleBinDir: string;
   readonly tmpDir: string;
 
   private seq = 0;
@@ -109,16 +113,19 @@ export class WebhookSpool {
   private writtenTotal = 0;
   private drainedTotal = 0;
   private rejectedTotal = 0;
-  private rejectedDroppedTotal = 0;
+  private movedToRecycleBinTotal = 0;
   private pendingCount = 0;
   private rejectedCount = 0;
+  private recycleBinCount = 0;
   private pendingCountCapped = false;
   private rejectedCountCapped = false;
+  private recycleBinCountCapped = false;
   private oldestPendingMtimeMs: number | null = null;
   private countingDirs = false;
   private pruningRejected = false;
+  private emptyingRecycleBin = false;
   private cancelPrune = false;
-  private lastDropWarnAt = 0;
+  private lastRecycleWarnAt = 0;
   private lastDrainAt: string | null = null;
   private lastDrainError: string | null = null;
 
@@ -128,6 +135,7 @@ export class WebhookSpool {
     this.spoolDir = resolve(spoolDir || process.env.SPOOL_DIR || './data/spool');
     this.pendingDir = join(this.spoolDir, 'pending');
     this.rejectedDir = join(this.spoolDir, 'rejected');
+    this.recycleBinDir = join(this.spoolDir, 'recycle-bin');
     this.tmpDir = join(this.spoolDir, '.tmp');
 
     this.pendingWarnThreshold =
@@ -145,6 +153,7 @@ export class WebhookSpool {
 
     mkdirSync(this.pendingDir, { recursive: true });
     mkdirSync(this.rejectedDir, { recursive: true });
+    mkdirSync(this.recycleBinDir, { recursive: true });
     mkdirSync(this.tmpDir, { recursive: true });
 
     // Clean any incomplete temp files left behind by a hard crash
@@ -277,15 +286,18 @@ export class WebhookSpool {
         return { count, capped: false };
       };
 
-      const [pendingScan, rejectedScan] = await Promise.all([
+      const [pendingScan, rejectedScan, recycleScan] = await Promise.all([
         scanDir(this.pendingDir),
         scanDir(this.rejectedDir),
+        scanDir(this.recycleBinDir),
       ]);
 
       this.pendingCount = Math.max(this.pendingCount, pendingScan.count);
       this.pendingCountCapped = pendingScan.capped;
       this.rejectedCount = Math.max(this.rejectedCount, rejectedScan.count);
       this.rejectedCountCapped = rejectedScan.capped;
+      this.recycleBinCount = Math.max(this.recycleBinCount, recycleScan.count);
+      this.recycleBinCountCapped = recycleScan.capped;
     } catch {
       // Ignore if directories are unavailable
     } finally {
@@ -461,22 +473,28 @@ export class WebhookSpool {
     }
   }
 
-  private moveToRejected(fullPath: string, filename: string): void {
-    // Hard cap prevents floods from accumulating millions of files on disk
-    if (this.rejectedMaxFiles === 0 || this.rejectedCount >= this.rejectedMaxFiles) {
-      try {
-        unlinkSync(fullPath);
-      } catch {
-        // Ignore
-      }
-      this.rejectedDroppedTotal++;
+  private moveFileToRecycleBinSync(srcPath: string, filename: string): void {
+    try {
+      renameSync(srcPath, join(this.recycleBinDir, filename));
+      this.recycleBinCount++;
+      this.movedToRecycleBinTotal++;
+      metrics.recordSpoolMovedToRecycleBin();
       const now = Date.now();
-      if (now - this.lastDropWarnAt > 60_000) {
-        this.lastDropWarnAt = now;
+      if (now - this.lastRecycleWarnAt > 60_000) {
+        this.lastRecycleWarnAt = now;
         console.warn(
-          `[hookdash-spool] rejected/ cap reached (${this.rejectedMaxFiles} files); dropping rejected events directly instead of storing them (dropped_total=${this.rejectedDroppedTotal}).`,
+          `[hookdash-spool] Moved rejected event to spool/recycle-bin (cap=${this.rejectedMaxFiles}, moved_total=${this.movedToRecycleBinTotal}). Review or empty recycle-bin to clear warnings.`,
         );
       }
+    } catch (err) {
+      console.error(`[hookdash-spool] Failed to move ${filename} to recycle-bin:`, (err as Error).message);
+    }
+  }
+
+  private moveToRejected(fullPath: string, filename: string): void {
+    // Hard cap moves excess rejected files to recycle-bin/ instead of deleting real payloads
+    if (this.rejectedMaxFiles === 0 || this.rejectedCount >= this.rejectedMaxFiles) {
+      this.moveFileToRecycleBinSync(fullPath, filename);
       return;
     }
 
@@ -485,34 +503,30 @@ export class WebhookSpool {
       renameSync(fullPath, join(this.rejectedDir, filename));
     } catch {
       this.rejectedCount = Math.max(0, this.rejectedCount - 1);
-      try {
-        unlinkSync(fullPath);
-      } catch {
-        // Ignore
-      }
+      this.moveFileToRecycleBinSync(fullPath, filename);
     }
   }
 
   /**
-   * Asynchronously delete expired or over-cap files from `rejected/` in small chunks
-   * yielding to the event loop so it never blocks ingestion or API requests.
-   * Bounded by both `maxDeletes` and `maxChecks` so millions of fresh files never
+   * Asynchronously move expired or over-cap files from `rejected/` into `recycle-bin/`
+   * in small chunks yielding to the event loop — never deletes real payloads automatically.
+   * Bounded by both `maxMoves` and `maxChecks` so millions of fresh files never
    * monopolize `pruningRejected` for minutes calling `statAsync`.
    */
   async pruneRejectedOnce(
-    maxDeletes = 1000,
-    maxChecks = Math.max(maxDeletes * 5, 5000),
-  ): Promise<{ deleted: number; more_remaining: boolean }> {
+    maxMoves = 1000,
+    maxChecks = Math.max(maxMoves * 5, 5000),
+  ): Promise<{ moved: number; more_remaining: boolean }> {
     if (this.pruningRejected) {
-      return { deleted: 0, more_remaining: false };
+      return { moved: 0, more_remaining: false };
     }
     if (this.rejectedRetentionDays === 0 && this.rejectedCount <= this.rejectedMaxFiles) {
-      return { deleted: 0, more_remaining: false };
+      return { moved: 0, more_remaining: false };
     }
 
     this.pruningRejected = true;
     this.cancelPrune = false;
-    let deleted = 0;
+    let moved = 0;
     let checked = 0;
     let stoppedEarly = false;
     const cutoffMs =
@@ -531,25 +545,28 @@ export class WebhookSpool {
         if (!entry.name.endsWith('.spool')) continue;
         checked++;
         const fullPath = join(this.rejectedDir, entry.name);
-        let shouldDelete = false;
+        let shouldMove = false;
 
-        if (deleted < excessTarget) {
-          shouldDelete = true;
+        if (moved < excessTarget) {
+          shouldMove = true;
         } else if (cutoffMs !== null) {
           try {
             const st = await statAsync(fullPath);
             if (st.mtimeMs < cutoffMs) {
-              shouldDelete = true;
+              shouldMove = true;
             }
           } catch {
             // File disappeared concurrently
           }
         }
 
-        if (shouldDelete) {
+        if (shouldMove) {
           try {
-            await unlinkAsync(fullPath);
-            deleted++;
+            await renameAsync(fullPath, join(this.recycleBinDir, entry.name));
+            moved++;
+            this.recycleBinCount++;
+            this.movedToRecycleBinTotal++;
+            metrics.recordSpoolMovedToRecycleBin();
             if (!this.rejectedCountCapped) {
               this.rejectedCount = Math.max(0, this.rejectedCount - 1);
             }
@@ -558,7 +575,7 @@ export class WebhookSpool {
           }
         }
 
-        if (deleted >= maxDeletes || checked >= maxChecks) {
+        if (moved >= maxMoves || checked >= maxChecks) {
           stoppedEarly = true;
           break;
         }
@@ -570,29 +587,31 @@ export class WebhookSpool {
       if (!stoppedEarly) {
         // Reached EOF cleanly: reconcile exact count
         this.rejectedCountCapped = false;
-        this.rejectedCount = Math.max(0, checked - deleted);
+        this.rejectedCount = Math.max(0, checked - moved);
       }
 
-      if (deleted > 0) {
-        console.log(
-          `[hookdash-spool] Pruned ${deleted} file(s) from spool/rejected (remaining: ${this.rejectedCount}${this.rejectedCountCapped ? '+' : ''})`,
+      if (moved > 0) {
+        console.warn(
+          `[hookdash-spool] Moved ${moved} file(s) from spool/rejected to spool/recycle-bin (recycle_bin: ${this.recycleBinCount}${this.recycleBinCountCapped ? '+' : ''})`,
         );
       }
-      return { deleted, more_remaining: stoppedEarly };
+      return { moved, more_remaining: stoppedEarly };
     } catch {
-      return { deleted, more_remaining: false };
+      return { moved, more_remaining: false };
     } finally {
       this.pruningRejected = false;
     }
   }
 
   /**
-   * Manually clear rejected spool files in a bounded, non-blocking batch.
+   * Manually move rejected spool files to `recycle-bin/` in a bounded, non-blocking batch.
+   * Preserves payloads on disk for inspection/recovery — never deletes them.
    * Preempts any active background prune pass so manual clicks are never stuck returning 0.
    */
-  async clearRejected(maxDeletes = 5000): Promise<{
-    deleted: number;
+  async clearRejected(maxMoves = 5000): Promise<{
+    moved: number;
     remaining: number;
+    recycle_bin_files: number;
     counts_approximate: boolean;
     more_remaining: boolean;
     busy?: boolean;
@@ -605,9 +624,10 @@ export class WebhookSpool {
       }
       if (this.pruningRejected) {
         return {
-          deleted: 0,
+          moved: 0,
           remaining: this.rejectedCount,
-          counts_approximate: this.rejectedCountCapped,
+          recycle_bin_files: this.recycleBinCount,
+          counts_approximate: this.rejectedCountCapped || this.recycleBinCountCapped,
           more_remaining: true,
           busy: true,
         };
@@ -616,7 +636,7 @@ export class WebhookSpool {
 
     this.pruningRejected = true;
     this.cancelPrune = false;
-    let deleted = 0;
+    let moved = 0;
     let seenMore = false;
     let checked = 0;
     try {
@@ -625,10 +645,81 @@ export class WebhookSpool {
         if (!entry.name.endsWith('.spool')) continue;
         checked++;
         try {
-          await unlinkAsync(join(this.rejectedDir, entry.name));
-          deleted++;
+          await renameAsync(
+            join(this.rejectedDir, entry.name),
+            join(this.recycleBinDir, entry.name),
+          );
+          moved++;
+          this.recycleBinCount++;
+          this.movedToRecycleBinTotal++;
+          metrics.recordSpoolMovedToRecycleBin();
           if (!this.rejectedCountCapped) {
             this.rejectedCount = Math.max(0, this.rejectedCount - 1);
+          }
+        } catch {
+          // Ignore
+        }
+        if (moved >= maxMoves) {
+          seenMore = true;
+          break;
+        }
+        if (moved % 100 === 0) {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+      }
+
+      if (!seenMore) {
+        this.rejectedCount = Math.max(0, checked - moved);
+        this.rejectedCountCapped = false;
+      }
+
+      return {
+        moved,
+        remaining: this.rejectedCount,
+        recycle_bin_files: this.recycleBinCount,
+        counts_approximate: this.rejectedCountCapped || this.recycleBinCountCapped,
+        more_remaining: seenMore,
+      };
+    } finally {
+      this.pruningRejected = false;
+    }
+  }
+
+  /**
+   * Explicitly and permanently delete files from `recycle-bin/` in a bounded batch.
+   * Only invoked when an operator explicitly confirms permanent deletion.
+   */
+  async emptyRecycleBin(maxDeletes = 5000): Promise<{
+    deleted: number;
+    remaining: number;
+    counts_approximate: boolean;
+    more_remaining: boolean;
+    busy?: boolean;
+  }> {
+    if (this.emptyingRecycleBin) {
+      return {
+        deleted: 0,
+        remaining: this.recycleBinCount,
+        counts_approximate: this.recycleBinCountCapped,
+        more_remaining: true,
+        busy: true,
+      };
+    }
+
+    this.emptyingRecycleBin = true;
+    let deleted = 0;
+    let seenMore = false;
+    let checked = 0;
+    try {
+      const dir = await opendir(this.recycleBinDir);
+      for await (const entry of dir) {
+        if (!entry.name.endsWith('.spool')) continue;
+        checked++;
+        try {
+          await unlinkAsync(join(this.recycleBinDir, entry.name));
+          deleted++;
+          if (!this.recycleBinCountCapped) {
+            this.recycleBinCount = Math.max(0, this.recycleBinCount - 1);
           }
         } catch {
           // Ignore
@@ -643,18 +734,18 @@ export class WebhookSpool {
       }
 
       if (!seenMore) {
-        this.rejectedCount = Math.max(0, checked - deleted);
-        this.rejectedCountCapped = false;
+        this.recycleBinCount = Math.max(0, checked - deleted);
+        this.recycleBinCountCapped = false;
       }
 
       return {
         deleted,
-        remaining: this.rejectedCount,
-        counts_approximate: this.rejectedCountCapped,
+        remaining: this.recycleBinCount,
+        counts_approximate: this.recycleBinCountCapped,
         more_remaining: seenMore,
       };
     } finally {
-      this.pruningRejected = false;
+      this.emptyingRecycleBin = false;
     }
   }
 
@@ -796,21 +887,30 @@ export class WebhookSpool {
         `Rejected spool files (${this.rejectedCount.toLocaleString()}${this.rejectedCountCapped ? '+' : ''}) reached warning threshold (${this.rejectedWarnThreshold.toLocaleString()}).`,
       );
     }
+    if (this.recycleBinCount > 0) {
+      warningReasons.push(
+        `Recycle bin contains ${this.recycleBinCount.toLocaleString()}${this.recycleBinCountCapped ? '+' : ''} preserved payload file(s) in spool/recycle-bin awaiting review or cleanup.`,
+      );
+    }
 
     return {
       spool_dir: this.spoolDir,
+      recycle_bin_dir: this.recycleBinDir,
       pending_files: this.pendingCount,
       rejected_files: this.rejectedCount,
+      recycle_bin_files: this.recycleBinCount,
+      recycle_bin_non_empty: this.recycleBinCount > 0,
       oldest_pending_age_ms: oldestAgeMs,
       draining: this.isDraining,
       written_total: this.writtenTotal,
       drained_total: this.drainedTotal,
       rejected_total: this.rejectedTotal,
-      rejected_dropped_total: this.rejectedDroppedTotal,
+      moved_to_recycle_bin_total: this.movedToRecycleBinTotal,
       pending_warn_threshold: this.pendingWarnThreshold,
       rejected_warn_threshold: this.rejectedWarnThreshold,
       rejected_max_files: this.rejectedMaxFiles,
-      counts_approximate: this.pendingCountCapped || this.rejectedCountCapped,
+      counts_approximate:
+        this.pendingCountCapped || this.rejectedCountCapped || this.recycleBinCountCapped,
       warning: warningReasons.length > 0,
       warning_reasons: warningReasons,
       last_drain_at: this.lastDrainAt,

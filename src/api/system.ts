@@ -28,10 +28,12 @@ export interface ReadinessCheckResult {
         ok: boolean;
         pending_files: number;
         rejected_files: number;
+        recycle_bin_files: number;
+        recycle_bin_non_empty: boolean;
+        moved_to_recycle_bin_total: number;
         pending_warn_threshold: number;
         rejected_warn_threshold: number;
         rejected_max_files: number;
-        rejected_dropped_total: number;
         counts_approximate: boolean;
         warning: boolean;
         warning_reasons: string[];
@@ -109,10 +111,12 @@ export async function evaluateReadiness(fastify: FastifyInstance): Promise<Readi
           ok: true,
           pending_files: spoolStatus?.pending_files ?? 0,
           rejected_files: spoolStatus?.rejected_files ?? 0,
+          recycle_bin_files: spoolStatus?.recycle_bin_files ?? 0,
+          recycle_bin_non_empty: spoolStatus?.recycle_bin_non_empty ?? false,
+          moved_to_recycle_bin_total: spoolStatus?.moved_to_recycle_bin_total ?? 0,
           pending_warn_threshold: spoolStatus?.pending_warn_threshold ?? 1000,
           rejected_warn_threshold: spoolStatus?.rejected_warn_threshold ?? 1000,
           rejected_max_files: spoolStatus?.rejected_max_files ?? 10000,
-          rejected_dropped_total: spoolStatus?.rejected_dropped_total ?? 0,
           counts_approximate: spoolStatus?.counts_approximate ?? false,
           warning: spoolStatus?.warning ?? false,
           warning_reasons: spoolStatus?.warning_reasons ?? [],
@@ -192,6 +196,20 @@ export const systemRoutes: FastifyPluginAsync = async (fastify) => {
 
   fastify.post('/spool/clear-rejected', async () => {
     const res = await fastify.webhookSpool.clearRejected(5000);
+    return {
+      success: true,
+      ...res,
+    };
+  });
+
+  fastify.post('/spool/empty-recycle-bin', async (request, reply) => {
+    const body = (request.body ?? {}) as { confirm?: boolean };
+    if (body.confirm !== true) {
+      return reply.status(400).send({
+        error: 'Permanent deletion requires { "confirm": true } in the request body.',
+      });
+    }
+    const res = await fastify.webhookSpool.emptyRecycleBin(5000);
     return {
       success: true,
       ...res,

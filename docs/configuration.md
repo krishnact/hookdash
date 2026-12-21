@@ -106,11 +106,11 @@ sources:
 | `POSTGRES_DB` | `hookdash` | PostgreSQL container database name (`docker-compose.yml`). |
 | `REDIS_URL` | *(unset)* | Optional Redis URL (e.g. `redis://redis:6379` or `rediss://...`). |
 | `DATA_DIR` | `./data` | Base local folder for `postgres/`, `redis/`, and `spool/` bind mounts. |
-| `SPOOL_DIR` | `./data/spool` (`/app/spool` in Compose) | Directory for durable write-ahead disk spool (`pending/`, `rejected/`, `.tmp/`). |
+| `SPOOL_DIR` | `./data/spool` (`/app/spool` in Compose) | Directory for durable write-ahead disk spool (`pending/`, `rejected/`, `recycle-bin/`, `.tmp/`). |
 | `SPOOL_PENDING_WARN_THRESHOLD` | `1000` | Minimum `1`. Shows a dashboard warning banner when pending spool files on disk reach this count. |
 | `SPOOL_REJECTED_WARN_THRESHOLD` | `1000` | Minimum `1`. Shows a dashboard warning banner when rejected spool files on disk reach this count. |
-| `SPOOL_REJECTED_MAX_FILES` | `10000` | Minimum `0`. Hard cap on files retained in `SPOOL_DIR/rejected/`. Once reached, new rejected events are unlinked immediately instead of written to disk (`0` = never retain rejected files). |
-| `SPOOL_REJECTED_RETENTION_DAYS` | `7` | Minimum `0`. Auto-prune rejected spool files older than this many days via background hourly cleanup (`0` = disable age-based pruning). |
+| `SPOOL_REJECTED_MAX_FILES` | `10000` | Minimum `0`. Soft cap on files retained in `SPOOL_DIR/rejected/`. Once reached, additional rejected events are moved to `SPOOL_DIR/recycle-bin/` (never silently deleted; `0` = move straight to recycle bin). |
+| `SPOOL_REJECTED_RETENTION_DAYS` | `7` | Minimum `0`. Hourly background job moves rejected files older than this many days into `SPOOL_DIR/recycle-bin/` (`0` = disable age-based archiving). |
 | `ALLOW_WEBHOOK_LOOPS` | *(unset / `false`)* | Set to `true` to disable the `409 Conflict` self-loop guard on `POST /webhook/:source` (only needed when intentionally chaining Hookdash instances). |
 | `WORKER_REPLICAS` | `2` | Default replica count for the `worker` service in `docker-compose.yml`. |
 | `WORKER_HEALTH_PORT` | `0` (`9091` in Compose) | Optional HTTP health probe port for standalone workers (`/health`, `/ready`). |
@@ -127,12 +127,47 @@ To prevent runaway floods from filling the disk or stalling `/api/health` and th
 
 | Variable | Default | Valid Range | Behavior |
 |---|---|---|---|
-| `SPOOL_DIR` | `./data/spool` (`/app/spool` in Compose) | Path | Root directory containing `pending/`, `rejected/`, and `.tmp/`. Keep this on fast local disk; do **not** share across nodes over NFS. |
-| `SPOOL_PENDING_WARN_THRESHOLD` | `1000` | Integer ≥ `1` | Triggers the amber dashboard warning banner and sets `checks.spool.warning = true` when `pending_files >=` threshold (for example, during a prolonged PostgreSQL outage). |
-| `SPOOL_REJECTED_WARN_THRESHOLD` | `1000` | Integer ≥ `1` | Triggers the amber dashboard warning banner and sets `checks.spool.warning = true` when `rejected_files >=` threshold. |
-| `SPOOL_REJECTED_MAX_FILES` | `10000` | Integer ≥ `0` | Hard cap on files stored in `SPOOL_DIR/rejected/`. When `rejected_files >=` this cap, newly rejected events are deleted immediately (`unlink`) instead of piling up on disk, incrementing `rejected_dropped_total` and logging a throttled warning (at most once per minute). Set to `0` to discard rejected events immediately without keeping copies on disk. |
-| `SPOOL_REJECTED_RETENTION_DAYS` | `7` | Integer ≥ `0` | Hourly background task asynchronously scans `rejected/` (using yielding `opendir` chunks of up to 1,000 deletes per pass) and deletes files whose modification time is older than this many days, as well as any files above `SPOOL_REJECTED_MAX_FILES`. Set to `0` to disable age-based pruning (cap enforcement still applies). |
+| `SPOOL_DIR` | `./data/spool` (`/app/spool` in Compose) | Path | Root directory containing `pending/`, `rejected/`, `recycle-bin/`, and `.tmp/`. Keep this on fast local disk; do **not** share across nodes over NFS. |
+| `SPOOL_PENDING_WARN_THRESHOLD` | `1000` | Integer ≥ `1` | Triggers the amber dashboard warning banner and sets `checks.spool.warning = true` / `hookdash_spool_warning 1` when `pending_files >=` threshold (for example, during a prolonged PostgreSQL outage). |
+| `SPOOL_REJECTED_WARN_THRESHOLD` | `1000` | Integer ≥ `1` | Triggers the amber dashboard warning banner and sets `checks.spool.warning = true` / `hookdash_spool_warning 1` when `rejected_files >=` threshold. |
+| `SPOOL_REJECTED_MAX_FILES` | `10000` | Integer ≥ `0` | Cap on files kept in `SPOOL_DIR/rejected/`. When `rejected_files >=` this cap, newly rejected events are **moved atomically to `SPOOL_DIR/recycle-bin/`** instead of deleted — preserving real payloads while keeping a persistent warning active on the dashboard and Prometheus until reviewed or emptied. Set to `0` to send rejected events directly to `recycle-bin/`. |
+| `SPOOL_REJECTED_RETENTION_DAYS` | `7` | Integer ≥ `0` | Hourly background task asynchronously scans `rejected/` (bounded yielding `opendir` chunks of up to 1,000 moves / 5,000 checks per pass) and **moves** files older than this many days (plus any excess above `SPOOL_REJECTED_MAX_FILES`) into `SPOOL_DIR/recycle-bin/`. Set to `0` to disable age-based archiving. |
 | `ALLOW_WEBHOOK_LOOPS` | unset (`false`) | `'true'` or other | By default, `POST /webhook/:source` checks for outgoing Hookdash delivery headers (`x-hookdash-delivery-id` or `x-hookdash-batch: true`) and immediately rejects matches with **`409 Conflict`** before touching auth or disk spool. Set strictly to `true` only if you intentionally forward webhooks from one Hookdash instance into another. |
+
+### Prometheus Telemetry & Alerting
+
+`GET /metrics` exposes spool warning and recycle-bin gauges/counters:
+
+| Metric | Type | Description |
+|---|---|---|
+| `hookdash_spool_pending_files` | gauge | Files waiting in `spool/pending` |
+| `hookdash_spool_rejected_files` | gauge | Files in `spool/rejected` |
+| `hookdash_spool_recycle_bin_files` | gauge | Preserved files waiting in `spool/recycle-bin` (non-empty keeps dashboard warning active) |
+| `hookdash_spool_recycle_bin_non_empty` | gauge | `1` if `spool/recycle-bin` has any files, `0` otherwise |
+| `hookdash_spool_warning` | gauge | `1` if any spool warning is active (threshold exceeded **or** recycle bin non-empty), `0` otherwise |
+| `hookdash_spool_counts_approximate` | gauge | `1` if a directory hit the bounded scan cap, `0` if exact |
+| `hookdash_spool_moved_to_recycle_bin_total` | counter | Total files moved into `spool/recycle-bin` during this process session |
+
+Example Prometheus alert rule:
+
+```yaml
+- alert: HookdashSpoolRecycleBinNotEmpty
+  expr: hookdash_spool_recycle_bin_non_empty == 1
+  for: 5m
+  labels:
+    severity: warning
+  annotations:
+    summary: "Hookdash recycle bin contains preserved webhook payloads"
+    description: "Inspect spool/recycle-bin and replay or empty it in Diagnostics -> Workers & Spool."
+
+- alert: HookdashSpoolWarning
+  expr: hookdash_spool_warning == 1
+  for: 5m
+  labels:
+    severity: warning
+  annotations:
+    summary: "Hookdash disk spool warning active"
+```
 
 ### How Spool Counting Avoids Blocking
 
@@ -159,11 +194,7 @@ SPOOL_REJECTED_RETENTION_DAYS=14
 ALLOW_WEBHOOK_LOOPS=true
 ```
 
-> **Tip:** To clear an existing backlog in `rejected/` from the UI, open **Diagnostics → Workers & Spool → Clear Rejected** (calls `POST /api/system/spool/clear-rejected`, deleting up to 5,000 files per click without blocking). For millions of pre-existing files, deleting directly on the host is fastest:
->
-> ```bash
-> find ./data/spool/rejected -name '*.spool' -delete
-> ```
+> **Tip:** Open **Diagnostics → Workers & Spool → Move Rejected to Recycle Bin** (`POST /api/system/spool/clear-rejected`) to safely move rejected files into `spool/recycle-bin` without deleting payloads. Only click **Empty Recycle Bin** (`POST /api/system/spool/empty-recycle-bin` with `{ "confirm": true }`) after inspecting or backing up preserved files. For millions of pre-existing files on disk, direct host commands are fastest.
 
 ---
 

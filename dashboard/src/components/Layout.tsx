@@ -28,6 +28,8 @@ interface LayoutProps {
       spool?: {
         pending_files?: number;
         rejected_files?: number;
+        recycle_bin_files?: number;
+        recycle_bin_non_empty?: boolean;
         counts_approximate?: boolean;
         warning?: boolean;
         warning_reasons?: string[];
@@ -245,7 +247,7 @@ export function Layout({
                   {Array.isArray(systemStatus.checks.spool.warning_reasons) &&
                   systemStatus.checks.spool.warning_reasons.length > 0
                     ? systemStatus.checks.spool.warning_reasons.join(' ')
-                    : `Spool backlog is high (pending: ${Number(systemStatus.checks.spool.pending_files ?? 0).toLocaleString()}${systemStatus.checks.spool.counts_approximate ? '+' : ''}, rejected: ${Number(systemStatus.checks.spool.rejected_files ?? 0).toLocaleString()}${systemStatus.checks.spool.counts_approximate ? '+' : ''}).`}
+                    : `Spool attention required (pending: ${Number(systemStatus.checks.spool.pending_files ?? 0).toLocaleString()}${systemStatus.checks.spool.counts_approximate ? '+' : ''}, rejected: ${Number(systemStatus.checks.spool.rejected_files ?? 0).toLocaleString()}${systemStatus.checks.spool.counts_approximate ? '+' : ''}, recycle bin: ${Number(systemStatus.checks.spool.recycle_bin_files ?? 0).toLocaleString()}${systemStatus.checks.spool.counts_approximate ? '+' : ''}).`}
                 </span>
               </span>
               <button
