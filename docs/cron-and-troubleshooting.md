@@ -122,7 +122,7 @@ After exceeding `default_max_retries` (default `8`), deliveries move to the **de
 
 | Symptom | Cause / Fix |
 |---|---|
-| `hookrelay.config.yml` mount error (`Is a directory`) | Docker created an empty folder because the file didn't exist before `docker compose up`. Run `rm -rf hookrelay.config.yml && cp hookrelay.config.example.yml hookrelay.config.yml` and recreate. |
+| `hookrelay.config.yml` mount error (`Is a directory`) | Only happens if you uncommented the optional YAML mount in `docker-compose.yml` before creating the file. Remove the directory (`rm -rf hookrelay.config.yml`) and copy `examples/hookrelay.config.example.yml`, or keep the mount commented out. |
 | PostgreSQL 19 fails to start with mount errors | Mount `${DATA_DIR}/postgres:/var/lib/postgresql` (PG 19 requires mounting `/var/lib/postgresql`, **not** `/var/lib/postgresql/data`). |
 | `Both HOOKRELAY_USERNAME and HOOKRELAY_PASSWORD must be set` | Set both env vars, or leave both blank to disable Basic Auth. |
 | `401 Unauthorized` on `POST /webhook/:source` | Source has 1+ assigned tokens in **Auth Tokens**. Pass an enabled, non-expired token via `Authorization: Bearer`, `X-API-Key`, or `X-HookRelay-Token`. |

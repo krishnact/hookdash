@@ -57,40 +57,5 @@ mkdir -p "$REPO_ROOT/data/postgres" "$REPO_ROOT/data/redis" \
 
 echo "Created $ENV_FILE from $EXAMPLE_FILE with generated secrets."
 echo "Created local data directories under $REPO_ROOT/data/{postgres,redis,spool}."
-
-EXAMPLE_CONFIG="$REPO_ROOT/hookrelay.config.example.yml"
-TARGET_CONFIG="$REPO_ROOT/hookrelay.config.yml"
-
-if [ -f "$EXAMPLE_CONFIG" ] && [ -t 0 ]; then
-  printf "Import sample sources and endpoints into hookrelay.config.yml? [y/N]: "
-  read -r answer || answer=""
-  case "$answer" in
-    y|Y|yes|YES)
-      if [ -f "$TARGET_CONFIG" ]; then
-        printf "hookrelay.config.yml already exists. Overwrite it with sample sources and endpoints? [y/N]: "
-        read -r overwrite || overwrite=""
-        case "$overwrite" in
-          y|Y|yes|YES)
-            cp "$EXAMPLE_CONFIG" "$TARGET_CONFIG"
-            echo "Copied sample sources and endpoints to $TARGET_CONFIG."
-            echo "Tip: run 'node examples/receiver.mjs' to test the two sample destinations on port 3001."
-            ;;
-          *)
-            echo "Kept existing $TARGET_CONFIG unchanged."
-            ;;
-        esac
-      else
-        cp "$EXAMPLE_CONFIG" "$TARGET_CONFIG"
-        echo "Copied sample sources and endpoints to $TARGET_CONFIG."
-        echo "Tip: run 'node examples/receiver.mjs' to test the two sample destinations on port 3001."
-      fi
-      ;;
-    *)
-      if [ ! -e "$TARGET_CONFIG" ]; then
-        echo "Skipped sample import. Create $TARGET_CONFIG as a file before running 'docker compose up'."
-      fi
-      ;;
-  esac
-fi
-
+echo "Tip: manage sources, endpoints, users, SSO, and limits directly in the Web UI (no YAML config required)."
 echo "Reminder: set SERVER_BIND_IP in $ENV_FILE to your host IP (not 127.0.0.1 or 0.0.0.0)."

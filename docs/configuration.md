@@ -13,9 +13,11 @@ Strings in YAML support `${ENV_VAR}` interpolation.
 
 ---
 
-## `hookrelay.config.yml` Reference
+## Optional `hookrelay.config.yml` Reference
 
-A starter file with two working example sources and destinations is available in [`hookrelay.config.example.yml`](../hookrelay.config.example.yml).
+`hookrelay.config.yml` is **strictly optional** — normal configuration, sources, endpoints, users, SSO providers, and live runtime limits are all managed via `.env` and the Web UI (persisted in PostgreSQL).
+
+If you prefer declarative GitOps seeding of starter sources and endpoints, an example file is available at [`examples/hookrelay.config.example.yml`](../examples/hookrelay.config.example.yml). To opt in under Docker Compose, uncomment the `./hookrelay.config.yml:/app/hookrelay.config.yml:ro` mount in `docker-compose.yml`.
 
 ```yaml
 server:

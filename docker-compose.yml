@@ -50,7 +50,8 @@ services:
       - "${SERVER_BIND_IP:?Set SERVER_BIND_IP in .env}:${HOOKRELAY_PORT:-9090}:9090"
     volumes:
       - ${DATA_DIR:-./data}/spool:/app/spool
-      - ./hookrelay.config.yml:/app/hookrelay.config.yml:ro
+      # Optional: mount a declarative YAML file for GitOps seeding (see examples/hookrelay.config.example.yml)
+      # - ./hookrelay.config.yml:/app/hookrelay.config.yml:ro
     stop_grace_period: 60s
     restart: unless-stopped
 
@@ -73,8 +74,9 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    volumes:
-      - ./hookrelay.config.yml:/app/hookrelay.config.yml:ro
+    # Optional: mount a declarative YAML file for GitOps seeding (see examples/hookrelay.config.example.yml)
+    # volumes:
+    #   - ./hookrelay.config.yml:/app/hookrelay.config.yml:ro
     deploy:
       replicas: ${WORKER_REPLICAS:-2}
     stop_grace_period: 60s

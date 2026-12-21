@@ -1,7 +1,7 @@
 # hookrelay configuration example (PostgreSQL 19)
 #
 # Quick try with the bundled working receiver:
-#   1. cp hookrelay.config.example.yml hookrelay.config.yml
+#   1. cp examples/hookrelay.config.example.yml hookrelay.config.yml
 #   2. Terminal 1: node examples/receiver.mjs
 #   3. Terminal 2: hookrelay start
 #   4. Send test webhooks via Dashboard -> Playground (or curl to /webhook/example-orders & /webhook/example-payments)

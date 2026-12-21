@@ -91,17 +91,13 @@ git clone https://github.com/krishnact/hookrelay.git
 cd hookrelay
 
 # 1. Generate .env with random secrets & create ./data/{postgres,redis,spool}
-#    (prompts whether to import sample sources & endpoints into hookrelay.config.yml)
 sh scripts/init-env.sh           # Linux / macOS
 # .\scripts\init-env.ps1         # Windows (PowerShell)
 
 # 2. Edit .env and set SERVER_BIND_IP to your LAN, VPN, or Tailscale IP
 #    (do NOT use 127.0.0.1 or 0.0.0.0)
 
-# 3. Copy the working example config (MUST be a file before `docker compose up`)
-cp hookrelay.config.example.yml hookrelay.config.yml
-
-# 4. Start the stack
+# 3. Start the stack (configure everything in the Web UI — no YAML editing required)
 docker compose up -d
 docker compose ps
 curl http://127.0.0.1:9090/readyz
@@ -128,7 +124,7 @@ node dist/index.js start               # add --no-worker to run `node dist/worke
 
 | Guide | What's Inside |
 |---|---|
-| [Configuration & Backups](./docs/configuration.md) | `hookrelay.config.yml` reference, environment variables, CLI flags, portable `./data` backup & restore |
+| [Configuration & Backups](./docs/configuration.md) | Environment variables, live UI limits, optional YAML seeding, CLI flags, portable `./data` backup & restore |
 | [Security Guide](./docs/security.md) | Auth overview, named many-to-many source auth tokens, signing secrets, VPN/TLS hardening for remote workers |
 | [Users, Roles & SSO / OIDC](./docs/auth-and-sso.md) | Local DB users (`view`/`admin`), password reset CLI, step-by-step **Zitadel** guide, Authentik/Keycloak/Google/Microsoft/Okta/Auth0/GitLab examples |
 | [Putting hookrelay Behind Caddy](./docs/deployment-caddy.md) | Single-instance & load-balanced Caddyfiles, SSE `flush_interval -1`, drain mode, zero-downtime deploys |
@@ -141,7 +137,7 @@ node dist/index.js start               # add --no-worker to run `node dist/worke
 
 ## 🧪 Examples & Stress Testing
 
-- **Two working example sources & destinations:** Start [`examples/receiver.mjs`](./examples/receiver.mjs) (`node examples/receiver.mjs`), then click **Load 2 Examples** in **Routing & Automation → Sources** (or use [`hookrelay.config.example.yml`](./hookrelay.config.example.yml)).
+- **Two working example sources & destinations:** Start [`examples/receiver.mjs`](./examples/receiver.mjs) (`node examples/receiver.mjs`), then click **Load 2 Examples** in **Routing & Automation → Sources** (or optionally seed via [`examples/hookrelay.config.example.yml`](./examples/hookrelay.config.example.yml)).
   - `example-orders` (`generic`) → `http://localhost:3001/webhooks/orders` (with payload filter & transform)
   - `example-payments` (`stripe`) → `http://localhost:3001/webhooks/payments` (with event filter & rate limit)
 - **Stress test & latency benchmarking:** See [`examples/stressTest/README.md`](./examples/stressTest/README.md) for the Python `aiohttp` load generator + callback receiver.
