@@ -101,7 +101,7 @@ export function RetentionSettings() {
 
   const handleRunCleanup = async (vacuum: boolean) => {
     const confirmMsg = vacuum
-      ? 'Run cleanup now and compact the SQLite database (VACUUM)?\nVACUUM briefly blocks writes while reclaiming disk space.'
+      ? 'Run cleanup now and compact PostgreSQL tables (REPACK CONCURRENTLY / VACUUM ANALYZE)?'
       : 'Run retention cleanup now for completed events past the retention window?';
     if (!window.confirm(confirmMsg)) return;
 
@@ -142,10 +142,10 @@ export function RetentionSettings() {
         <div className="kpi-grid-4">
           <div className="stat-card">
             <span className="stat-label">
-              SQLite Size
+              Database Size
               <HelpTooltip
-                label="SQLite Size"
-                text="Combined size of the main SQLite database file and its WAL log on disk. Run Cleanup & Compact DB to shrink after large deletions."
+                label="Database Size"
+                text="Total PostgreSQL database size reported by pg_database_size(). Run Cleanup & Compact DB after large deletions to reclaim space."
               />
             </span>
             <span className="stat-value mono" style={{ fontSize: '20px' }}>{formatBytes(status.db_size_bytes)}</span>
@@ -178,7 +178,7 @@ export function RetentionSettings() {
             <DatabaseIcon size={15} style={{ color: 'var(--text-secondary)' }} />
             <div>
               <h2 className="card-title">Retention Policy</h2>
-              <p className="card-subtitle">Automatically delete old completed events to keep SQLite lean</p>
+              <p className="card-subtitle">Automatically delete old completed events to keep PostgreSQL lean</p>
             </div>
           </div>
           <span className={`badge ${isCustomized ? 'badge-accent' : 'badge-neutral'}`}>
@@ -316,7 +316,7 @@ export function RetentionSettings() {
             </button>
             <HelpTooltip
               label="Cleanup & Compact DB"
-              text="Deletes expired events and then runs SQLite VACUUM to physically shrink the database file on disk. Writes pause briefly during VACUUM."
+              text="Deletes expired events and then compacts PostgreSQL events/deliveries tables using REPACK (CONCURRENTLY) with a VACUUM ANALYZE fallback."
             />
           </div>
 

@@ -11,7 +11,7 @@ export interface Source {
   signing_secret: string | null;
   rate_limit_count: number | null;
   rate_limit_window_sec: number | null;
-  active: number; // SQLite boolean
+  active: number; // 1 = active, 0 = disabled
   created_at: string;
 }
 
