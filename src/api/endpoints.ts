@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { nanoid } from 'nanoid';
 import { getDeliverySettings } from '../delivery/settings.js';
 import { applyTransform, validateTransformScript } from '../delivery/transform.js';
+import { buildDeliveryContext, renderHeadersTemplate } from '../delivery/templates.js';
 
 function parseRateLimit(
   rawCount: unknown,
@@ -330,8 +331,12 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       script?: string;
       payload?: unknown;
       headers?: Record<string, string>;
+      custom_headers?: Record<string, string>;
       event_type?: string | null;
       source_name?: string;
+      source?: Partial<{ id: string | null; name: string; provider: string }>;
+      endpoint?: Partial<{ id: string; url: string; source_id: string | null; drain_policy: string; batch_size: number | null; batch_window_ms: number | null }>;
+      workspace?: Partial<{ id: string; slug: string }>;
     };
 
     if (!body.script || typeof body.script !== 'string' || !body.script.trim()) {
@@ -347,13 +352,29 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       typeof body.payload === 'string'
         ? body.payload
         : JSON.stringify(body.payload ?? { event: 'test.event', data: { amount: 4200 } });
+    const incomingHeaders =
+      body.headers && typeof body.headers === 'object' ? body.headers : { 'content-type': 'application/json' };
+    const ctx = buildDeliveryContext({
+      source: { name: body.source_name ?? body.source?.name ?? 'sample', provider: body.source?.provider ?? 'generic', id: body.source?.id ?? null },
+      endpoint: body.endpoint,
+      workspace: body.workspace,
+      requestHeaders: incomingHeaders,
+      rawBody,
+      eventType: body.event_type ?? 'test.event',
+      eventId: 'evt_preview',
+      deliveryId: 'del_preview',
+      receivedAt: new Date().toISOString(),
+    });
+    const resolvedCustom = renderHeadersTemplate(body.custom_headers, ctx);
+    const mergedHeaders = { ...incomingHeaders, ...resolvedCustom };
 
     try {
       const result = applyTransform(body.script, {
         body: rawBody,
-        headers: body.headers && typeof body.headers === 'object' ? body.headers : { 'content-type': 'application/json' },
+        headers: mergedHeaders,
         eventType: body.event_type ?? 'test.event',
-        sourceName: body.source_name ?? 'sample',
+        sourceName: body.source_name ?? body.source?.name ?? 'sample',
+        context: { ...ctx, headers: mergedHeaders },
       });
       return {
         success: true,
@@ -629,7 +650,11 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     if (!ws) return;
     const { id } = request.params as { id: string };
     const res = await db.query(
-      'SELECT url, headers, timeout_ms FROM endpoints WHERE id = $1 AND workspace_id = $2',
+      `SELECT e.id, e.url, e.source_id, e.drain_policy, e.batch_size, e.batch_window_ms, e.headers, e.timeout_ms,
+              s.name AS source_name, s.provider AS source_provider
+       FROM endpoints e
+       LEFT JOIN sources s ON s.id = e.source_id
+       WHERE e.id = $1 AND e.workspace_id = $2`,
       [id, ws.id],
     );
     const ep = res.rows[0];
@@ -637,7 +662,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(404).send({ error: 'Endpoint not found' });
     }
 
-    const customHeaders = ep.headers ? JSON.parse(ep.headers) : {};
+    const rawCustomHeaders = ep.headers ? JSON.parse(ep.headers) : {};
     const timeout = ep.timeout_ms || 30000;
 
     const testPayload = {
@@ -647,9 +672,31 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       message: 'This is a test webhook from hookrelay dashboard',
     };
     const bodyStr = JSON.stringify(testPayload);
-    const requestHeaders: Record<string, string> = {
+    const baseHeaders: Record<string, string> = {
       'content-type': 'application/json',
       'x-hookrelay-test': 'true',
+    };
+    const testCtx = buildDeliveryContext({
+      source: { id: ep.source_id ?? null, name: ep.source_name ?? 'test', provider: ep.source_provider ?? 'generic' },
+      endpoint: {
+        id: ep.id,
+        url: ep.url,
+        source_id: ep.source_id ?? null,
+        drain_policy: ep.drain_policy ?? 'fifo',
+        batch_size: ep.batch_size ?? null,
+        batch_window_ms: ep.batch_window_ms ?? null,
+      },
+      workspace: { id: ws.id, slug: ws.slug },
+      requestHeaders: baseHeaders,
+      rawBody: bodyStr,
+      eventId: 'evt_test',
+      eventType: 'hookrelay.test',
+      deliveryId: 'del_test',
+      receivedAt: testPayload.timestamp,
+    });
+    const customHeaders = renderHeadersTemplate(rawCustomHeaders, testCtx);
+    const requestHeaders: Record<string, string> = {
+      ...baseHeaders,
       ...customHeaders,
     };
 

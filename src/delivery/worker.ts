@@ -9,6 +9,7 @@ import { getNextRetryDelay, shouldRetry } from './retry.js';
 import { getDeliverySettings, settingsEvents } from './settings.js';
 import { EndpointRateLimiter } from './rate-limiter.js';
 import { applyTransform } from './transform.js';
+import { buildDeliveryContext, renderHeadersTemplate } from './templates.js';
 import { metrics } from '../metrics.js';
 
 export const deliveryEvents = new EventEmitter();
@@ -629,11 +630,17 @@ export class DeliveryWorker {
                 ev.event_type AS event_type,
                 ev.received_at AS event_received_at,
                 ev.content_type AS event_content_type,
-                s.name AS source_name
+                ev.signature_valid AS event_signature_valid,
+                s.id AS source_id,
+                s.name AS source_name,
+                s.provider AS source_provider,
+                COALESCE(w.id, 'ws_default') AS workspace_id,
+                COALESCE(w.slug, 'default') AS workspace_slug
          FROM claimed c
          JOIN endpoints e ON c.endpoint_id = e.id
          JOIN events ev ON c.event_id = ev.id
          JOIN sources s ON ev.source_id = s.id
+         LEFT JOIN workspaces w ON w.id = ev.workspace_id
          ORDER BY c.rn ASC`,
         [nowIso, circuitCutoff, staleLockCutoff, fetchLimit, this.workerId, saturatedEndpointIds],
       );
@@ -877,7 +884,32 @@ export class DeliveryWorker {
       return true;
     }
 
-    const endpointHeaders = first.endpoint_headers ? JSON.parse(first.endpoint_headers) : {};
+    const rawEndpointHeaders = first.endpoint_headers ? JSON.parse(first.endpoint_headers) : {};
+    const firstEventHeaders: Record<string, string> = first.event_headers ? JSON.parse(first.event_headers) : {};
+    const batchCtx = buildDeliveryContext({
+      source: { id: first.source_id ?? null, name: first.source_name ?? '', provider: first.source_provider ?? 'generic' },
+      endpoint: {
+        id: first.endpoint_id,
+        url: first.endpoint_url,
+        source_id: first.source_id ?? null,
+        drain_policy: first.endpoint_drain_policy ?? 'fifo',
+        batch_size: first.endpoint_batch_size ?? null,
+        batch_window_ms: first.endpoint_batch_window_ms ?? null,
+      },
+      workspace: { id: first.workspace_id ?? 'ws_default', slug: first.workspace_slug ?? 'default' },
+      requestHeaders: firstEventHeaders,
+      rawBody: first.event_body,
+      contentType: first.event_content_type ?? null,
+      receivedAt: first.event_received_at ?? null,
+      signatureValid: first.event_signature_valid ?? null,
+      eventId: first.event_id,
+      eventType: first.event_type ?? null,
+      deliveryId: first.id,
+      attempts: first.attempts ?? 0,
+      isBatch: true,
+      batchSize: batch.length,
+    });
+    const endpointHeaders = renderHeadersTemplate(rawEndpointHeaders, batchCtx);
     const eventsEnvelope: unknown[] = [];
     const deliverableBatch: any[] = [];
 
@@ -890,11 +922,35 @@ export class DeliveryWorker {
 
       if (d.endpoint_transform_script && d.endpoint_transform_script.trim().length > 0) {
         try {
+          const eventCtx = buildDeliveryContext({
+            source: { id: d.source_id ?? null, name: d.source_name ?? '', provider: d.source_provider ?? 'generic' },
+            endpoint: {
+              id: d.endpoint_id,
+              url: d.endpoint_url,
+              source_id: d.source_id ?? null,
+              drain_policy: d.endpoint_drain_policy ?? 'fifo',
+              batch_size: d.endpoint_batch_size ?? null,
+              batch_window_ms: d.endpoint_batch_window_ms ?? null,
+            },
+            workspace: { id: d.workspace_id ?? 'ws_default', slug: d.workspace_slug ?? 'default' },
+            requestHeaders: eventHeaders,
+            rawBody: bodyStr,
+            contentType: d.event_content_type ?? null,
+            receivedAt: d.event_received_at ?? null,
+            signatureValid: d.event_signature_valid ?? null,
+            eventId: d.event_id,
+            eventType: d.event_type ?? null,
+            deliveryId: d.id,
+            attempts: d.attempts ?? 0,
+            isBatch: true,
+            batchSize: batch.length,
+          });
           const transformed = applyTransform(d.endpoint_transform_script, {
             body: bodyStr,
             headers: eventHeaders,
             eventType: d.event_type ?? null,
             sourceName: d.source_name ?? '',
+            context: eventCtx,
           });
           if (transformed.dropped) {
             const skipMsg = transformed.dropReason
@@ -1116,8 +1172,32 @@ export class DeliveryWorker {
   }
 
   private async deliver(d: any, settings: DeliveryConfig): Promise<void> {
-    const endpointHeaders = d.endpoint_headers ? JSON.parse(d.endpoint_headers) : {};
+    const rawEndpointHeaders = d.endpoint_headers ? JSON.parse(d.endpoint_headers) : {};
     const eventHeaders = d.event_headers ? JSON.parse(d.event_headers) : {};
+    const deliveryCtx = buildDeliveryContext({
+      source: { id: d.source_id ?? null, name: d.source_name ?? '', provider: d.source_provider ?? 'generic' },
+      endpoint: {
+        id: d.endpoint_id,
+        url: d.endpoint_url,
+        source_id: d.source_id ?? null,
+        drain_policy: d.endpoint_drain_policy ?? 'fifo',
+        batch_size: d.endpoint_batch_size ?? null,
+        batch_window_ms: d.endpoint_batch_window_ms ?? null,
+      },
+      workspace: { id: d.workspace_id ?? 'ws_default', slug: d.workspace_slug ?? 'default' },
+      requestHeaders: eventHeaders,
+      rawBody: d.event_body,
+      contentType: d.event_content_type ?? null,
+      receivedAt: d.event_received_at ?? null,
+      signatureValid: d.event_signature_valid ?? null,
+      eventId: d.event_id,
+      eventType: d.event_type ?? null,
+      deliveryId: d.id,
+      attempts: d.attempts ?? 0,
+      isBatch: false,
+      batchSize: 1,
+    });
+    const endpointHeaders = renderHeadersTemplate(rawEndpointHeaders, deliveryCtx);
 
     const headers: Record<string, string> = {
       'content-type': d.event_content_type || 'application/json',
@@ -1151,6 +1231,7 @@ export class DeliveryWorker {
           headers: outgoingHeaders,
           eventType: d.event_type ?? null,
           sourceName: d.source_name ?? '',
+          context: { ...deliveryCtx, headers: outgoingHeaders },
         });
         if (transformed.dropped) {
           const skipMsg = transformed.dropReason

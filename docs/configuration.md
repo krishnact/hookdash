@@ -266,10 +266,41 @@ The **Custom Headers (JSON)** field (available on **Endpoints**, **Cron Jobs**, 
 |---|---|---|
 | Static string key/value pairs | Yes | Standard HTTP header names and string values |
 | Multiple headers | Yes | Any number of keys in one flat JSON object |
+| Dynamic context templates (`{{...}}`) | Yes (Endpoints) | Dot-notation & fallbacks (`{{payload.tenant \|\| "default"}}`) resolved from source, endpoint, workspace, request headers, event, delivery, and payload |
 | Nested objects or arrays | No | Must be flat `{ "key": "string" }` |
 | `${ENV_VAR}` interpolation | No (UI/DB) | Only supported in optional YAML seeding (`examples/hookrelay.config.example.yml`) at startup |
-| Template expressions (`{{payload.id}}`) | No | Use a **Transform Script** (`transform_script`) for dynamic headers |
 | Comments or trailing commas | No | Must be strict valid JSON |
+
+### Available Context Variables (Headers Templates & Transform Scripts)
+
+Both Endpoint **Custom Headers (JSON)** (`{{path}}` / `{{path || "fallback"}}`) and **Transform Scripts** (as top-level JS globals and inside `context.*`, plus `renderTemplate("...")`) have access to the exact same context:
+
+| Variable / Path | Example | Description |
+|---|---|---|
+| `source.id`, `source.name`, `source.provider` | `{{source.name}}` | Source ID, slug name, and provider (`stripe`, `github`, etc.) |
+| `endpoint.id`, `endpoint.url`, `endpoint.source_id`, `endpoint.drain_policy`, `endpoint.batch_size`, `endpoint.batch_window_ms` | `{{endpoint.id}}` | Target endpoint metadata |
+| `workspace.id`, `workspace.slug` | `{{workspace.slug}}` | Active workspace/project namespace |
+| `request.headers.<name>` | `{{request.headers.x-github-event}}` | Incoming request headers (lowercased) |
+| `request.content_type`, `request.received_at`, `request.raw_body`, `request.signature_valid` | `{{request.signature_valid}}` | Incoming HTTP request metadata |
+| `event.id`, `event.type`, `event.received_at`, `event.content_type`, `event.signature_valid` | `{{event.type \|\| "unknown"}}` | Persisted event metadata |
+| `delivery.id`, `delivery.attempt`, `delivery.attempts`, `delivery.is_batch`, `delivery.batch_size` | `{{delivery.attempt}}` | Delivery attempt metadata (`attempt` is 1-indexed) |
+| `payload.<path>` | `{{payload.data.object.id}}` | Parsed JSON payload fields (dot-notation & array indices like `payload.items.0.sku`) |
+| Flat aliases | `{{source_name}}`, `{{event_type}}`, `{{event_id}}`, `{{endpoint_id}}`, `{{workspace_slug}}`, `{{delivery_id}}` | Shorthand aliases for common fields |
+
+**Example — Endpoint Custom Headers (JSON) with context templates:**
+
+```json
+{
+  "authorization": "Bearer sk_live_example",
+  "x-hookrelay-source": "{{source.name}}",
+  "x-hookrelay-workspace": "{{workspace.slug}}",
+  "x-hookrelay-endpoint": "{{endpoint.id}}",
+  "x-tenant-id": "{{payload.data.object.metadata.tenant_id || \"default\"}}",
+  "x-orig-signature": "{{request.headers.stripe-signature}}"
+}
+```
+
+> Headers containing `{{...}}` that resolve to an empty string are automatically omitted (so receivers never get empty `x-tenant-id: ` headers), and CR/LF characters are stripped to prevent header injection. Prototype keys (`__proto__`, `constructor`, `prototype`) are blocked.
 
 ### Use lowercase header names
 
@@ -291,9 +322,29 @@ To compute headers from the payload or incoming headers (for example forwarding 
 
 ```js
 const tenantId = getField('data.object.metadata.tenant_id', 'unknown');
-const nextHeaders = { ...headers, 'x-tenant-id': String(tenantId) };
+const nextHeaders = {
+  ...headers,
+  'x-tenant-id': String(tenantId),
+  'x-source-provider': source.provider,
+  'x-workspace': workspace.slug,
+  'x-endpoint-id': endpoint.id,
+  'x-orig-ua': request.headers['user-agent'] || 'unknown',
+};
 delete nextHeaders['x-internal-debug'];
-return { payload, headers: nextHeaders };
+return {
+  payload: {
+    ...payload,
+    _meta: {
+      source: source.name,
+      workspace: workspace.slug,
+      endpoint_id: endpoint.id,
+      event_id: event.id,
+      attempt: delivery.attempt,
+      label: renderTemplate('{{workspace.slug}}/{{source.name}}:{{event.type || "event"}}'),
+    },
+  },
+  headers: nextHeaders,
+};
 ```
 
 ### Security note

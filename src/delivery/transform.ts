@@ -1,4 +1,5 @@
 import vm from 'node:vm';
+import type { DeliveryTemplateContext } from './templates.js';
 
 const TRANSFORM_TIMEOUT_MS = 50;
 export const MAX_TRANSFORM_SCRIPT_LENGTH = 10_000;
@@ -8,6 +9,7 @@ export interface TransformInput {
   headers: Record<string, string>;
   eventType: string | null;
   sourceName: string;
+  context?: Partial<DeliveryTemplateContext>;
 }
 
 export interface TransformResult {
@@ -83,6 +85,63 @@ function matchField(path, opOrValue, value) {
   }
   return false;
 }
+function __lookupCtx(root, path) {
+  const parts = __parsePath(path);
+  if (!parts) return undefined;
+  let cur = root;
+  for (let i = 0; i < parts.length; i++) {
+    const seg = parts[i];
+    if (seg === '__proto__' || seg === 'constructor' || seg === 'prototype') return undefined;
+    if (cur === null || cur === undefined || typeof cur !== 'object') return undefined;
+    if (Array.isArray(cur)) {
+      if (!/^\\d+$/.test(seg)) return undefined;
+      const idx = Number(seg);
+      if (idx < 0 || idx >= cur.length) return undefined;
+      cur = cur[idx];
+    } else {
+      if (!Object.prototype.hasOwnProperty.call(cur, seg)) return undefined;
+      cur = cur[seg];
+    }
+  }
+  return cur;
+}
+function renderTemplate(tpl) {
+  if (typeof tpl !== 'string' || tpl.indexOf('{{') === -1) return tpl;
+  const root = {
+    source: source,
+    endpoint: endpoint,
+    workspace: workspace,
+    request: request,
+    event: event,
+    delivery: delivery,
+    payload: payload,
+    headers: headers,
+    source_name: source_name,
+    event_type: event_type,
+    event_id: event ? event.id : undefined,
+    endpoint_id: endpoint ? endpoint.id : undefined,
+    workspace_slug: workspace ? workspace.slug : undefined,
+    delivery_id: delivery ? delivery.id : undefined,
+  };
+  return tpl.replace(/\\{\\{([^{}]{1,240})\\}\\}/g, function(_, expr) {
+    const orIdx = expr.indexOf('||');
+    const pathPart = (orIdx >= 0 ? expr.slice(0, orIdx) : expr).trim();
+    let fallback = '';
+    if (orIdx >= 0) {
+      const f = expr.slice(orIdx + 2).trim();
+      fallback = ((f.startsWith('"') && f.endsWith('"')) || (f.startsWith("'") && f.endsWith("'"))) ? f.slice(1, -1) : f;
+    }
+    let val = __lookupCtx(root, pathPart);
+    if (val === undefined && pathPart.indexOf('request.headers.') === 0 && request && request.headers) {
+      val = request.headers[pathPart.slice(16).toLowerCase()];
+    } else if (val === undefined && pathPart.indexOf('headers.') === 0 && headers) {
+      val = headers[pathPart.slice(8).toLowerCase()];
+    }
+    if (val === undefined || val === null || val === '') return fallback;
+    if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') return String(val);
+    try { return JSON.stringify(val); } catch (e) { return String(val); }
+  });
+}
 `;
 
 /**
@@ -130,10 +189,82 @@ export function applyTransform(script: string, input: TransformInput): Transform
 
   // Deep-clone plain data via JSON so scripts cannot escape through host object references
   const sandbox = Object.create(null) as Record<string, unknown>;
-  sandbox.payload = wasJson ? JSON.parse(JSON.stringify(parsedPayload)) : parsedPayload;
-  sandbox.headers = JSON.parse(JSON.stringify(input.headers));
+  const safePayload = wasJson ? JSON.parse(JSON.stringify(parsedPayload)) : parsedPayload;
+  const safeHeaders = JSON.parse(JSON.stringify(input.headers));
+  const incomingCtx = input.context ?? {};
+
+  const safeSource = JSON.parse(
+    JSON.stringify(incomingCtx.source ?? { id: null, name: input.sourceName, provider: 'generic' }),
+  );
+  const safeEndpoint = JSON.parse(
+    JSON.stringify(
+      incomingCtx.endpoint ?? {
+        id: '',
+        url: '',
+        source_id: null,
+        drain_policy: 'fifo',
+        batch_size: null,
+        batch_window_ms: null,
+      },
+    ),
+  );
+  const safeWorkspace = JSON.parse(
+    JSON.stringify(incomingCtx.workspace ?? { id: 'ws_default', slug: 'default' }),
+  );
+  const safeRequest = JSON.parse(
+    JSON.stringify(
+      incomingCtx.request ?? {
+        headers: safeHeaders,
+        content_type: safeHeaders['content-type'] ?? null,
+        received_at: null,
+        raw_body: input.body,
+        signature_valid: null,
+      },
+    ),
+  );
+  const safeEvent = JSON.parse(
+    JSON.stringify(
+      incomingCtx.event ?? {
+        id: '',
+        type: input.eventType,
+        received_at: null,
+        content_type: safeHeaders['content-type'] ?? null,
+        signature_valid: null,
+      },
+    ),
+  );
+  const safeDelivery = JSON.parse(
+    JSON.stringify(
+      incomingCtx.delivery ?? {
+        id: '',
+        attempt: 1,
+        attempts: 0,
+        is_batch: false,
+        batch_size: 1,
+      },
+    ),
+  );
+
+  sandbox.payload = safePayload;
+  sandbox.headers = safeHeaders;
   sandbox.event_type = input.eventType;
   sandbox.source_name = input.sourceName;
+  sandbox.source = safeSource;
+  sandbox.endpoint = safeEndpoint;
+  sandbox.workspace = safeWorkspace;
+  sandbox.request = safeRequest;
+  sandbox.event = safeEvent;
+  sandbox.delivery = safeDelivery;
+  sandbox.context = {
+    source: safeSource,
+    endpoint: safeEndpoint,
+    workspace: safeWorkspace,
+    request: safeRequest,
+    event: safeEvent,
+    delivery: safeDelivery,
+    payload: safePayload,
+    headers: safeHeaders,
+  };
 
   const context = vm.createContext(sandbox, {
     codeGeneration: { strings: false, wasm: false },

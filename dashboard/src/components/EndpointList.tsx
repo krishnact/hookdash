@@ -788,9 +788,15 @@ export function EndpointList({ sources, onNavigateToSources, isAdmin = true }: E
                 language="json"
                 minHeight="68px"
                 height="84px"
-                placeholder='{ "x-custom-key": "value" }'
+                placeholder='{ "x-source": "{{source.name}}", "x-tenant": "{{payload.tenant_id || \"default\"}}" }'
                 ariaLabel="Custom endpoint headers JSON editor"
               />
+              <span className="field-hint">
+                Supports <code className="mono">{'{{source.name}}'}</code>, <code className="mono">{'{{endpoint.id}}'}</code>,{' '}
+                <code className="mono">{'{{workspace.slug}}'}</code>, <code className="mono">{'{{event.id}}'}</code>,{' '}
+                <code className="mono">{'{{request.headers.x-...}}'}</code>, <code className="mono">{'{{payload.field}}'}</code>,{' '}
+                and <code className="mono">{'{{path || "fallback"}}'}</code>.
+              </span>
             </div>
 
             <div className="form-grid-2">
