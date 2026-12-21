@@ -1,5 +1,5 @@
 {
-  "name": "hookdash",
+  "name": "hookrelay",
   "version": "0.1.2",
   "description": "Zero-config, self-hosted webhook gateway with a beautiful dashboard. Receive, queue, retry, and monitor webhooks.",
   "keywords": [
@@ -16,16 +16,16 @@
   "author": "",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/me-npm/hookdash.git"
+    "url": "git+https://github.com/krishnact/hookrelay.git"
   },
   "bugs": {
-    "url": "https://github.com/me-npm/hookdash/issues"
+    "url": "https://github.com/krishnact/hookrelay/issues"
   },
-  "homepage": "https://github.com/me-npm/hookdash#readme",
+  "homepage": "https://github.com/krishnact/hookrelay#readme",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
-    "hookdash": "dist/index.js"
+    "hookrelay": "dist/index.js"
   },
   "files": [
     "dist",

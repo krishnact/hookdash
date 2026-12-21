@@ -167,7 +167,7 @@ export function UserManagement() {
           <div>
             <h2 className="card-title">Local Users</h2>
             <p className="card-subtitle">
-              Only the env-defined admin (<code className="mono">HOOKDASH_USERNAME</code>) can create or manage users. Reset via CLI with <code className="mono">node scripts/reset-password.mjs</code>.
+              Only the env-defined admin (<code className="mono">HOOKRELAY_USERNAME</code>) can create or manage users. Reset via CLI with <code className="mono">node scripts/reset-password.mjs</code>.
             </p>
           </div>
           <button type="button" className="btn btn-primary btn-sm" onClick={openCreate}>

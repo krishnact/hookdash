@@ -7,20 +7,20 @@ const mockPoolQuery = vi.fn();
 
 vi.mock('../src/db/connection.js', () => ({
   getPool: () => ({ query: mockPoolQuery }),
-  resolveDatabaseUrl: () => 'postgres://localhost:5432/hookdash',
+  resolveDatabaseUrl: () => 'postgres://localhost:5432/hookrelay',
   withTransaction: async (fn: (client: { query: typeof mockTxQuery }) => Promise<unknown>) =>
     fn({ query: mockTxQuery }),
 }));
 
 import { DeliveryWorker } from '../src/delivery/worker.js';
-import type { HookdashConfig } from '../src/types/index.js';
+import type { HookRelayConfig } from '../src/types/index.js';
 
-function makeConfig(): HookdashConfig {
+function makeConfig(): HookRelayConfig {
   return {
     server: { port: 9090, host: '127.0.0.1' },
-    database: { url: 'postgres://localhost:5432/hookdash', pool_size: 10 },
+    database: { url: 'postgres://localhost:5432/hookrelay', pool_size: 10 },
     delivery: { ...DEFAULT_DELIVERY_SETTINGS, concurrency: 10, default_max_in_flight: 2 },
-    redis: { key_prefix: 'hookdash:rl' },
+    redis: { key_prefix: 'hookrelay:rl' },
     retention: {
       enabled: true,
       retention_days: 30,

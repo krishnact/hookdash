@@ -122,9 +122,9 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
     const dateTag = new Date().toISOString().slice(0, 10);
     return reply
       .header('Content-Type', 'application/json; charset=utf-8')
-      .header('Content-Disposition', `attachment; filename="hookdash-backup-${dateTag}.json"`)
+      .header('Content-Disposition', `attachment; filename="hookrelay-backup-${dateTag}.json"`)
       .send({
-        format: 'hookdash-backup',
+        format: 'hookrelay-backup',
         version: 1,
         exported_at: new Date().toISOString(),
         includes_pending_events: includePending,
@@ -205,7 +205,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
       warnings: [] as string[],
     };
 
-    const defaults = await getDeliverySettings(db, fastify.hookdashConfig?.delivery);
+    const defaults = await getDeliverySettings(db, fastify.hookrelayConfig?.delivery);
 
     await withTransaction(async (client) => {
       const sourceByName = new Map<string, string>();
@@ -481,16 +481,16 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
         }
 
         if (summary.pending_deliveries_imported > 0) {
-          await client.query("SELECT pg_notify('hookdash_queue_wake', 'backup-restore')");
+          await client.query("SELECT pg_notify('hookrelay_queue_wake', 'backup-restore')");
         }
       }
     });
 
     invalidateAuthTokenCache();
     if (summary.settings > 0) {
-      const next = await getDeliverySettings(db, fastify.hookdashConfig?.delivery).catch(() => null);
+      const next = await getDeliverySettings(db, fastify.hookrelayConfig?.delivery).catch(() => null);
       if (next) settingsEvents.emit('settings:updated', next);
-      await db.query("SELECT pg_notify('hookdash_settings_updated', 'delivery')").catch(() => {});
+      await db.query("SELECT pg_notify('hookrelay_settings_updated', 'delivery')").catch(() => {});
     }
     if (summary.pending_deliveries_imported > 0) {
       deliveryEvents.emit('queue:wake');

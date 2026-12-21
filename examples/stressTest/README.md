@@ -1,4 +1,4 @@
-# hookdash Stress Test Tool
+# hookrelay Stress Test Tool
 
 A concurrent Python webhook load generator **and** built-in callback receiver (`webhook_loadtest.py`) that measures both **gateway ingestion latency** and **end-to-end delivery latency** (avg / p50 / p95 / p99 / max), duplicates, drops, and HTTP errors in real time.
 
@@ -37,9 +37,9 @@ pip install -r requirements.txt
 
 ---
 
-## 2. Configure Source, Auth Token & Endpoint in the hookdash UI
+## 2. Configure Source, Auth Token & Endpoint in the hookrelay UI
 
-Open the hookdash Dashboard (e.g. `http://localhost:9090`) and complete these three steps before starting the test.
+Open the hookrelay Dashboard (e.g. `http://localhost:9090`) and complete these three steps before starting the test.
 
 ### Step A: Create a Source
 
@@ -72,18 +72,18 @@ Matches `--header "Authorization: Bearer YOUR_TOKEN"` in `test1.sh`:
 1. Go to **Routing & Automation → Endpoints**.
 2. In the **New Endpoint** panel:
    - **Target URL:** Point to the machine running `webhook_loadtest.py`:
-     - **hookdash on host (same machine):** `http://127.0.0.1:8080/readTest`
-     - **hookdash in Docker (same machine):** `http://host.docker.internal:8080/readTest`
+     - **hookrelay on host (same machine):** `http://127.0.0.1:8080/readTest`
+     - **hookrelay in Docker (same machine):** `http://host.docker.internal:8080/readTest`
      - **Remote load-test machine:** `http://<loadtest-machine-ip>:8080/readTest`
    - **Source:** Select `test`
    - **Event Filter:** Leave blank *(deliver all events)*
    - **Rate Limit Count / Window:** Leave blank for unlimited
-   - **Max In-Flight Requests (Per Receiver):** **Raise this for high-throughput tests!** By default hookdash caps each receiver at **`5`** concurrent in-flight requests (`default_max_in_flight`) so one slow endpoint can't starve others. Set this to e.g. **`50`** or **`200`** (matching your worker `concurrency` in **Settings → Worker**).
+   - **Max In-Flight Requests (Per Receiver):** **Raise this for high-throughput tests!** By default hookrelay caps each receiver at **`5`** concurrent in-flight requests (`default_max_in_flight`) so one slow endpoint can't starve others. Set this to e.g. **`50`** or **`200`** (matching your worker `concurrency` in **Settings → Worker**).
    - **Batch Size / Batch Window:** Leave blank! *(The load tester checks for top-level `_loadtest` on each callback; batching wraps payloads inside `events: [...]` and will count them as `Unmatched`.)*
    - **Payload Transform:** Leave blank (or preserve `payload._loadtest` if you add a transform).
 3. Click **Add Endpoint**.
 
-> **Firewall tip:** Ensure port `8080` (or whichever `--receive-port` you pick) on the load-test machine is reachable from the hookdash worker pod(s).
+> **Firewall tip:** Ensure port `8080` (or whichever `--receive-port` you pick) on the load-test machine is reachable from the hookrelay worker pod(s).
 
 ---
 
@@ -169,15 +169,15 @@ While running in an interactive terminal:
 
 | Metric | Meaning |
 |---|---|
-| `Target` / `Sending` / `Accepted` | Desired rate, actual sends started, and HTTP `2xx` responses from hookdash |
+| `Target` / `Sending` / `Accepted` | Desired rate, actual sends started, and HTTP `2xx` responses from hookrelay |
 | `Receiving` / `Unique` | Total callbacks received vs. unique sequence IDs matched to this run |
 | `Not yet delivered` | `Sent - Unique` (should drop to `0` after `--drain` finishes) |
-| `In-flight HTTP` | Open HTTP requests from generator to hookdash vs. `--concurrency` |
+| `In-flight HTTP` | Open HTTP requests from generator to hookrelay vs. `--concurrency` |
 | `Unscheduled (capacity)` | Requests skipped because `--concurrency` was saturated (open-loop pacing) |
 | `Duplicates` | Sequence IDs delivered more than once |
 | `Unmatched` | Callbacks missing/mismatched `_loadtest` metadata (e.g., from an old run or wrapped/transformed body) |
 | `Delivery delay` | End-to-end latency from generator send time to callback arrival (`avg`, `p50`, `p95`, `p99`, `max`) |
-| `Gateway HTTP response` | Time until hookdash responds to `POST /webhook/:source` headers (`202 Accepted`) |
+| `Gateway HTTP response` | Time until hookrelay responds to `POST /webhook/:source` headers (`202 Accepted`) |
 
 ---
 
@@ -186,7 +186,7 @@ While running in an interactive terminal:
 | Flag | Default | Description |
 |---|---|---|
 | `-t`, `--template` | *(required)* | Jinja2 JSON template file |
-| `-e`, `--endpoint` | *(required)* | hookdash HTTP(S) `POST /webhook/:source` URL |
+| `-e`, `--endpoint` | *(required)* | hookrelay HTTP(S) `POST /webhook/:source` URL |
 | `-H`, `--header` | `[]` | Repeatable `'Name: Value'` header |
 | `--headers-file` | *(none)* | Path to JSON file of outgoing headers (string values) |
 | `--listen-host` | `0.0.0.0` | Interface for the built-in callback receiver |
@@ -195,7 +195,7 @@ While running in an interactive terminal:
 | `-r`, `--rate` | `100` | Initial target requests/sec |
 | `--step` | `100` | Rate increment/decrement for arrow/`+`/`-` keys |
 | `--max-rate` | `10000` | Upper cap for interactive rate |
-| `-c`, `--concurrency` | `200` | Max concurrent outbound HTTP requests to hookdash |
+| `-c`, `--concurrency` | `200` | Max concurrent outbound HTTP requests to hookrelay |
 | `--timeout` | `10` | Per-request HTTP timeout (seconds) |
 | `--duration` | `0` | Stop sending after N seconds (`0` = run until `Q`/`Ctrl+C`) |
 | `--drain` | `10` | Seconds to keep receiving callbacks after sending stops |
@@ -239,5 +239,5 @@ Available Jinja2 variables and helpers:
 - **HTTP `401` errors on `POST /webhook/test`:**
   - Verify the token in `--header "Authorization: Bearer ..."` matches an **Enabled**, non-expired token assigned to source `test` in **Auth Tokens**.
 - **Endpoints show `circuit open` or `Timeout`:**
-  - Confirm the callback URL (`http://<host>:8080/readTest`) is reachable from the hookdash **worker** container/machine (not just your browser).
+  - Confirm the callback URL (`http://<host>:8080/readTest`) is reachable from the hookrelay **worker** container/machine (not just your browser).
   - Use **Diagnostics → Queue & Endpoints → Reset Circuit** after fixing connectivity.

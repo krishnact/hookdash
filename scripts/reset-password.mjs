@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Reset a local database-backed hookdash user's password and revoke all their sessions.
+ * Reset a local database-backed hookrelay user's password and revoke all their sessions.
  *
  * Usage:
  *   node scripts/reset-password.mjs --username alice
@@ -8,7 +8,7 @@
  *   node scripts/reset-password.mjs --username alice --password "strong-password" --unlock --must-change
  *
  * Inside Docker Compose:
- *   docker compose exec hookdash node scripts/reset-password.mjs --username alice
+ *   docker compose exec hookrelay node scripts/reset-password.mjs --username alice
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -128,7 +128,7 @@ async function main() {
   }
 
   const dbUrl =
-    args.dbUrl || process.env.DATABASE_URL || 'postgres://hookdash:hookdash@localhost:5432/hookdash';
+    args.dbUrl || process.env.DATABASE_URL || 'postgres://hookrelay:hookrelay@localhost:5432/hookrelay';
   const pool = new Pool({ connectionString: dbUrl, max: 1 });
 
   try {

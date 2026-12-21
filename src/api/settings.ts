@@ -141,7 +141,7 @@ export const settingsRoutes: FastifyPluginAsync = async (fastify) => {
   const { db } = fastify;
 
   fastify.get('/retry', async () => {
-    return getDeliverySettingsState(db, fastify.hookdashConfig?.delivery);
+    return getDeliverySettingsState(db, fastify.hookrelayConfig?.delivery);
   });
 
   fastify.put('/retry', async (request, reply) => {
@@ -153,7 +153,7 @@ export const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(400).send({ error: message });
     }
 
-    const current = await getDeliverySettings(db, fastify.hookdashConfig?.delivery);
+    const current = await getDeliverySettings(db, fastify.hookrelayConfig?.delivery);
     const merged = { ...current, ...partialParsed.data };
     const fullParsed = deliverySettingsSchema.safeParse(merged);
     if (!fullParsed.success) {
@@ -163,11 +163,11 @@ export const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(400).send({ error: message });
     }
 
-    return saveDeliverySettings(db, fullParsed.data, fastify.hookdashConfig?.delivery);
+    return saveDeliverySettings(db, fullParsed.data, fastify.hookrelayConfig?.delivery);
   });
 
   fastify.delete('/retry', async () => {
-    return resetDeliverySettings(db, fastify.hookdashConfig?.delivery);
+    return resetDeliverySettings(db, fastify.hookrelayConfig?.delivery);
   });
 
   fastify.get('/retention', async () => {
@@ -186,7 +186,7 @@ export const settingsRoutes: FastifyPluginAsync = async (fastify) => {
     const record = await saveRetentionSettings(
       db,
       partialParsed.data,
-      fastify.hookdashConfig?.retention,
+      fastify.hookrelayConfig?.retention,
     );
     return {
       ...record,
@@ -195,7 +195,7 @@ export const settingsRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   fastify.delete('/retention', async () => {
-    const record = await resetRetentionSettings(db, fastify.hookdashConfig?.retention);
+    const record = await resetRetentionSettings(db, fastify.hookrelayConfig?.retention);
     return {
       ...record,
       status: await fastify.retentionCleaner.getStatus(),

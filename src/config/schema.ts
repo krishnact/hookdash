@@ -72,7 +72,7 @@ export const configSchema = z.object({
   }).default({}),
 
   database: z.object({
-    url: z.string().min(1).default('postgres://hookdash:hookdash@localhost:5432/hookdash'),
+    url: z.string().min(1).default('postgres://hookrelay:hookrelay@localhost:5432/hookrelay'),
     pool_size: z.number().int().min(1).max(200).default(20),
   }).default({}),
 
@@ -80,7 +80,7 @@ export const configSchema = z.object({
 
   redis: z.object({
     url: z.string().min(1).optional(),
-    key_prefix: z.string().min(1).default('hookdash:rl'),
+    key_prefix: z.string().min(1).default('hookrelay:rl'),
   }).default({}),
 
   retention: retentionSettingsBaseSchema.default({}),

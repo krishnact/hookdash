@@ -77,20 +77,20 @@ export async function renderPrometheusMetrics(ctx: MetricsSnapshotContext): Prom
     }
   };
 
-  emitCounterMap('hookdash_events_received_total', 'Total webhook events accepted by source.', 'source', eventsReceived);
-  emitCounterMap('hookdash_events_rate_limited_total', 'Total incoming webhook requests rejected with HTTP 429 due to source rate limits.', 'source', eventsRateLimited);
-  emitCounterMap('hookdash_events_invalid_signature_total', 'Total incoming webhook requests rejected due to invalid signatures.', 'source', eventsInvalidSig);
-  emitCounterMap('hookdash_deliveries_total', 'Total webhook delivery attempts completed by resulting status.', 'status', deliveriesTotal);
-  emitCounterMap('hookdash_deliveries_rate_limited_total', 'Total webhook deliveries deferred due to endpoint rate limits.', 'endpoint_id', deliveriesRateLimited);
+  emitCounterMap('hookrelay_events_received_total', 'Total webhook events accepted by source.', 'source', eventsReceived);
+  emitCounterMap('hookrelay_events_rate_limited_total', 'Total incoming webhook requests rejected with HTTP 429 due to source rate limits.', 'source', eventsRateLimited);
+  emitCounterMap('hookrelay_events_invalid_signature_total', 'Total incoming webhook requests rejected due to invalid signatures.', 'source', eventsInvalidSig);
+  emitCounterMap('hookrelay_deliveries_total', 'Total webhook delivery attempts completed by resulting status.', 'status', deliveriesTotal);
+  emitCounterMap('hookrelay_deliveries_rate_limited_total', 'Total webhook deliveries deferred due to endpoint rate limits.', 'endpoint_id', deliveriesRateLimited);
 
-  lines.push('# HELP hookdash_delivery_duration_seconds Outbound webhook delivery HTTP duration in seconds.');
-  lines.push('# TYPE hookdash_delivery_duration_seconds histogram');
+  lines.push('# HELP hookrelay_delivery_duration_seconds Outbound webhook delivery HTTP duration in seconds.');
+  lines.push('# TYPE hookrelay_delivery_duration_seconds histogram');
   for (let i = 0; i < DURATION_BUCKETS.length; i++) {
-    lines.push(`hookdash_delivery_duration_seconds_bucket{le="${DURATION_BUCKETS[i]}"} ${durationBucketCounts[i]}`);
+    lines.push(`hookrelay_delivery_duration_seconds_bucket{le="${DURATION_BUCKETS[i]}"} ${durationBucketCounts[i]}`);
   }
-  lines.push(`hookdash_delivery_duration_seconds_bucket{le="+Inf"} ${durationBucketCounts[DURATION_BUCKETS.length]}`);
-  lines.push(`hookdash_delivery_duration_seconds_sum ${durationSum.toFixed(6)}`);
-  lines.push(`hookdash_delivery_duration_seconds_count ${durationCount}`);
+  lines.push(`hookrelay_delivery_duration_seconds_bucket{le="+Inf"} ${durationBucketCounts[DURATION_BUCKETS.length]}`);
+  lines.push(`hookrelay_delivery_duration_seconds_sum ${durationSum.toFixed(6)}`);
+  lines.push(`hookrelay_delivery_duration_seconds_count ${durationCount}`);
 
   const [deliveryRes, countsRes] = await Promise.all([
     ctx.db.query<{ status: string; count: string }>(
@@ -121,83 +121,83 @@ export async function renderPrometheusMetrics(ctx: MetricsSnapshotContext): Prom
     statusCounts.set(row.status, Number(row.count));
   }
 
-  lines.push('# HELP hookdash_queue_deliveries Current count of delivery rows by status.');
-  lines.push('# TYPE hookdash_queue_deliveries gauge');
+  lines.push('# HELP hookrelay_queue_deliveries Current count of delivery rows by status.');
+  lines.push('# TYPE hookrelay_queue_deliveries gauge');
   for (const [status, count] of statusCounts.entries()) {
-    lines.push(`hookdash_queue_deliveries{status="${status}"} ${count}`);
+    lines.push(`hookrelay_queue_deliveries{status="${status}"} ${count}`);
   }
 
   const c = countsRes.rows[0];
-  lines.push('# HELP hookdash_events_stored Total webhook events currently stored in PostgreSQL.');
-  lines.push('# TYPE hookdash_events_stored gauge');
-  lines.push(`hookdash_events_stored ${Number(c?.events_stored ?? 0)}`);
+  lines.push('# HELP hookrelay_events_stored Total webhook events currently stored in PostgreSQL.');
+  lines.push('# TYPE hookrelay_events_stored gauge');
+  lines.push(`hookrelay_events_stored ${Number(c?.events_stored ?? 0)}`);
 
-  lines.push('# HELP hookdash_sources_active Number of active webhook sources.');
-  lines.push('# TYPE hookdash_sources_active gauge');
-  lines.push(`hookdash_sources_active ${Number(c?.active_sources ?? 0)}`);
+  lines.push('# HELP hookrelay_sources_active Number of active webhook sources.');
+  lines.push('# TYPE hookrelay_sources_active gauge');
+  lines.push(`hookrelay_sources_active ${Number(c?.active_sources ?? 0)}`);
 
-  lines.push('# HELP hookdash_endpoints_active Number of active forwarding endpoints.');
-  lines.push('# TYPE hookdash_endpoints_active gauge');
-  lines.push(`hookdash_endpoints_active ${Number(c?.active_endpoints ?? 0)}`);
+  lines.push('# HELP hookrelay_endpoints_active Number of active forwarding endpoints.');
+  lines.push('# TYPE hookrelay_endpoints_active gauge');
+  lines.push(`hookrelay_endpoints_active ${Number(c?.active_endpoints ?? 0)}`);
 
-  lines.push('# HELP hookdash_endpoints_circuit_open Number of endpoints with open circuit breakers.');
-  lines.push('# TYPE hookdash_endpoints_circuit_open gauge');
-  lines.push(`hookdash_endpoints_circuit_open ${Number(c?.open_circuits ?? 0)}`);
+  lines.push('# HELP hookrelay_endpoints_circuit_open Number of endpoints with open circuit breakers.');
+  lines.push('# TYPE hookrelay_endpoints_circuit_open gauge');
+  lines.push(`hookrelay_endpoints_circuit_open ${Number(c?.open_circuits ?? 0)}`);
 
-  lines.push('# HELP hookdash_worker_in_flight Number of outbound deliveries currently in flight.');
-  lines.push('# TYPE hookdash_worker_in_flight gauge');
-  lines.push(`hookdash_worker_in_flight ${ctx.inFlightCount}`);
+  lines.push('# HELP hookrelay_worker_in_flight Number of outbound deliveries currently in flight.');
+  lines.push('# TYPE hookrelay_worker_in_flight gauge');
+  lines.push(`hookrelay_worker_in_flight ${ctx.inFlightCount}`);
 
   if (ctx.dbSizeBytes !== null) {
-    lines.push('# HELP hookdash_db_size_bytes PostgreSQL database size on disk in bytes.');
-    lines.push('# TYPE hookdash_db_size_bytes gauge');
-    lines.push(`hookdash_db_size_bytes ${ctx.dbSizeBytes}`);
+    lines.push('# HELP hookrelay_db_size_bytes PostgreSQL database size on disk in bytes.');
+    lines.push('# TYPE hookrelay_db_size_bytes gauge');
+    lines.push(`hookrelay_db_size_bytes ${ctx.dbSizeBytes}`);
   }
 
-  lines.push('# HELP hookdash_rate_limiter_redis_connected Whether the Redis rate limiter client is connected (1=yes, 0=no).');
-  lines.push('# TYPE hookdash_rate_limiter_redis_connected gauge');
-  lines.push(`hookdash_rate_limiter_redis_connected ${ctx.redisConnected ? 1 : 0}`);
+  lines.push('# HELP hookrelay_rate_limiter_redis_connected Whether the Redis rate limiter client is connected (1=yes, 0=no).');
+  lines.push('# TYPE hookrelay_rate_limiter_redis_connected gauge');
+  lines.push(`hookrelay_rate_limiter_redis_connected ${ctx.redisConnected ? 1 : 0}`);
 
   if (ctx.spoolPendingFiles !== undefined) {
-    lines.push('# HELP hookdash_spool_pending_files Number of incoming webhook files waiting in the disk write-ahead spool.');
-    lines.push('# TYPE hookdash_spool_pending_files gauge');
-    lines.push(`hookdash_spool_pending_files ${ctx.spoolPendingFiles}`);
+    lines.push('# HELP hookrelay_spool_pending_files Number of incoming webhook files waiting in the disk write-ahead spool.');
+    lines.push('# TYPE hookrelay_spool_pending_files gauge');
+    lines.push(`hookrelay_spool_pending_files ${ctx.spoolPendingFiles}`);
   }
   if (ctx.spoolRejectedFiles !== undefined) {
-    lines.push('# HELP hookdash_spool_rejected_files Number of rejected webhook files preserved in spool/rejected.');
-    lines.push('# TYPE hookdash_spool_rejected_files gauge');
-    lines.push(`hookdash_spool_rejected_files ${ctx.spoolRejectedFiles}`);
+    lines.push('# HELP hookrelay_spool_rejected_files Number of rejected webhook files preserved in spool/rejected.');
+    lines.push('# TYPE hookrelay_spool_rejected_files gauge');
+    lines.push(`hookrelay_spool_rejected_files ${ctx.spoolRejectedFiles}`);
   }
   if (ctx.spoolRecycleBinFiles !== undefined) {
-    lines.push('# HELP hookdash_spool_recycle_bin_files Number of preserved webhook files waiting in spool/recycle-bin (alert when > 0).');
-    lines.push('# TYPE hookdash_spool_recycle_bin_files gauge');
-    lines.push(`hookdash_spool_recycle_bin_files ${ctx.spoolRecycleBinFiles}`);
+    lines.push('# HELP hookrelay_spool_recycle_bin_files Number of preserved webhook files waiting in spool/recycle-bin (alert when > 0).');
+    lines.push('# TYPE hookrelay_spool_recycle_bin_files gauge');
+    lines.push(`hookrelay_spool_recycle_bin_files ${ctx.spoolRecycleBinFiles}`);
 
-    lines.push('# HELP hookdash_spool_recycle_bin_non_empty Whether spool/recycle-bin contains files awaiting review or cleanup (1=yes, 0=no).');
-    lines.push('# TYPE hookdash_spool_recycle_bin_non_empty gauge');
-    lines.push(`hookdash_spool_recycle_bin_non_empty ${ctx.spoolRecycleBinFiles > 0 ? 1 : 0}`);
+    lines.push('# HELP hookrelay_spool_recycle_bin_non_empty Whether spool/recycle-bin contains files awaiting review or cleanup (1=yes, 0=no).');
+    lines.push('# TYPE hookrelay_spool_recycle_bin_non_empty gauge');
+    lines.push(`hookrelay_spool_recycle_bin_non_empty ${ctx.spoolRecycleBinFiles > 0 ? 1 : 0}`);
   }
-  lines.push('# HELP hookdash_spool_moved_to_recycle_bin_total Total webhook files moved to spool/recycle-bin in this process session.');
-  lines.push('# TYPE hookdash_spool_moved_to_recycle_bin_total counter');
-  lines.push(`hookdash_spool_moved_to_recycle_bin_total ${ctx.spoolMovedToRecycleBinTotal ?? spoolMovedToRecycleBinTotal}`);
+  lines.push('# HELP hookrelay_spool_moved_to_recycle_bin_total Total webhook files moved to spool/recycle-bin in this process session.');
+  lines.push('# TYPE hookrelay_spool_moved_to_recycle_bin_total counter');
+  lines.push(`hookrelay_spool_moved_to_recycle_bin_total ${ctx.spoolMovedToRecycleBinTotal ?? spoolMovedToRecycleBinTotal}`);
   if (ctx.spoolWarning !== undefined) {
-    lines.push('# HELP hookdash_spool_warning Whether any disk spool warning is active (threshold exceeded or recycle bin non-empty) (1=yes, 0=no).');
-    lines.push('# TYPE hookdash_spool_warning gauge');
-    lines.push(`hookdash_spool_warning ${ctx.spoolWarning ? 1 : 0}`);
+    lines.push('# HELP hookrelay_spool_warning Whether any disk spool warning is active (threshold exceeded or recycle bin non-empty) (1=yes, 0=no).');
+    lines.push('# TYPE hookrelay_spool_warning gauge');
+    lines.push(`hookrelay_spool_warning ${ctx.spoolWarning ? 1 : 0}`);
   }
   if (ctx.spoolCountsApproximate !== undefined) {
-    lines.push('# HELP hookdash_spool_counts_approximate Whether spool file counts hit the bounded scan cap (1=approximate, 0=exact).');
-    lines.push('# TYPE hookdash_spool_counts_approximate gauge');
-    lines.push(`hookdash_spool_counts_approximate ${ctx.spoolCountsApproximate ? 1 : 0}`);
+    lines.push('# HELP hookrelay_spool_counts_approximate Whether spool file counts hit the bounded scan cap (1=approximate, 0=exact).');
+    lines.push('# TYPE hookrelay_spool_counts_approximate gauge');
+    lines.push(`hookrelay_spool_counts_approximate ${ctx.spoolCountsApproximate ? 1 : 0}`);
   }
 
-  lines.push('# HELP hookdash_process_uptime_seconds Process uptime in seconds.');
-  lines.push('# TYPE hookdash_process_uptime_seconds gauge');
-  lines.push(`hookdash_process_uptime_seconds ${Math.round(process.uptime())}`);
+  lines.push('# HELP hookrelay_process_uptime_seconds Process uptime in seconds.');
+  lines.push('# TYPE hookrelay_process_uptime_seconds gauge');
+  lines.push(`hookrelay_process_uptime_seconds ${Math.round(process.uptime())}`);
 
-  lines.push('# HELP hookdash_process_memory_rss_bytes Process resident set size in bytes.');
-  lines.push('# TYPE hookdash_process_memory_rss_bytes gauge');
-  lines.push(`hookdash_process_memory_rss_bytes ${process.memoryUsage().rss}`);
+  lines.push('# HELP hookrelay_process_memory_rss_bytes Process resident set size in bytes.');
+  lines.push('# TYPE hookrelay_process_memory_rss_bytes gauge');
+  lines.push(`hookrelay_process_memory_rss_bytes ${process.memoryUsage().rss}`);
 
   return `${lines.join('\n')}\n`;
 }

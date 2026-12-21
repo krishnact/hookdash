@@ -108,7 +108,7 @@ export function AccountSettings({ user, onPasswordChanged }: AccountSettingsProp
           <div className="card-body">
             <div className="banner banner-warning">
               <span>
-                Update <code className="mono">HOOKDASH_PASSWORD</code> in <code className="mono">.env</code> and restart the container to change the env admin password.
+                Update <code className="mono">HOOKRELAY_PASSWORD</code> in <code className="mono">.env</code> and restart the container to change the env admin password.
               </span>
             </div>
           </div>

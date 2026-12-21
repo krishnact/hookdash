@@ -299,7 +299,7 @@ export function AuthTokens({ sources, onChanged }: AuthTokensProps) {
               Source Auth Tokens
               <HelpTooltip
                 label="Source Auth Tokens"
-                text="Link multiple named tokens to a source (for per-client keys or zero-downtime rotation), or share one token across multiple sources. Pass via Authorization: Bearer <token>, X-API-Key, or X-Hookdash-Token."
+                text="Link multiple named tokens to a source (for per-client keys or zero-downtime rotation), or share one token across multiple sources. Pass via Authorization: Bearer <token>, X-API-Key, or X-HookRelay-Token."
               />
             </h2>
             <p className="card-subtitle">

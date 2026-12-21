@@ -40,7 +40,7 @@ const PRESETS: {
     issuerPlaceholder: 'https://auth.example.com',
     scopes: 'openid profile email urn:zitadel:iam:org:project:roles',
     adminClaim: 'urn:zitadel:iam:org:project:roles',
-    adminClaimPlaceholder: 'hookdash-admin',
+    adminClaimPlaceholder: 'hookrelay-admin',
     note: 'Supports both Confidential (Client Secret) and Public PKCE apps. Role map claim works automatically.',
   },
   {
@@ -48,10 +48,10 @@ const PRESETS: {
     label: 'Authentik',
     defaultSlug: 'authentik',
     defaultName: 'Authentik',
-    issuerPlaceholder: 'https://authentik.example.com/application/o/hookdash/',
+    issuerPlaceholder: 'https://authentik.example.com/application/o/hookrelay/',
     scopes: 'openid profile email',
     adminClaim: 'groups',
-    adminClaimPlaceholder: 'hookdash-admins',
+    adminClaimPlaceholder: 'hookrelay-admins',
     note: 'Use the OpenID Provider Issuer URL shown in Authentik.',
   },
   {
@@ -62,7 +62,7 @@ const PRESETS: {
     issuerPlaceholder: 'https://keycloak.example.com/realms/main',
     scopes: 'openid profile email',
     adminClaim: 'realm_access.roles',
-    adminClaimPlaceholder: 'hookdash-admin',
+    adminClaimPlaceholder: 'hookrelay-admin',
     note: 'Supports nested role paths like realm_access.roles.',
   },
   {
@@ -84,7 +84,7 @@ const PRESETS: {
     issuerPlaceholder: 'https://login.microsoftonline.com/<TENANT_ID>/v2.0',
     scopes: 'openid profile email',
     adminClaim: 'roles',
-    adminClaimPlaceholder: 'hookdash.admin',
+    adminClaimPlaceholder: 'hookrelay.admin',
     note: 'Replace <TENANT_ID> with your Entra directory tenant ID.',
   },
   {
@@ -95,7 +95,7 @@ const PRESETS: {
     issuerPlaceholder: 'https://your-org.okta.com/oauth2/default',
     scopes: 'openid profile email',
     adminClaim: 'groups',
-    adminClaimPlaceholder: 'hookdash-admin',
+    adminClaimPlaceholder: 'hookrelay-admin',
     note: 'Standard Okta OIDC authorization server.',
   },
   {
@@ -105,7 +105,7 @@ const PRESETS: {
     defaultName: 'Auth0',
     issuerPlaceholder: 'https://your-tenant.us.auth0.com/',
     scopes: 'openid profile email',
-    adminClaim: 'https://hookdash.example.com/roles',
+    adminClaim: 'https://hookrelay.example.com/roles',
     adminClaimPlaceholder: 'admin',
     note: 'Add a custom Action in Auth0 if mapping admin roles.',
   },

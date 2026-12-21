@@ -162,7 +162,7 @@ export interface DeliveryConfig {
   circuit_cooldown_ms: number;
 }
 
-export interface HookdashConfig {
+export interface HookRelayConfig {
   server: ServerConfig;
   database: DatabaseConfig;
   delivery: DeliveryConfig;

@@ -145,7 +145,7 @@ export const oidcPublicRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
-  // GET /api/auth/oidc/:slug/callback — verify tokens, provision/link user, issue hd_session cookie
+  // GET /api/auth/oidc/:slug/callback — verify tokens, provision/link user, issue hr_session cookie
   fastify.get('/:slug/callback', async (request, reply) => {
     const { slug } = request.params as { slug: string };
     const rawTx = (request as typeof request & { cookies?: Record<string, string | undefined> })
@@ -249,7 +249,7 @@ export const oidcPublicRoutes: FastifyPluginAsync = async (fastify) => {
         );
 
         let finalUsername = baseUsername;
-        const envUsername = (process.env.HOOKDASH_USERNAME ?? '').trim().toLowerCase();
+        const envUsername = (process.env.HOOKRELAY_USERNAME ?? '').trim().toLowerCase();
         for (let attempt = 0; attempt < 10; attempt++) {
           const check = await db.query('SELECT 1 FROM users WHERE username = $1', [finalUsername]);
           if (check.rowCount === 0 && finalUsername !== envUsername) break;

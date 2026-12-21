@@ -143,7 +143,7 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
     }
     if (user.is_env_admin || user.id === 'anon') {
       return reply.status(400).send({
-        error: 'The env-defined admin password is managed via HOOKDASH_PASSWORD in .env.',
+        error: 'The env-defined admin password is managed via HOOKRELAY_PASSWORD in .env.',
       });
     }
 

@@ -21,7 +21,7 @@ export interface AuthenticatedUser {
   owner_key: string;
 }
 
-export const SESSION_COOKIE_NAME = 'hd_session';
+export const SESSION_COOKIE_NAME = 'hr_session';
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const BCRYPT_ROUNDS = 12;
 export const USERNAME_REGEX = /^[a-z0-9][a-z0-9._-]{2,39}$/;
@@ -64,12 +64,12 @@ export async function verifyPassword(plain: string, hash: string): Promise<boole
 /**
  * Load Web UI super-admin credentials from environment variables.
  * Returns null when neither variable is set.
- * Throws if only one of HOOKDASH_USERNAME / HOOKDASH_PASSWORD is set.
+ * Throws if only one of HOOKRELAY_USERNAME / HOOKRELAY_PASSWORD is set.
  */
 export function loadAuthConfig(env: NodeJS.ProcessEnv = process.env): AuthConfig | null {
-  const rawUsername = env.HOOKDASH_USERNAME ?? '';
+  const rawUsername = env.HOOKRELAY_USERNAME ?? '';
   const username = rawUsername.trim();
-  const password = env.HOOKDASH_PASSWORD ?? '';
+  const password = env.HOOKRELAY_PASSWORD ?? '';
 
   if (!username && !password) {
     return null;
@@ -77,7 +77,7 @@ export function loadAuthConfig(env: NodeJS.ProcessEnv = process.env): AuthConfig
 
   if (!username || !password) {
     throw new Error(
-      'Both HOOKDASH_USERNAME and HOOKDASH_PASSWORD must be set to enable env admin authentication.',
+      'Both HOOKRELAY_USERNAME and HOOKRELAY_PASSWORD must be set to enable env admin authentication.',
     );
   }
 
@@ -97,7 +97,7 @@ export function buildEnvAdminUser(auth: AuthConfig): AuthenticatedUser {
 }
 
 function deriveEnvSessionKey(auth: AuthConfig): Buffer {
-  return sha256(`hookdash-env-session:${auth.username}:${auth.password}`);
+  return sha256(`hookrelay-env-session:${auth.username}:${auth.password}`);
 }
 
 export function createEnvSessionToken(auth: AuthConfig, ttlMs = SESSION_TTL_MS): string {
@@ -494,7 +494,7 @@ export function createAuthHook(envAuth: AuthConfig | null, db?: Pool) {
       // Only send WWW-Authenticate when the client used an Authorization header
       // (keeps curl -u working without triggering a browser Basic Auth popup).
       if (request.headers.authorization) {
-        reply.header('WWW-Authenticate', 'Basic realm="hookdash", charset="UTF-8"');
+        reply.header('WWW-Authenticate', 'Basic realm="hookrelay", charset="UTF-8"');
       }
       await reply.status(401).send({ error: 'Authentication required' });
       return;

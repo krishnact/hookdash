@@ -49,7 +49,7 @@ function constantTimeHexEqual(a: string, b: string): boolean {
  * Extract an inbound source auth token from standard HTTP headers:
  * - Authorization: Bearer <token>
  * - X-API-Key: <token>
- * - X-Hookdash-Token: <token>
+ * - X-HookRelay-Token: <token>
  */
 export function extractSourceAuthToken(headers: Record<string, string>): string | null {
   const authHeader = headers['authorization'];
@@ -63,7 +63,7 @@ export function extractSourceAuthToken(headers: Record<string, string>): string 
     return apiKey.trim();
   }
 
-  const customToken = headers['x-hookdash-token'];
+  const customToken = headers['x-hookrelay-token'];
   if (typeof customToken === 'string' && customToken.trim().length > 0) {
     return customToken.trim();
   }
@@ -161,7 +161,7 @@ export async function verifySourceAuthToken(
     return {
       allowed: false,
       required: true,
-      reason: 'Missing auth token. Pass Authorization: Bearer <token>, X-API-Key, or X-Hookdash-Token.',
+      reason: 'Missing auth token. Pass Authorization: Bearer <token>, X-API-Key, or X-HookRelay-Token.',
     };
   }
 

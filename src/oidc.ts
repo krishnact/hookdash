@@ -17,7 +17,7 @@ export const OIDC_PROVIDER_TYPES = [
 
 export type OidcProviderType = (typeof OIDC_PROVIDER_TYPES)[number];
 
-export const OIDC_TX_COOKIE_NAME = 'hd_oidc_tx';
+export const OIDC_TX_COOKIE_NAME = 'hr_oidc_tx';
 export const OIDC_TX_TTL_MS = 10 * 60 * 1000;
 export const OIDC_PASSWORD_SENTINEL = '!oidc!';
 
@@ -50,9 +50,9 @@ export interface OidcTransaction {
 const FALLBACK_TX_SECRET = randomBytes(32);
 
 function getTxSigningKey(): Buffer {
-  const envSeed = process.env.HOOKDASH_PASSWORD || process.env.OIDC_STATE_SECRET || '';
+  const envSeed = process.env.HOOKRELAY_PASSWORD || process.env.OIDC_STATE_SECRET || '';
   if (envSeed) {
-    return createHmac('sha256', envSeed).update('hookdash-oidc-tx-key').digest();
+    return createHmac('sha256', envSeed).update('hookrelay-oidc-tx-key').digest();
   }
   return FALLBACK_TX_SECRET;
 }
@@ -122,11 +122,11 @@ export async function discoverOidcConfig(provider: Pick<OidcProviderRow, 'issuer
 }
 
 /**
- * Resolve a user's Hookdash role from OIDC ID token / UserInfo claims.
+ * Resolve a user's HookRelay role from OIDC ID token / UserInfo claims.
  * Supports:
- * - plain string claim:      { role: "hookdash-admin" }
- * - string array claim:      { groups: ["dev", "hookdash-admin"] }
- * - Zitadel role object map: { "urn:zitadel:iam:org:project:roles": { "hookdash-admin": { ... } } }
+ * - plain string claim:      { role: "hookrelay-admin" }
+ * - string array claim:      { groups: ["dev", "hookrelay-admin"] }
+ * - Zitadel role object map: { "urn:zitadel:iam:org:project:roles": { "hookrelay-admin": { ... } } }
  * - dotted nested paths:     { "realm_access": { "roles": ["admin"] } }
  */
 export function resolveRoleFromClaims(

@@ -134,9 +134,9 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
     const dateTag = new Date().toISOString().slice(0, 10);
     return reply
       .header('Content-Type', 'application/json; charset=utf-8')
-      .header('Content-Disposition', `attachment; filename="hookdash-sources-${dateTag}.json"`)
+      .header('Content-Disposition', `attachment; filename="hookrelay-sources-${dateTag}.json"`)
       .send({
-        format: 'hookdash-sources',
+        format: 'hookrelay-sources',
         version: 1,
         exported_at: new Date().toISOString(),
         includes_secrets: includeSecrets,

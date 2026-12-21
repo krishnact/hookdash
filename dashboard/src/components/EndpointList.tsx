@@ -69,7 +69,7 @@ export function EndpointList({ sources, onNavigateToSources, isAdmin = true }: E
     try {
       setFeedback(null);
       const data = await api.exportEndpoints();
-      const filename = `hookdash-endpoints-${todayDateTag()}.json`;
+      const filename = `hookrelay-endpoints-${todayDateTag()}.json`;
       downloadJsonFile(data, filename);
       setFeedback({ type: 'success', message: `Exported ${data.endpoints?.length ?? 0} endpoint(s) to ${filename}.` });
     } catch (err: any) {
@@ -908,7 +908,7 @@ export function EndpointList({ sources, onNavigateToSources, isAdmin = true }: E
               </div>
             </div>
             <span className="field-hint" style={{ marginTop: '-6px' }}>
-              Leave blank to send one event per HTTP POST. Batches send <code className="mono">x-hookdash-batch: true</code>.
+              Leave blank to send one event per HTTP POST. Batches send <code className="mono">x-hookrelay-batch: true</code>.
             </span>
 
             <TransformEditor

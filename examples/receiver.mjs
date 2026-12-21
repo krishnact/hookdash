@@ -1,5 +1,5 @@
 /**
- * Lightweight zero-dependency example destination server for hookdash.
+ * Lightweight zero-dependency example destination server for hookrelay.
  *
  * Exposes two working webhook destination endpoints:
  *   - POST http://localhost:3001/webhooks/orders
@@ -30,10 +30,10 @@ function record(route, req, rawBody) {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     route,
     received_at: new Date().toISOString(),
-    event_id: req.headers['x-hookdash-event-id'] ?? null,
-    delivery_id: req.headers['x-hookdash-delivery-id'] ?? null,
-    attempt: req.headers['x-hookdash-attempt'] ?? null,
-    is_batch: req.headers['x-hookdash-batch'] === 'true',
+    event_id: req.headers['x-hookrelay-event-id'] ?? null,
+    delivery_id: req.headers['x-hookrelay-delivery-id'] ?? null,
+    attempt: req.headers['x-hookrelay-attempt'] ?? null,
+    is_batch: req.headers['x-hookrelay-batch'] === 'true',
     payload: parsed,
   };
 
@@ -60,7 +60,7 @@ const server = http.createServer((req, res) => {
     res.end(
       JSON.stringify(
         {
-          service: 'hookdash example webhook receiver',
+          service: 'hookrelay example webhook receiver',
           endpoints: [
             `POST http://localhost:${PORT}/webhooks/orders`,
             `POST http://localhost:${PORT}/webhooks/payments`,
@@ -93,7 +93,7 @@ const server = http.createServer((req, res) => {
 
 server.listen(PORT, HOST, () => {
   console.log('');
-  console.log(`  hookdash example receiver listening on http://localhost:${PORT}`);
+  console.log(`  hookrelay example receiver listening on http://localhost:${PORT}`);
   console.log(`  - Orders destination:   POST http://localhost:${PORT}/webhooks/orders`);
   console.log(`  - Payments destination: POST http://localhost:${PORT}/webhooks/payments`);
   console.log(`  - Inspect received:     GET  http://localhost:${PORT}/`);

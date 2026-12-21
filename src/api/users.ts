@@ -82,10 +82,10 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
       });
     }
 
-    const envUsername = (process.env.HOOKDASH_USERNAME ?? '').trim().toLowerCase();
+    const envUsername = (process.env.HOOKRELAY_USERNAME ?? '').trim().toLowerCase();
     if (envUsername && username === envUsername) {
       return reply.status(409).send({
-        error: 'Username conflicts with the env-defined admin HOOKDASH_USERNAME.',
+        error: 'Username conflicts with the env-defined admin HOOKRELAY_USERNAME.',
       });
     }
 

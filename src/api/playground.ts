@@ -61,7 +61,7 @@ export const playgroundRoutes: FastifyPluginAsync = async (fastify) => {
 
     const headers: Record<string, string> = {
       'content-type': 'application/json',
-      'x-hookdash-playground': 'true',
+      'x-hookrelay-playground': 'true',
     };
 
     if (body.headers && typeof body.headers === 'object') {

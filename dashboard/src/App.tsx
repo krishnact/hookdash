@@ -26,7 +26,7 @@ import {
   type SettingsTab,
 } from './utils/router.ts';
 
-const PAUSED_STORAGE_KEY = 'hookdash.updatesPaused';
+const PAUSED_STORAGE_KEY = 'hookrelay.updatesPaused';
 
 const PAGE_META: Record<string, { title: string; subtitle: string }> = {
   events: {
@@ -377,7 +377,7 @@ export default function App() {
   if (!authChecked) {
     return (
       <div style={{ minHeight: '100dvh', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>
-        Loading hookdash...
+        Loading hookrelay...
       </div>
     );
   }

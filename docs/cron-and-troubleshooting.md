@@ -97,7 +97,7 @@ WHERE e.received_at < NOW() - INTERVAL '90 minutes'
 
 ## Retry Strategy & Circuit Breaker
 
-hookdash uses **exponential backoff with jitter** (all parameters configurable in **Operations → Settings** or YAML):
+hookrelay uses **exponential backoff with jitter** (all parameters configurable in **Operations → Settings** or YAML):
 
 | Attempt | Approx. Delay (default) |
 |---|---|
@@ -122,10 +122,10 @@ After exceeding `default_max_retries` (default `8`), deliveries move to the **de
 
 | Symptom | Cause / Fix |
 |---|---|
-| `hookdash.config.yml` mount error (`Is a directory`) | Docker created an empty folder because the file didn't exist before `docker compose up`. Run `rm -rf hookdash.config.yml && cp hookdash.config.example.yml hookdash.config.yml` and recreate. |
+| `hookrelay.config.yml` mount error (`Is a directory`) | Docker created an empty folder because the file didn't exist before `docker compose up`. Run `rm -rf hookrelay.config.yml && cp hookrelay.config.example.yml hookrelay.config.yml` and recreate. |
 | PostgreSQL 19 fails to start with mount errors | Mount `${DATA_DIR}/postgres:/var/lib/postgresql` (PG 19 requires mounting `/var/lib/postgresql`, **not** `/var/lib/postgresql/data`). |
-| `Both HOOKDASH_USERNAME and HOOKDASH_PASSWORD must be set` | Set both env vars, or leave both blank to disable Basic Auth. |
-| `401 Unauthorized` on `POST /webhook/:source` | Source has 1+ assigned tokens in **Auth Tokens**. Pass an enabled, non-expired token via `Authorization: Bearer`, `X-API-Key`, or `X-Hookdash-Token`. |
+| `Both HOOKRELAY_USERNAME and HOOKRELAY_PASSWORD must be set` | Set both env vars, or leave both blank to disable Basic Auth. |
+| `401 Unauthorized` on `POST /webhook/:source` | Source has 1+ assigned tokens in **Auth Tokens**. Pass an enabled, non-expired token via `Authorization: Bearer`, `X-API-Key`, or `X-HookRelay-Token`. |
 | Events stuck in `pending` with 0 deliveries | Open **Operations → Diagnostics**: check `Active Worker Pods`, disabled endpoint (`active = 0`), circuit-open, `In-flight cap`, or deferred timer. Click **Wake Worker** or **Release Deferred**. |
 | One slow receiver delays healthy receivers | Lower **Max In-Flight Requests** on the slow endpoint (or lower `default_max_in_flight` in **Settings → Worker**). |
 | `spool.pending_files` growing | PostgreSQL is unreachable or in maintenance. Events are **safe on disk**; check **Diagnostics → Workers & Spool** `last_drain_error` and restore PG connectivity. |

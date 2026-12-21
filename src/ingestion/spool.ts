@@ -287,7 +287,7 @@ export class WebhookSpool {
       if (this.isStarted) void this.pruneRejectedOnce();
     }, 15_000).unref?.();
     console.log(
-      `[hookdash-spool] Durable disk spool ready at ${this.spoolDir} ` +
+      `[hookrelay-spool] Durable disk spool ready at ${this.spoolDir} ` +
         `(warn: pending>=${this.pendingWarnThreshold}, rejected>=${this.rejectedWarnThreshold}, max rejected=${this.rejectedMaxFiles})`,
     );
   }
@@ -511,11 +511,11 @@ export class WebhookSpool {
       if (now - this.lastRecycleWarnAt > 60_000) {
         this.lastRecycleWarnAt = now;
         console.warn(
-          `[hookdash-spool] Moved rejected event to spool/recycle-bin (cap=${this.rejectedMaxFiles}, moved_total=${this.movedToRecycleBinTotal}). Review or empty recycle-bin to clear warnings.`,
+          `[hookrelay-spool] Moved rejected event to spool/recycle-bin (cap=${this.rejectedMaxFiles}, moved_total=${this.movedToRecycleBinTotal}). Review or empty recycle-bin to clear warnings.`,
         );
       }
     } catch (err) {
-      console.error(`[hookdash-spool] Failed to move ${filename} to recycle-bin:`, (err as Error).message);
+      console.error(`[hookrelay-spool] Failed to move ${filename} to recycle-bin:`, (err as Error).message);
     }
   }
 
@@ -620,7 +620,7 @@ export class WebhookSpool {
 
       if (moved > 0) {
         console.warn(
-          `[hookdash-spool] Moved ${moved} file(s) from spool/rejected to spool/recycle-bin (recycle_bin: ${this.recycleBinCount}${this.recycleBinCountCapped ? '+' : ''})`,
+          `[hookrelay-spool] Moved ${moved} file(s) from spool/rejected to spool/recycle-bin (recycle_bin: ${this.recycleBinCount}${this.recycleBinCountCapped ? '+' : ''})`,
         );
       }
       return { moved, more_remaining: stoppedEarly };
@@ -874,7 +874,7 @@ export class WebhookSpool {
       }
 
       if (deliveryCount > 0) {
-        await client.query("SELECT pg_notify('hookdash_queue_wake', $1)", [envelope.event_id]);
+        await client.query("SELECT pg_notify('hookrelay_queue_wake', $1)", [envelope.event_id]);
       }
       return true;
     });

@@ -19,7 +19,7 @@ export function BackupSettings() {
         includePendingEvents: includePendingExport,
         includeSecrets: includeSecretsExport,
       });
-      const filename = `hookdash-backup-${todayDateTag()}.json`;
+      const filename = `hookrelay-backup-${todayDateTag()}.json`;
       downloadJsonFile(data, filename);
       const pendingNote = includePendingExport
         ? `, ${data.pending_events?.length ?? 0} pending event(s)`

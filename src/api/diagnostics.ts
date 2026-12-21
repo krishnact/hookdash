@@ -6,7 +6,7 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
   const { db } = fastify;
 
   fastify.get('/', async () => {
-    const settings = await getDeliverySettings(db, fastify.hookdashConfig?.delivery);
+    const settings = await getDeliverySettings(db, fastify.hookrelayConfig?.delivery);
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const circuitCutoff = new Date(nowMs - settings.circuit_cooldown_ms).toISOString();
@@ -204,7 +204,7 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.post('/wake', async () => {
     const result = await fastify.forceWakeWorker();
     deliveryEvents.emit('queue:wake');
-    await db.query("SELECT pg_notify('hookdash_queue_wake', 'manual')").catch(() => {});
+    await db.query("SELECT pg_notify('hookrelay_queue_wake', 'manual')").catch(() => {});
     return { success: true, ...result };
   });
 
@@ -225,7 +225,7 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
 
     const result = await fastify.forceWakeWorker();
     deliveryEvents.emit('queue:wake');
-    await db.query("SELECT pg_notify('hookdash_queue_wake', 'reset-circuit')").catch(() => {});
+    await db.query("SELECT pg_notify('hookrelay_queue_wake', 'reset-circuit')").catch(() => {});
     return { success: true, ...result };
   });
 
@@ -241,7 +241,7 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
 
     const result = await fastify.forceWakeWorker();
     deliveryEvents.emit('queue:wake');
-    await db.query("SELECT pg_notify('hookdash_queue_wake', 'release-deferred')").catch(() => {});
+    await db.query("SELECT pg_notify('hookrelay_queue_wake', 'release-deferred')").catch(() => {});
     return { success: true, released: info.rowCount ?? 0, ...result };
   });
 };

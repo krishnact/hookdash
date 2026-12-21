@@ -32,7 +32,7 @@ export class EndpointRateLimiter {
   private limiters = new Map<string, RateLimiterAbstract>();
 
   constructor(config: Partial<RedisConfig> = {}) {
-    this.keyPrefix = config.key_prefix || 'hookdash:rl';
+    this.keyPrefix = config.key_prefix || 'hookrelay:rl';
     const redisUrl = config.url?.trim();
     this.redisConfigured = Boolean(redisUrl);
 
@@ -45,7 +45,7 @@ export class EndpointRateLimiter {
 
       this.redis.on('ready', () => {
         this.redisConnected = true;
-        console.log(`[hookdash-ratelimit] Connected to Redis (${this.keyPrefix})`);
+        console.log(`[hookrelay-ratelimit] Connected to Redis (${this.keyPrefix})`);
       });
 
       this.redis.on('close', () => {
@@ -54,10 +54,10 @@ export class EndpointRateLimiter {
 
       this.redis.on('error', (err) => {
         this.redisConnected = false;
-        console.warn(`[hookdash-ratelimit] Redis error (falling back to in-memory): ${err.message}`);
+        console.warn(`[hookrelay-ratelimit] Redis error (falling back to in-memory): ${err.message}`);
       });
     } else {
-      console.log('[hookdash-ratelimit] REDIS_URL not set; using in-memory rate limiter');
+      console.log('[hookrelay-ratelimit] REDIS_URL not set; using in-memory rate limiter');
     }
   }
 
@@ -132,7 +132,7 @@ export class EndpointRateLimiter {
         };
       }
 
-      console.warn('[hookdash-ratelimit] Unexpected limiter error; allowing delivery:', rej);
+      console.warn('[hookrelay-ratelimit] Unexpected limiter error; allowing delivery:', rej);
       return { allowed: true, retryAfterMs: 0 };
     }
   }

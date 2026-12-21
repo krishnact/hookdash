@@ -7,7 +7,7 @@ import { resolve, dirname } from 'node:path';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Pool } from 'pg';
-import type { HookdashConfig } from './types/index.js';
+import type { HookRelayConfig } from './types/index.js';
 import { initDatabase, resolveDatabaseUrl, seedFromConfig } from './db/connection.js';
 import { RetentionCleaner } from './db/retention.js';
 import { CronScheduler } from './cron/scheduler.js';
@@ -25,7 +25,7 @@ import {
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-export async function createServer(config: HookdashConfig) {
+export async function createServer(config: HookRelayConfig) {
   const app = Fastify({
     logger: {
       transport: {
@@ -81,7 +81,7 @@ export async function createServer(config: HookdashConfig) {
   webhookSpool.setRateLimiter(rateLimiter);
   webhookSpool.start();
 
-  app.decorate('hookdashConfig', config);
+  app.decorate('hookrelayConfig', config);
   app.decorate('db', db);
   app.decorate('rateLimiter', rateLimiter);
   app.decorate('retentionCleaner', retentionCleaner);
@@ -124,9 +124,9 @@ export async function createServer(config: HookdashConfig) {
   const authConfig = loadAuthConfig();
   app.addHook('onRequest', createAuthHook(authConfig, db));
   if (authConfig) {
-    console.log(`[hookdash] Env super-admin configured (user: ${authConfig.username})`);
+    console.log(`[hookrelay] Env super-admin configured (user: ${authConfig.username})`);
   } else {
-    console.log('[hookdash] HOOKDASH_USERNAME/PASSWORD not set (auth activates automatically when DB users exist)');
+    console.log('[hookrelay] HOOKRELAY_USERNAME/PASSWORD not set (auth activates automatically when DB users exist)');
   }
 
   // ─── Health & Readiness Probes (Caddy / K8s) ──────────
@@ -203,17 +203,17 @@ export async function createServer(config: HookdashConfig) {
       return reply.sendFile('index.html');
     });
 
-    console.log(`[hookdash] Dashboard serving from ${dashboardPath}`);
+    console.log(`[hookrelay] Dashboard serving from ${dashboardPath}`);
   } else {
-    console.log('[hookdash] Dashboard not found (run `npm run build:dashboard` to enable)');
+    console.log('[hookrelay] Dashboard not found (run `npm run build:dashboard` to enable)');
     app.get('/', async (_request, reply) => {
       return reply.type('text/html').send(`
         <!DOCTYPE html>
         <html>
-          <head><title>hookdash</title></head>
+          <head><title>hookrelay</title></head>
           <body style="font-family:system-ui;background:#0a0a0f;color:#fff;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
             <div style="text-align:center">
-              <h1>∿ hookdash</h1>
+              <h1>∿ hookrelay</h1>
               <p style="color:#888">Dashboard not built. Run <code style="background:#1e1e2e;padding:2px 8px;border-radius:4px">npm run build:dashboard</code></p>
               <p style="color:#888;margin-top:20px">API available at <a href="/api/health" style="color:#3b82f6">/api/health</a></p>
             </div>
@@ -228,7 +228,7 @@ export async function createServer(config: HookdashConfig) {
 
 declare module 'fastify' {
   interface FastifyInstance {
-    hookdashConfig: HookdashConfig;
+    hookrelayConfig: HookRelayConfig;
     db: Pool;
     rateLimiter: EndpointRateLimiter;
     retentionCleaner: RetentionCleaner;

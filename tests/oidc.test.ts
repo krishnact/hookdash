@@ -12,30 +12,30 @@ describe('OIDC helpers (Zitadel, Keycloak, Authentik, generic OIDC)', () => {
     // Zitadel role object map
     expect(
       resolveRoleFromClaims(
-        { 'urn:zitadel:iam:org:project:roles': { 'hookdash-admin': { '12345': 'example.org' } } },
+        { 'urn:zitadel:iam:org:project:roles': { 'hookrelay-admin': { '12345': 'example.org' } } },
         'operator',
         'urn:zitadel:iam:org:project:roles',
-        'hookdash-admin',
+        'hookrelay-admin',
       ),
     ).toBe('admin');
 
     // Authentik / Okta / GitLab groups array
     expect(
       resolveRoleFromClaims(
-        { groups: ['developers', 'hookdash-admins'] },
+        { groups: ['developers', 'hookrelay-admins'] },
         'operator',
         'groups',
-        'hookdash-admins',
+        'hookrelay-admins',
       ),
     ).toBe('admin');
 
     // Keycloak nested realm_access.roles
     expect(
       resolveRoleFromClaims(
-        { realm_access: { roles: ['offline_access', 'hookdash-admin'] } },
+        { realm_access: { roles: ['offline_access', 'hookrelay-admin'] } },
         'operator',
         'realm_access.roles',
-        'hookdash-admin',
+        'hookrelay-admin',
       ),
     ).toBe('admin');
 
@@ -45,7 +45,7 @@ describe('OIDC helpers (Zitadel, Keycloak, Authentik, generic OIDC)', () => {
         { groups: ['readers'] },
         'operator',
         'groups',
-        'hookdash-admins',
+        'hookrelay-admins',
       ),
     ).toBe('operator');
   });

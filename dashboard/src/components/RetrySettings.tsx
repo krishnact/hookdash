@@ -586,7 +586,7 @@ export function RetrySettings({
                       <label htmlFor="circuit-threshold" className="field-label">Circuit Failure Threshold</label>
                       <HelpTooltip
                         label="Circuit Failure Threshold"
-                        text="Number of consecutive failures before hookdash pauses deliveries to that endpoint (opens the circuit) to avoid overloading a broken server."
+                        text="Number of consecutive failures before hookrelay pauses deliveries to that endpoint (opens the circuit) to avoid overloading a broken server."
                         defaultValue={`${defaults?.circuit_failure_threshold}`}
                         range="1 – 100"
                       />
@@ -658,7 +658,7 @@ export function RetrySettings({
       {activeTab === 'users' && currentUser?.is_env_admin && <UserManagement />}
       {activeTab === 'users' && !currentUser?.is_env_admin && (
         <div className="banner banner-error">
-          <span>Only the env-defined admin (<code className="mono">HOOKDASH_USERNAME</code>) can manage users.</span>
+          <span>Only the env-defined admin (<code className="mono">HOOKRELAY_USERNAME</code>) can manage users.</span>
         </div>
       )}
 
@@ -666,7 +666,7 @@ export function RetrySettings({
       {activeTab === 'sso' && currentUser?.is_env_admin && <OidcProvidersSettings />}
       {activeTab === 'sso' && !currentUser?.is_env_admin && (
         <div className="banner banner-error">
-          <span>Only the env-defined admin (<code className="mono">HOOKDASH_USERNAME</code>) can manage SSO providers.</span>
+          <span>Only the env-defined admin (<code className="mono">HOOKRELAY_USERNAME</code>) can manage SSO providers.</span>
         </div>
       )}
 

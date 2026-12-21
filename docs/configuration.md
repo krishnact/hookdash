@@ -5,7 +5,7 @@
 Configuration precedence (highest to lowest):
 
 1. **CLI flags** (`--port`, `--host`, `--db`, `--config`)
-2. **YAML config file** (`--config`, `./hookdash.config.yml`, `./hookdash.config.yaml`, or `./.hookdash.yml`)
+2. **YAML config file** (`--config`, `./hookrelay.config.yml`, `./hookrelay.config.yaml`, or `./.hookrelay.yml`)
 3. **Environment fallbacks** (`DATABASE_URL`, `REDIS_URL`)
 4. **Built-in schema defaults**
 
@@ -13,9 +13,9 @@ Strings in YAML support `${ENV_VAR}` interpolation.
 
 ---
 
-## `hookdash.config.yml` Reference
+## `hookrelay.config.yml` Reference
 
-A starter file with two working example sources and destinations is available in [`hookdash.config.example.yml`](../hookdash.config.example.yml).
+A starter file with two working example sources and destinations is available in [`hookrelay.config.example.yml`](../hookrelay.config.example.yml).
 
 ```yaml
 server:
@@ -23,7 +23,7 @@ server:
   host: 0.0.0.0                  # default: 0.0.0.0
 
 database:
-  url: ${DATABASE_URL}           # default: postgres://hookdash:hookdash@localhost:5432/hookdash
+  url: ${DATABASE_URL}           # default: postgres://hookrelay:hookrelay@localhost:5432/hookrelay
   pool_size: 20                  # pg pool max connections per process (1-200, default: 20)
 
 delivery:
@@ -42,7 +42,7 @@ delivery:
 # Optional Redis for distributed rate limiting (falls back to memory if unreachable)
 redis:
   url: ${REDIS_URL}
-  key_prefix: hookdash:rl        # default: hookdash:rl
+  key_prefix: hookrelay:rl        # default: hookrelay:rl
 
 # Automatic PostgreSQL event retention cleanup
 retention:
@@ -64,7 +64,7 @@ sources:
       - url: https://api.example.com/webhooks/stripe
         events: ["payment_intent.*", "charge.*"]
         headers:
-          X-Custom-Source: hookdash
+          X-Custom-Source: hookrelay
         timeout_ms: 15000
         max_retries: 8
         max_in_flight: 10        # optional per-endpoint override (1-500)
@@ -94,20 +94,20 @@ sources:
 | Variable | Default | Description |
 |---|---|---|
 | `SERVER_BIND_IP` | *(required in Compose)* | Specific host IP (LAN/VPN/Tailscale) to publish port `9090` alongside `127.0.0.1`. Do **not** set to `127.0.0.1` or `0.0.0.0`. |
-| `HOOKDASH_PORT` | `9090` | Host port mapped to container port `9090` in `docker-compose.yml`. |
-| `HOOKDASH_REPO_URL` | `https://github.com/krishnact/hookdash.git#main` | Git URL/branch used by Docker Compose to build the image. |
-| `HOOKDASH_USERNAME` | *(unset)* | Env super-admin username (only principal allowed to manage local users and SSO/OIDC providers). Must be paired with `HOOKDASH_PASSWORD`. |
-| `HOOKDASH_PASSWORD` | *(unset)* | Env super-admin password. Rotating it immediately invalidates existing env-admin sessions. |
-| `OIDC_STATE_SECRET` | *(derived from `HOOKDASH_PASSWORD`)* | Optional shared HMAC secret for OIDC PKCE transaction cookies (`hd_oidc_tx`) across multiple API replicas when `HOOKDASH_PASSWORD` is unset. |
-| `HOOKDASH_METRICS_PUBLIC` | `false` | **Starting default** (live-editable in **Settings → Limits**). Set `true` to allow unauthenticated scraping of `GET /metrics`. |
-| `HOOKDASH_EMBED_WORKER` | `true` (`false` in Compose) | Set to `false` on API nodes when running separate `hookdash worker` pods. |
-| `DATABASE_URL` | `postgres://hookdash:hookdash@localhost:5432/hookdash` | PostgreSQL 19 connection string. |
-| `POSTGRES_USER` | `hookdash` | PostgreSQL container user (`docker-compose.yml`). |
-| `POSTGRES_PASSWORD` | `hookdash` | PostgreSQL container password (`docker-compose.yml`). |
-| `POSTGRES_DB` | `hookdash` | PostgreSQL container database name (`docker-compose.yml`). |
+| `HOOKRELAY_PORT` | `9090` | Host port mapped to container port `9090` in `docker-compose.yml`. |
+| `HOOKRELAY_REPO_URL` | `https://github.com/krishnact/hookrelay.git#main` | Git URL/branch used by Docker Compose to build the image. |
+| `HOOKRELAY_USERNAME` | *(unset)* | Env super-admin username (only principal allowed to manage local users and SSO/OIDC providers). Must be paired with `HOOKRELAY_PASSWORD`. |
+| `HOOKRELAY_PASSWORD` | *(unset)* | Env super-admin password. Rotating it immediately invalidates existing env-admin sessions. |
+| `OIDC_STATE_SECRET` | *(derived from `HOOKRELAY_PASSWORD`)* | Optional shared HMAC secret for OIDC PKCE transaction cookies (`hr_oidc_tx`) across multiple API replicas when `HOOKRELAY_PASSWORD` is unset. |
+| `HOOKRELAY_METRICS_PUBLIC` | `false` | **Starting default** (live-editable in **Settings → Limits**). Set `true` to allow unauthenticated scraping of `GET /metrics`. |
+| `HOOKRELAY_EMBED_WORKER` | `true` (`false` in Compose) | Set to `false` on API nodes when running separate `hookrelay worker` pods. |
+| `DATABASE_URL` | `postgres://hookrelay:hookrelay@localhost:5432/hookrelay` | PostgreSQL 19 connection string. |
+| `POSTGRES_USER` | `hookrelay` | PostgreSQL container user (`docker-compose.yml`). |
+| `POSTGRES_PASSWORD` | `hookrelay` | PostgreSQL container password (`docker-compose.yml`). |
+| `POSTGRES_DB` | `hookrelay` | PostgreSQL container database name (`docker-compose.yml`). |
 | `REDIS_URL` | *(unset)* | Optional Redis URL (e.g. `redis://redis:6379` or `rediss://...`). |
 | `DATA_DIR` | `./data` | Base local folder for `postgres/`, `redis/`, and `spool/` bind mounts. |
-| `PUID` / `PGID` | `1000` / `1000` | Non-root UID/GID used by the `hookdash` and `worker` containers (`USER node`) so bind-mounted files (such as `data/spool`) are owned by your host user instead of `root`. |
+| `PUID` / `PGID` | `1000` / `1000` | Non-root UID/GID used by the `hookrelay` and `worker` containers (`USER node`) so bind-mounted files (such as `data/spool`) are owned by your host user instead of `root`. |
 | `SPOOL_DIR` | `./data/spool` (`/app/spool` in Compose) | Directory for durable write-ahead disk spool (`pending/`, `rejected/`, `recycle-bin/`, `.tmp/`). |
 | `SPOOL_PENDING_WARN_THRESHOLD` | `100000` | **Starting default** (live-editable in **Settings → Limits**). Shows a dashboard warning banner when pending spool files reach this count. |
 | `SPOOL_REJECTED_WARN_THRESHOLD` | `100000` | **Starting default** (live-editable in **Settings → Limits**). Shows a dashboard warning banner when rejected spool files reach this count. |
@@ -120,24 +120,24 @@ sources:
 | `SHUTDOWN_DRAIN_TIMEOUT_MS` | `30000` | **Starting default** (live-editable in **Settings → Limits**). Max time (ms) during `SIGTERM`/`SIGINT` to drain the disk spool and outgoing delivery queue. |
 | `BUILDKIT_CONTEXT_KEEP_GIT_DIR` | `1` *(in Compose)* | Preserves `.git` during BuildKit Git URL builds so **Settings → About** displays the real git commit hash without installing `git` in Alpine. |
 
-> **Live Overrides (`Settings → Limits`):** All spool thresholds/caps, `ALLOW_WEBHOOK_LOOPS`, `HOOKDASH_METRICS_PUBLIC`, and graceful shutdown timers are persisted in PostgreSQL (`settings.runtime_limits`) via `PUT /api/settings/limits` and take effect immediately without restarting. Environment variables above only serve as starting defaults (and restore targets for **Reset to ENV Defaults**).
+> **Live Overrides (`Settings → Limits`):** All spool thresholds/caps, `ALLOW_WEBHOOK_LOOPS`, `HOOKRELAY_METRICS_PUBLIC`, and graceful shutdown timers are persisted in PostgreSQL (`settings.runtime_limits`) via `PUT /api/settings/limits` and take effect immediately without restarting. Environment variables above only serve as starting defaults (and restore targets for **Reset to ENV Defaults**).
 
 ---
 
 ## Disk Spool & Loop Protection
 
-Every accepted `POST /webhook/:source` event is written, `fsync`'d, and SHA-256 read-back verified inside `SPOOL_DIR/pending/` **before** Hookdash returns `202 Accepted`. If a background drain fails because PostgreSQL is down, files remain safely in `pending/`. If an event is rejected during drain (missing/disabled source, source rate limit, invalid signature, or corrupt checksum), it is moved to `SPOOL_DIR/rejected/`.
+Every accepted `POST /webhook/:source` event is written, `fsync`'d, and SHA-256 read-back verified inside `SPOOL_DIR/pending/` **before** HookRelay returns `202 Accepted`. If a background drain fails because PostgreSQL is down, files remain safely in `pending/`. If an event is rejected during drain (missing/disabled source, source rate limit, invalid signature, or corrupt checksum), it is moved to `SPOOL_DIR/rejected/`.
 
 To prevent runaway floods from filling the disk or stalling `/api/health` and the dashboard, these environment variables control spool bounds, warnings, and loop protection:
 
 | Variable | Default | Valid Range | Behavior |
 |---|---|---|---|
 | `SPOOL_DIR` | `./data/spool` (`/app/spool` in Compose) | Path | Root directory containing `pending/`, `rejected/`, `recycle-bin/`, and `.tmp/`. Keep this on fast local disk; do **not** share across nodes over NFS. |
-| `SPOOL_PENDING_WARN_THRESHOLD` | `100000` | Integer ≥ `1` | Triggers the amber dashboard warning banner and sets `checks.spool.warning = true` / `hookdash_spool_warning 1` when `pending_files >=` threshold (for example, during a prolonged PostgreSQL outage). |
-| `SPOOL_REJECTED_WARN_THRESHOLD` | `100000` | Integer ≥ `1` | Triggers the amber dashboard warning banner and sets `checks.spool.warning = true` / `hookdash_spool_warning 1` when `rejected_files >=` threshold. |
+| `SPOOL_PENDING_WARN_THRESHOLD` | `100000` | Integer ≥ `1` | Triggers the amber dashboard warning banner and sets `checks.spool.warning = true` / `hookrelay_spool_warning 1` when `pending_files >=` threshold (for example, during a prolonged PostgreSQL outage). |
+| `SPOOL_REJECTED_WARN_THRESHOLD` | `100000` | Integer ≥ `1` | Triggers the amber dashboard warning banner and sets `checks.spool.warning = true` / `hookrelay_spool_warning 1` when `rejected_files >=` threshold. |
 | `SPOOL_REJECTED_MAX_FILES` | `200000` | Integer ≥ `0` | Cap on files kept in `SPOOL_DIR/rejected/`. When `rejected_files >=` this cap, newly rejected events are **moved atomically to `SPOOL_DIR/recycle-bin/`** instead of deleted — preserving real payloads while keeping a persistent warning active on the dashboard and Prometheus until reviewed or emptied. Set to `0` to send rejected events directly to `recycle-bin/`. |
 | `SPOOL_REJECTED_RETENTION_DAYS` | `7` | Integer ≥ `0` | Hourly background task asynchronously scans `rejected/` (bounded yielding `opendir` chunks of up to 1,000 moves / 5,000 checks per pass) and **moves** files older than this many days (plus any excess above `SPOOL_REJECTED_MAX_FILES`) into `SPOOL_DIR/recycle-bin/`. Set to `0` to disable age-based archiving. |
-| `ALLOW_WEBHOOK_LOOPS` | unset (`false`) | `'true'` or other | By default, `POST /webhook/:source` checks for outgoing Hookdash delivery headers (`x-hookdash-delivery-id` or `x-hookdash-batch: true`) and immediately rejects matches with **`409 Conflict`** before touching auth or disk spool. Set strictly to `true` only if you intentionally forward webhooks from one Hookdash instance into another. |
+| `ALLOW_WEBHOOK_LOOPS` | unset (`false`) | `'true'` or other | By default, `POST /webhook/:source` checks for outgoing HookRelay delivery headers (`x-hookrelay-delivery-id` or `x-hookrelay-batch: true`) and immediately rejects matches with **`409 Conflict`** before touching auth or disk spool. Set strictly to `true` only if you intentionally forward webhooks from one HookRelay instance into another. |
 
 ### Prometheus Telemetry & Alerting
 
@@ -145,39 +145,39 @@ To prevent runaway floods from filling the disk or stalling `/api/health` and th
 
 | Metric | Type | Description |
 |---|---|---|
-| `hookdash_spool_pending_files` | gauge | Files waiting in `spool/pending` |
-| `hookdash_spool_rejected_files` | gauge | Files in `spool/rejected` |
-| `hookdash_spool_recycle_bin_files` | gauge | Preserved files waiting in `spool/recycle-bin` (non-empty keeps dashboard warning active) |
-| `hookdash_spool_recycle_bin_non_empty` | gauge | `1` if `spool/recycle-bin` has any files, `0` otherwise |
-| `hookdash_spool_warning` | gauge | `1` if any spool warning is active (threshold exceeded **or** recycle bin non-empty), `0` otherwise |
-| `hookdash_spool_counts_approximate` | gauge | `1` if a directory hit the bounded scan cap, `0` if exact |
-| `hookdash_spool_moved_to_recycle_bin_total` | counter | Total files moved into `spool/recycle-bin` during this process session |
+| `hookrelay_spool_pending_files` | gauge | Files waiting in `spool/pending` |
+| `hookrelay_spool_rejected_files` | gauge | Files in `spool/rejected` |
+| `hookrelay_spool_recycle_bin_files` | gauge | Preserved files waiting in `spool/recycle-bin` (non-empty keeps dashboard warning active) |
+| `hookrelay_spool_recycle_bin_non_empty` | gauge | `1` if `spool/recycle-bin` has any files, `0` otherwise |
+| `hookrelay_spool_warning` | gauge | `1` if any spool warning is active (threshold exceeded **or** recycle bin non-empty), `0` otherwise |
+| `hookrelay_spool_counts_approximate` | gauge | `1` if a directory hit the bounded scan cap, `0` if exact |
+| `hookrelay_spool_moved_to_recycle_bin_total` | counter | Total files moved into `spool/recycle-bin` during this process session |
 
 Example Prometheus alert rule:
 
 ```yaml
-- alert: HookdashSpoolRecycleBinNotEmpty
-  expr: hookdash_spool_recycle_bin_non_empty == 1
+- alert: HookRelaySpoolRecycleBinNotEmpty
+  expr: hookrelay_spool_recycle_bin_non_empty == 1
   for: 5m
   labels:
     severity: warning
   annotations:
-    summary: "Hookdash recycle bin contains preserved webhook payloads"
+    summary: "HookRelay recycle bin contains preserved webhook payloads"
     description: "Inspect spool/recycle-bin and replay or empty it in Diagnostics -> Workers & Spool."
 
-- alert: HookdashSpoolWarning
-  expr: hookdash_spool_warning == 1
+- alert: HookRelaySpoolWarning
+  expr: hookrelay_spool_warning == 1
   for: 5m
   labels:
     severity: warning
   annotations:
-    summary: "Hookdash disk spool warning active"
+    summary: "HookRelay disk spool warning active"
 ```
 
 ### How Spool Counting Avoids Blocking
 
 - `/api/health`, `/readyz`, `/api/system/status`, `/api/diagnostics`, and `/metrics` read **O(1) in-memory counters** — they never call `readdirSync` or block the Node.js event loop.
-- At startup, Hookdash stream-counts pre-existing files in `pending/` and `rejected/` asynchronously via `opendir`, stopping at a scan cap of `max(max(pendingWarn, rejectedWarn) * 5, 10000)`. If the cap is hit, `counts_approximate` is `true` and the dashboard renders a `+` suffix (e.g. `10,000+`).
+- At startup, HookRelay stream-counts pre-existing files in `pending/` and `rejected/` asynchronously via `opendir`, stopping at a scan cap of `max(max(pendingWarn, rejectedWarn) * 5, 10000)`. If the cap is hit, `counts_approximate` is `true` and the dashboard renders a `+` suffix (e.g. `10,000+`).
 - Pending spool draining streams batches of up to `500` files via async `opendir` and yields between batches.
 
 ### Tuning Examples
@@ -195,7 +195,7 @@ SPOOL_REJECTED_WARN_THRESHOLD=5000
 SPOOL_REJECTED_MAX_FILES=50000
 SPOOL_REJECTED_RETENTION_DAYS=14
 
-# Intentional Hookdash-to-Hookdash chaining
+# Intentional HookRelay-to-HookRelay chaining
 ALLOW_WEBHOOK_LOOPS=true
 ```
 
@@ -207,7 +207,7 @@ ALLOW_WEBHOOK_LOOPS=true
 
 ```bash
 # Start API + Dashboard server (embedded worker enabled by default)
-hookdash start [options]
+hookrelay start [options]
   -p, --port <port>      Server port
   -h, --host <host>      Server host
   -c, --config <path>    Path to YAML config file
@@ -215,19 +215,19 @@ hookdash start [options]
   --no-worker            Disable embedded delivery worker
 
 # Start a standalone outgoing delivery worker pod
-hookdash worker [options]
+hookrelay worker [options]
   -c, --config <path>    Path to YAML config file
   -d, --db <url>         PostgreSQL connection URL
   --id <workerId>        Custom worker ID (default: <hostname>-<pid>-<nanoid>)
   --health-port <port>   Optional HTTP probe port (/health, /ready)
 
-# Create starter hookdash.config.yml with two working example sources & destinations
-hookdash init
+# Create starter hookrelay.config.yml with two working example sources & destinations
+hookrelay init
 
 # Reset a local DB user's password and revoke all active sessions
 node scripts/reset-password.mjs --username <name> [--password <pass>] [--unlock] [--must-change]
 # Inside Docker Compose:
-docker compose exec hookdash node scripts/reset-password.mjs --username <name>
+docker compose exec hookrelay node scripts/reset-password.mjs --username <name>
 ```
 
 ---
@@ -247,44 +247,44 @@ docker compose exec hookdash node scripts/reset-password.mjs --username <name>
 **Backup PostgreSQL (online, consistent):**
 
 ```bash
-docker compose exec -T postgres pg_dump -U hookdash -d hookdash | gzip > backup-$(date +%F).sql.gz
+docker compose exec -T postgres pg_dump -U hookrelay -d hookrelay | gzip > backup-$(date +%F).sql.gz
 ```
 
 **Restore PostgreSQL:**
 
 ```bash
-gunzip -c backup-2026-12-20.sql.gz | docker compose exec -T postgres psql -U hookdash -d hookdash
+gunzip -c backup-2026-12-20.sql.gz | docker compose exec -T postgres psql -U hookrelay -d hookrelay
 ```
 
 **Cold backup / migrate entire stack to a new machine:**
 
 ```bash
 docker compose down
-tar czf hookdash-portable-$(date +%F).tar.gz data/ .env hookdash.config.yml docker-compose.yml
+tar czf hookrelay-portable-$(date +%F).tar.gz data/ .env hookrelay.config.yml docker-compose.yml
 ```
 
 Copy the archive to the new host, extract, update `SERVER_BIND_IP` in `.env` if needed, and run `docker compose up -d`.
 
 ### Migration Scripts (All Data)
 
-Use the bundled migration scripts to export/import PostgreSQL 19, the durable disk spool, and `hookdash.config.yml` (auto-detects Docker Compose `postgres` or falls back to `DATABASE_URL`):
+Use the bundled migration scripts to export/import PostgreSQL 19, the durable disk spool, and `hookrelay.config.yml` (auto-detects Docker Compose `postgres` or falls back to `DATABASE_URL`):
 
 ```bash
 # Linux / macOS
-sh scripts/export-data.sh                          # creates hookdash-migration-YYYYMMDD-HHMMSS.tar.gz
-sh scripts/import-data.sh hookdash-migration-*.tar.gz
+sh scripts/export-data.sh                          # creates hookrelay-migration-YYYYMMDD-HHMMSS.tar.gz
+sh scripts/import-data.sh hookrelay-migration-*.tar.gz
 ```
 
 ```powershell
 # Windows (PowerShell)
-.\scripts\export-data.ps1                          # creates hookdash-migration-YYYYMMDD-HHMMSS.zip
-.\scripts\import-data.ps1 -Archive .\hookdash-migration-*.zip
+.\scripts\export-data.ps1                          # creates hookrelay-migration-YYYYMMDD-HHMMSS.zip
+.\scripts\import-data.ps1 -Archive .\hookrelay-migration-*.zip
 ```
 
 > Copy your `.env` separately over a secure channel — migration archives intentionally exclude `.env`.
 
 ### One-Click Config Backup (UI & API)
 
-In **Operations → Settings → Backup & Restore** (or via `/api/backup/export` & `/api/backup/import`), download a portable `hookdash-backup-YYYY-MM-DD.json` containing all sources, endpoints, hashed auth tokens, settings, and cron jobs.
+In **Operations → Settings → Backup & Restore** (or via `/api/backup/export` & `/api/backup/import`), download a portable `hookrelay-backup-YYYY-MM-DD.json` containing all sources, endpoints, hashed auth tokens, settings, and cron jobs.
 - Optionally check **Include pending & retrying events** to carry over queued work.
 - **Delivered (`success`) events are never exported or imported.**

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { HOOKDASH_DRAG_MIME, type FieldSuggestion } from './CodeEditor.tsx';
+import { HOOKRELAY_DRAG_MIME, type FieldSuggestion } from './CodeEditor.tsx';
 import { GripVerticalIcon } from './Icons.tsx';
 
 export type InsertMode = 'getField' | 'matchField' | 'payload';
@@ -103,7 +103,7 @@ function TreeNode({ label, path, value, depth, insertMode, onInsertSnippet }: No
   const snippet = buildFieldSnippet(path, value, insertMode);
 
   const handleDragStart = (e: React.DragEvent) => {
-    e.dataTransfer.setData(HOOKDASH_DRAG_MIME, snippet);
+    e.dataTransfer.setData(HOOKRELAY_DRAG_MIME, snippet);
     e.dataTransfer.setData('text/plain', snippet);
     e.dataTransfer.effectAllowed = 'copy';
   };

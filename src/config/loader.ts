@@ -2,7 +2,7 @@ import { readFileSync, existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { configSchema } from './schema.js';
-import type { HookdashConfig } from '../types/index.js';
+import type { HookRelayConfig } from '../types/index.js';
 
 /**
  * Interpolate ${ENV_VAR} references in strings with actual env values.
@@ -12,7 +12,7 @@ function interpolateEnvVars(value: unknown): unknown {
     return value.replace(/\$\{([^}]+)\}/g, (_, envKey: string) => {
       const envValue = process.env[envKey.trim()];
       if (envValue === undefined) {
-        console.warn(`[hookdash] Warning: Environment variable "${envKey}" is not set`);
+        console.warn(`[hookrelay] Warning: Environment variable "${envKey}" is not set`);
         return '';
       }
       return envValue;
@@ -47,22 +47,22 @@ function findConfigFile(customPath?: string): string | null {
   }
 
   const candidates = [
-    resolve('hookdash.config.yml'),
-    resolve('hookdash.config.yaml'),
-    resolve('.hookdash.yml'),
+    resolve('hookrelay.config.yml'),
+    resolve('hookrelay.config.yaml'),
+    resolve('.hookrelay.yml'),
   ];
 
   for (const candidate of candidates) {
     if (!existsSync(candidate)) continue;
     if (statSync(candidate).isFile()) return candidate;
-    console.warn(`[hookdash] Warning: Skipping "${candidate}" because it is a directory, not a file (if using Docker, ensure hookdash.config.yml exists on the host before mounting).`);
+    console.warn(`[hookrelay] Warning: Skipping "${candidate}" because it is a directory, not a file (if using Docker, ensure hookrelay.config.yml exists on the host before mounting).`);
   }
 
   return null;
 }
 
 /**
- * Load and validate the hookdash configuration.
+ * Load and validate the hookrelay configuration.
  * Priority: CLI args → config file → defaults
  */
 export function loadConfig(options: {
@@ -70,7 +70,7 @@ export function loadConfig(options: {
   port?: number;
   host?: string;
   dbPath?: string;
-} = {}): HookdashConfig {
+} = {}): HookRelayConfig {
   let rawConfig: Record<string, unknown> = {};
 
   // Load from config file if found
@@ -81,7 +81,7 @@ export function loadConfig(options: {
     if (parsed && typeof parsed === 'object') {
       rawConfig = interpolateEnvVars(parsed) as Record<string, unknown>;
     }
-    console.log(`[hookdash] Loaded config from ${configFile}`);
+    console.log(`[hookrelay] Loaded config from ${configFile}`);
   }
 
   // CLI overrides
@@ -114,5 +114,5 @@ export function loadConfig(options: {
     throw new Error(`Invalid configuration:\n${errors}`);
   }
 
-  return result.data as HookdashConfig;
+  return result.data as HookRelayConfig;
 }

@@ -10,7 +10,7 @@ export async function startSsePgListener(dbUrl: string): Promise<void> {
   try {
     const client = new Client({ connectionString: dbUrl });
     client.on('notification', (msg) => {
-      if (msg.channel === 'hookdash_delivery_update') {
+      if (msg.channel === 'hookrelay_delivery_update') {
         if (activeClients.size === 0) return;
         pendingDeliveryUpdates++;
         scheduleFlush();
@@ -18,7 +18,7 @@ export async function startSsePgListener(dbUrl: string): Promise<void> {
     });
     client.on('error', () => {});
     await client.connect();
-    await client.query('LISTEN hookdash_delivery_update');
+    await client.query('LISTEN hookrelay_delivery_update');
     pgNotifyClient = client;
   } catch {
     // Non-fatal; dashboard still updates via manual refresh or local events

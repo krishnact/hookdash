@@ -10,8 +10,8 @@ You can add outgoing webhook delivery workers on **any** extra VPS, bare-metal b
 
 - **Safe concurrent claiming:** Every worker uses `SELECT ... FOR UPDATE SKIP LOCKED` to atomically claim due deliveries (`locked_by`, `locked_at`). Two workers never send the same webhook twice concurrently.
 - **Slow-receiver isolation:** Each worker tracks `inFlightByEndpoint` against `max_in_flight` (default `5` per receiver via `default_max_in_flight`) and excludes saturated endpoint IDs directly in SQL (`NOT (d.endpoint_id = ANY($6::text[]))`) so a slow destination cannot starve healthy receivers.
-- **Instant wake-up:** When an API node drains an event into PostgreSQL, it emits `pg_notify('hookdash_queue_wake', ...)`. All connected local and remote workers wake up immediately (`poll_interval` is only a fallback).
-- **Live settings sync:** Updating retry/concurrency settings in the Dashboard emits `pg_notify('hookdash_settings_updated', ...)` so remote workers reload automatically.
+- **Instant wake-up:** When an API node drains an event into PostgreSQL, it emits `pg_notify('hookrelay_queue_wake', ...)`. All connected local and remote workers wake up immediately (`poll_interval` is only a fallback).
+- **Live settings sync:** Updating retry/concurrency settings in the Dashboard emits `pg_notify('hookrelay_settings_updated', ...)` so remote workers reload automatically.
 - **Shared rate limits:** With `REDIS_URL` pointing at the primary Redis instance, per-endpoint rate limits (e.g. `5 / 60s`) are enforced **globally across all machines**.
 - **Heartbeats & crash recovery:** Each worker upserts a row in `worker_heartbeats` every 10 seconds (visible in **Operations → Diagnostics → Workers & Spool → Active Worker Pods**). On graceful `SIGTERM`, workers drain in-flight requests and immediately release any remaining locks; if a remote machine dies abruptly, locks older than 5 minutes are reclaimed automatically.
 
@@ -51,7 +51,7 @@ Create `.env.worker` and `docker-compose.worker.yml` on the remote host:
 
 ```env
 # .env.worker
-DATABASE_URL=postgres://hookdash:<POSTGRES_PASSWORD>@100.64.0.10:5432/hookdash
+DATABASE_URL=postgres://hookrelay:<POSTGRES_PASSWORD>@100.64.0.10:5432/hookrelay
 REDIS_URL=redis://:<REDIS_PASSWORD>@100.64.0.10:6379
 WORKER_REPLICAS=3
 SHUTDOWN_DRAIN_TIMEOUT_MS=30000
@@ -62,7 +62,7 @@ SHUTDOWN_DRAIN_TIMEOUT_MS=30000
 services:
   worker:
     build:
-      context: https://github.com/krishnact/hookdash.git#main
+      context: https://github.com/krishnact/hookrelay.git#main
       dockerfile: Dockerfile
     command: ["node", "dist/worker.js"]
     env_file:
@@ -86,17 +86,17 @@ docker compose -f docker-compose.worker.yml up -d --scale worker=5
 ### Method B: Single Docker Container
 
 ```bash
-docker build -t hookdash https://github.com/krishnact/hookdash.git#main
+docker build -t hookrelay https://github.com/krishnact/hookrelay.git#main
 
 docker run -d \
-  --name hookdash-worker-eu1 \
+  --name hookrelay-worker-eu1 \
   --restart unless-stopped \
   --stop-timeout 60 \
-  -e DATABASE_URL="postgres://hookdash:<POSTGRES_PASSWORD>@100.64.0.10:5432/hookdash" \
+  -e DATABASE_URL="postgres://hookrelay:<POSTGRES_PASSWORD>@100.64.0.10:5432/hookrelay" \
   -e REDIS_URL="redis://:<REDIS_PASSWORD>@100.64.0.10:6379" \
   -e WORKER_HEALTH_PORT="9091" \
   -e SHUTDOWN_DRAIN_TIMEOUT_MS="30000" \
-  hookdash node dist/worker.js --id worker-eu1
+  hookrelay node dist/worker.js --id worker-eu1
 ```
 
 ### Method C: Standalone Node.js + `systemd`
@@ -104,33 +104,33 @@ docker run -d \
 On the remote Linux machine:
 
 ```bash
-git clone https://github.com/krishnact/hookdash.git /opt/hookdash
-cd /opt/hookdash
+git clone https://github.com/krishnact/hookrelay.git /opt/hookrelay
+cd /opt/hookrelay
 npm ci
 npm run build:server
 ```
 
-Create `/etc/hookdash-worker.env` (`chmod 600`):
+Create `/etc/hookrelay-worker.env` (`chmod 600`):
 
 ```env
-DATABASE_URL=postgres://hookdash:<POSTGRES_PASSWORD>@100.64.0.10:5432/hookdash
+DATABASE_URL=postgres://hookrelay:<POSTGRES_PASSWORD>@100.64.0.10:5432/hookrelay
 REDIS_URL=redis://:<REDIS_PASSWORD>@100.64.0.10:6379
 WORKER_HEALTH_PORT=9091
 SHUTDOWN_DRAIN_TIMEOUT_MS=30000
 ```
 
-Create `/etc/systemd/system/hookdash-worker.service`:
+Create `/etc/systemd/system/hookrelay-worker.service`:
 
 ```ini
 [Unit]
-Description=hookdash remote delivery worker
+Description=hookrelay remote delivery worker
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=/opt/hookdash
-EnvironmentFile=/etc/hookdash-worker.env
+WorkingDirectory=/opt/hookrelay
+EnvironmentFile=/etc/hookrelay-worker.env
 ExecStart=/usr/bin/node dist/worker.js --id worker-remote-1
 Restart=always
 RestartSec=5
@@ -145,8 +145,8 @@ Enable and start:
 
 ```bash
 sudo systemctl daemon-reload
-sudo systemctl enable --now hookdash-worker
-sudo systemctl status hookdash-worker
+sudo systemctl enable --now hookrelay-worker
+sudo systemctl status hookrelay-worker
 ```
 
 ---

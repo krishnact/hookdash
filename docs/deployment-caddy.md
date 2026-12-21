@@ -1,4 +1,4 @@
-# Putting hookdash Behind Caddy
+# Putting hookrelay Behind Caddy
 
 [← Back to README](../README.md) · [Security Guide](./security.md) · [Dokploy Guide](./deployment-dokploy.md)
 
@@ -70,15 +70,15 @@ hooks.example.com {
 
 ## Multi-Instance Load Balancing Caddyfile
 
-When running multiple `hookdash` API/ingestion nodes pointing at the **same PostgreSQL 19 and Redis**:
+When running multiple `hookrelay` API/ingestion nodes pointing at the **same PostgreSQL 19 and Redis**:
 
 - Each API node keeps its **own local `SPOOL_DIR`** disk volume (do **not** share a spool directory across containers/hosts over NFS).
-- Run delivery workers separately (`HOOKDASH_EMBED_WORKER=false` on API nodes).
+- Run delivery workers separately (`HOOKRELAY_EMBED_WORKER=false` on API nodes).
 - Set `SHUTDOWN_PRE_STOP_MS=3000` so Caddy notices `503` before a shutting-down node closes its socket.
 
 ```caddyfile
 hooks.example.com {
-    reverse_proxy hookdash-1:9090 hookdash-2:9090 hookdash-3:9090 {
+    reverse_proxy hookrelay-1:9090 hookrelay-2:9090 hookrelay-3:9090 {
         # Active health checks (public, no auth required)
         health_uri /readyz
         health_interval 5s
@@ -106,21 +106,21 @@ Take any node out of rotation from the Dashboard (**Operations → Diagnostics �
 
 ```bash
 # 1. Mark node 1 DOWN (immediately returns 503 on /readyz, /api/health, and /webhook/:source)
-curl -u "$HOOKDASH_USERNAME:$HOOKDASH_PASSWORD" \
-  -X POST http://hookdash-1:9090/api/system/drain \
+curl -u "$HOOKRELAY_USERNAME:$HOOKRELAY_PASSWORD" \
+  -X POST http://hookrelay-1:9090/api/system/drain \
   -H "Content-Type: application/json" \
   -d '{"reason":"rolling upgrade"}'
 
 # 2. Check status until spool pending files and in-flight count reach 0
-curl -u "$HOOKDASH_USERNAME:$HOOKDASH_PASSWORD" \
-  http://hookdash-1:9090/api/system/status
+curl -u "$HOOKRELAY_USERNAME:$HOOKRELAY_PASSWORD" \
+  http://hookrelay-1:9090/api/system/status
 
 # 3. Restart / upgrade node 1 (graceful SIGTERM waits for spool & queue drain)
-docker compose up -d --no-deps hookdash
+docker compose up -d --no-deps hookrelay
 
 # 4. If bringing the same running instance back without restarting:
-curl -u "$HOOKDASH_USERNAME:$HOOKDASH_PASSWORD" \
-  -X POST http://hookdash-1:9090/api/system/resume
+curl -u "$HOOKRELAY_USERNAME:$HOOKRELAY_PASSWORD" \
+  -X POST http://hookrelay-1:9090/api/system/resume
 ```
 
 ### Graceful Shutdown Sequence (`SIGTERM` / `SIGINT`)

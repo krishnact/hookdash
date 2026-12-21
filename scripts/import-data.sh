@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Import a hookdash migration archive created by scripts/export-data.sh.
+# Import a hookrelay migration archive created by scripts/export-data.sh.
 #
 # Usage:
 #   sh scripts/import-data.sh <archive.tar.gz> [--yes]
@@ -23,11 +23,11 @@ fi
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 REPO_ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)"
 DATA_DIR="${DATA_DIR:-$REPO_ROOT/data}"
-STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/hookdash-import.XXXXXX")"
+STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/hookrelay-import.XXXXXX")"
 trap 'rm -rf "$STAGE_DIR"' EXIT
 
-PG_USER="${POSTGRES_USER:-hookdash}"
-PG_DB="${POSTGRES_DB:-hookdash}"
+PG_USER="${POSTGRES_USER:-hookrelay}"
+PG_DB="${POSTGRES_DB:-hookrelay}"
 
 if [ "$AUTO_YES" != "--yes" ]; then
   printf "This will overwrite tables in PostgreSQL (%s) and restore spool data from %s. Continue? [y/N]: " "$PG_DB" "$ARCHIVE"
@@ -66,14 +66,14 @@ if [ -f "$STAGE_DIR/spool.tar.gz" ]; then
 fi
 
 # 3. Copy YAML config only if one does not already exist
-if [ -f "$STAGE_DIR/hookdash.config.yml" ]; then
-  if [ ! -f "$REPO_ROOT/hookdash.config.yml" ]; then
-    cp "$STAGE_DIR/hookdash.config.yml" "$REPO_ROOT/hookdash.config.yml"
-    echo "  -> Installed hookdash.config.yml"
+if [ -f "$STAGE_DIR/hookrelay.config.yml" ]; then
+  if [ ! -f "$REPO_ROOT/hookrelay.config.yml" ]; then
+    cp "$STAGE_DIR/hookrelay.config.yml" "$REPO_ROOT/hookrelay.config.yml"
+    echo "  -> Installed hookrelay.config.yml"
   else
-    echo "  -> Kept existing hookdash.config.yml (archive copy left untouched)."
+    echo "  -> Kept existing hookrelay.config.yml (archive copy left untouched)."
   fi
 fi
 
 echo "Import complete!"
-echo "Next steps: restart hookdash and worker pods, then verify GET /readyz."
+echo "Next steps: restart hookrelay and worker pods, then verify GET /readyz."

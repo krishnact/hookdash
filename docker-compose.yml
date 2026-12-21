@@ -2,13 +2,13 @@ services:
   postgres:
     image: postgres:19
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-hookdash}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hookdash}
-      POSTGRES_DB: ${POSTGRES_DB:-hookdash}
+      POSTGRES_USER: ${POSTGRES_USER:-hookrelay}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hookrelay}
+      POSTGRES_DB: ${POSTGRES_DB:-hookrelay}
     volumes:
       - ${DATA_DIR:-./data}/postgres:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-hookdash} -d $${POSTGRES_DB:-hookdash}"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-hookrelay} -d $${POSTGRES_DB:-hookrelay}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -26,9 +26,9 @@ services:
       retries: 5
     restart: unless-stopped
 
-  hookdash:
+  hookrelay:
     build:
-      context: ${HOOKDASH_REPO_URL:-https://github.com/krishnact/hookdash.git#main}
+      context: ${HOOKRELAY_REPO_URL:-https://github.com/krishnact/hookrelay.git#main}
       dockerfile: Dockerfile
       args:
         BUILDKIT_CONTEXT_KEEP_GIT_DIR: "1"
@@ -36,9 +36,9 @@ services:
     env_file:
       - .env
     environment:
-      DATABASE_URL: ${DATABASE_URL:-postgres://hookdash:hookdash@postgres:5432/hookdash}
+      DATABASE_URL: ${DATABASE_URL:-postgres://hookrelay:hookrelay@postgres:5432/hookrelay}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
-      HOOKDASH_EMBED_WORKER: "false"
+      HOOKRELAY_EMBED_WORKER: "false"
       SPOOL_DIR: /app/spool
     depends_on:
       postgres:
@@ -46,17 +46,17 @@ services:
       redis:
         condition: service_healthy
     ports:
-      - "127.0.0.1:${HOOKDASH_PORT:-9090}:9090"
-      - "${SERVER_BIND_IP:?Set SERVER_BIND_IP in .env}:${HOOKDASH_PORT:-9090}:9090"
+      - "127.0.0.1:${HOOKRELAY_PORT:-9090}:9090"
+      - "${SERVER_BIND_IP:?Set SERVER_BIND_IP in .env}:${HOOKRELAY_PORT:-9090}:9090"
     volumes:
       - ${DATA_DIR:-./data}/spool:/app/spool
-      - ./hookdash.config.yml:/app/hookdash.config.yml:ro
+      - ./hookrelay.config.yml:/app/hookrelay.config.yml:ro
     stop_grace_period: 60s
     restart: unless-stopped
 
   worker:
     build:
-      context: ${HOOKDASH_REPO_URL:-https://github.com/krishnact/hookdash.git#main}
+      context: ${HOOKRELAY_REPO_URL:-https://github.com/krishnact/hookrelay.git#main}
       dockerfile: Dockerfile
       args:
         BUILDKIT_CONTEXT_KEEP_GIT_DIR: "1"
@@ -65,7 +65,7 @@ services:
     env_file:
       - .env
     environment:
-      DATABASE_URL: ${DATABASE_URL:-postgres://hookdash:hookdash@postgres:5432/hookdash}
+      DATABASE_URL: ${DATABASE_URL:-postgres://hookrelay:hookrelay@postgres:5432/hookrelay}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
       WORKER_HEALTH_PORT: "9091"
     depends_on:
@@ -74,7 +74,7 @@ services:
       redis:
         condition: service_healthy
     volumes:
-      - ./hookdash.config.yml:/app/hookdash.config.yml:ro
+      - ./hookrelay.config.yml:/app/hookrelay.config.yml:ro
     deploy:
       replicas: ${WORKER_REPLICAS:-2}
     stop_grace_period: 60s

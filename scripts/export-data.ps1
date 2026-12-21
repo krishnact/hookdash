@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Export all hookdash data (PostgreSQL 19 dump, durable disk spool, and YAML config)
+  Export all hookrelay data (PostgreSQL 19 dump, durable disk spool, and YAML config)
   into a portable zip archive for migration.
 .EXAMPLE
   .\scripts\export-data.ps1
@@ -16,19 +16,19 @@ $ErrorActionPreference = 'Stop'
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = Split-Path -Parent $ScriptDir
 $DataDir = if ($env:DATA_DIR) { $env:DATA_DIR } else { Join-Path $RepoRoot 'data' }
-$PgUser = if ($env:POSTGRES_USER) { $env:POSTGRES_USER } else { 'hookdash' }
-$PgDb = if ($env:POSTGRES_DB) { $env:POSTGRES_DB } else { 'hookdash' }
+$PgUser = if ($env:POSTGRES_USER) { $env:POSTGRES_USER } else { 'hookrelay' }
+$PgDb = if ($env:POSTGRES_DB) { $env:POSTGRES_DB } else { 'hookrelay' }
 $Stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss')
 
 if (-not $OutFile) {
-    $OutFile = Join-Path $RepoRoot "hookdash-migration-$Stamp.zip"
+    $OutFile = Join-Path $RepoRoot "hookrelay-migration-$Stamp.zip"
 }
 
-$StageDir = Join-Path ([System.IO.Path]::GetTempPath()) ("hookdash-export-" + [guid]::NewGuid().ToString('N'))
+$StageDir = Join-Path ([System.IO.Path]::GetTempPath()) ("hookrelay-export-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $StageDir -Force | Out-Null
 
 try {
-    Write-Output "Exporting hookdash data to $OutFile ..."
+    Write-Output "Exporting hookrelay data to $OutFile ..."
     $DumpFile = Join-Path $StageDir 'postgres.sql'
 
     Push-Location $RepoRoot
@@ -59,15 +59,15 @@ try {
         Copy-Item -LiteralPath $SpoolDir -Destination (Join-Path $StageDir 'spool') -Recurse -Force
     }
 
-    $ConfigFile = Join-Path $RepoRoot 'hookdash.config.yml'
+    $ConfigFile = Join-Path $RepoRoot 'hookrelay.config.yml'
     $HasConfig = Test-Path -LiteralPath $ConfigFile -PathType Leaf
     if ($HasConfig) {
-        Write-Output '  -> Including hookdash.config.yml ...'
-        Copy-Item -LiteralPath $ConfigFile -Destination (Join-Path $StageDir 'hookdash.config.yml') -Force
+        Write-Output '  -> Including hookrelay.config.yml ...'
+        Copy-Item -LiteralPath $ConfigFile -Destination (Join-Path $StageDir 'hookrelay.config.yml') -Force
     }
 
     $Manifest = @{
-        format = 'hookdash-migration'
+        format = 'hookrelay-migration'
         version = 1
         exported_at = (Get-Date).ToUniversalTime().ToString('o')
         postgres_db = $PgDb

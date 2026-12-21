@@ -92,7 +92,7 @@ export function SourceList({ onSourcesChange, isAdmin = true }: SourceListProps)
     try {
       setFeedback(null);
       const data = await api.exportSources(false);
-      const filename = `hookdash-sources-${todayDateTag()}.json`;
+      const filename = `hookrelay-sources-${todayDateTag()}.json`;
       downloadJsonFile(data, filename);
       setFeedback({ type: 'success', message: `Exported ${data.sources?.length ?? 0} source(s) to ${filename} (signing secrets omitted).` });
     } catch (err: any) {

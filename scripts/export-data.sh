@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Export all hookdash data (PostgreSQL 19 dump, durable disk spool, and YAML config)
+# Export all hookrelay data (PostgreSQL 19 dump, durable disk spool, and YAML config)
 # into a single portable archive for server-to-server migration.
 #
 # Usage:
@@ -13,14 +13,14 @@ SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 REPO_ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)"
 DATA_DIR="${DATA_DIR:-$REPO_ROOT/data}"
 TIMESTAMP="$(date -u +%Y%m%d-%H%M%S)"
-OUT_FILE="${1:-$REPO_ROOT/hookdash-migration-$TIMESTAMP.tar.gz}"
-STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/hookdash-export.XXXXXX")"
+OUT_FILE="${1:-$REPO_ROOT/hookrelay-migration-$TIMESTAMP.tar.gz}"
+STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/hookrelay-export.XXXXXX")"
 trap 'rm -rf "$STAGE_DIR"' EXIT
 
-PG_USER="${POSTGRES_USER:-hookdash}"
-PG_DB="${POSTGRES_DB:-hookdash}"
+PG_USER="${POSTGRES_USER:-hookrelay}"
+PG_DB="${POSTGRES_DB:-hookrelay}"
 
-echo "Exporting hookdash data to $OUT_FILE ..."
+echo "Exporting hookrelay data to $OUT_FILE ..."
 
 # 1. PostgreSQL dump
 if command -v docker >/dev/null 2>&1 && [ -f "$REPO_ROOT/docker-compose.yml" ] && (cd "$REPO_ROOT" && docker compose ps --status running postgres 2>/dev/null | grep -q postgres); then
@@ -41,20 +41,20 @@ if [ -d "$DATA_DIR/spool" ]; then
 fi
 
 # 3. Optional YAML config (never exports .env automatically for secret hygiene)
-if [ -f "$REPO_ROOT/hookdash.config.yml" ]; then
-  echo "  -> Including hookdash.config.yml ..."
-  cp "$REPO_ROOT/hookdash.config.yml" "$STAGE_DIR/hookdash.config.yml"
+if [ -f "$REPO_ROOT/hookrelay.config.yml" ]; then
+  echo "  -> Including hookrelay.config.yml ..."
+  cp "$REPO_ROOT/hookrelay.config.yml" "$STAGE_DIR/hookrelay.config.yml"
 fi
 
 # 4. Manifest
 cat > "$STAGE_DIR/manifest.json" <<EOF
 {
-  "format": "hookdash-migration",
+  "format": "hookrelay-migration",
   "version": 1,
   "exported_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
   "postgres_db": "$PG_DB",
   "includes_spool": $( [ -f "$STAGE_DIR/spool.tar.gz" ] && echo "true" || echo "false" ),
-  "includes_config": $( [ -f "$STAGE_DIR/hookdash.config.yml" ] && echo "true" || echo "false" )
+  "includes_config": $( [ -f "$STAGE_DIR/hookrelay.config.yml" ] && echo "true" || echo "false" )
 }
 EOF
 

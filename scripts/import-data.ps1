@@ -1,8 +1,8 @@
 <#
 .SYNOPSIS
-  Import a hookdash migration zip archive created by scripts/export-data.ps1.
+  Import a hookrelay migration zip archive created by scripts/export-data.ps1.
 .EXAMPLE
-  .\scripts\import-data.ps1 -Archive .\hookdash-migration-20261220-165000.zip
+  .\scripts\import-data.ps1 -Archive .\hookrelay-migration-20261220-165000.zip
 #>
 param(
     [Parameter(Mandatory = $true)]
@@ -20,8 +20,8 @@ if (-not (Test-Path -LiteralPath $Archive -PathType Leaf)) {
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = Split-Path -Parent $ScriptDir
 $DataDir = if ($env:DATA_DIR) { $env:DATA_DIR } else { Join-Path $RepoRoot 'data' }
-$PgUser = if ($env:POSTGRES_USER) { $env:POSTGRES_USER } else { 'hookdash' }
-$PgDb = if ($env:POSTGRES_DB) { $env:POSTGRES_DB } else { 'hookdash' }
+$PgUser = if ($env:POSTGRES_USER) { $env:POSTGRES_USER } else { 'hookrelay' }
+$PgDb = if ($env:POSTGRES_DB) { $env:POSTGRES_DB } else { 'hookrelay' }
 
 if (-not $Yes) {
     $ans = Read-Host "This will overwrite tables in PostgreSQL ($PgDb) and restore spool data from $Archive. Continue? [y/N]"
@@ -31,7 +31,7 @@ if (-not $Yes) {
     }
 }
 
-$StageDir = Join-Path ([System.IO.Path]::GetTempPath()) ("hookdash-import-" + [guid]::NewGuid().ToString('N'))
+$StageDir = Join-Path ([System.IO.Path]::GetTempPath()) ("hookrelay-import-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $StageDir -Force | Out-Null
 
 try {
@@ -71,19 +71,19 @@ try {
         Copy-Item -LiteralPath $SpoolSrc -Destination $DataDir -Recurse -Force
     }
 
-    $ConfigSrc = Join-Path $StageDir 'hookdash.config.yml'
-    $ConfigDst = Join-Path $RepoRoot 'hookdash.config.yml'
+    $ConfigSrc = Join-Path $StageDir 'hookrelay.config.yml'
+    $ConfigDst = Join-Path $RepoRoot 'hookrelay.config.yml'
     if (Test-Path -LiteralPath $ConfigSrc -PathType Leaf) {
         if (-not (Test-Path -LiteralPath $ConfigDst)) {
             Copy-Item -LiteralPath $ConfigSrc -Destination $ConfigDst -Force
-            Write-Output '  -> Installed hookdash.config.yml'
+            Write-Output '  -> Installed hookrelay.config.yml'
         } else {
-            Write-Output '  -> Kept existing hookdash.config.yml.'
+            Write-Output '  -> Kept existing hookrelay.config.yml.'
         }
     }
 
     Write-Output 'Import complete!'
-    Write-Output 'Next steps: restart hookdash and worker pods, then verify GET /readyz.'
+    Write-Output 'Next steps: restart hookrelay and worker pods, then verify GET /readyz.'
 } finally {
     Remove-Item -LiteralPath $StageDir -Recurse -Force -ErrorAction SilentlyContinue
 }

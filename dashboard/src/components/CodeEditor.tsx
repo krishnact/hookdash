@@ -52,7 +52,7 @@ interface CodeEditorProps {
   ariaLabel?: string;
 }
 
-const HOOKDASH_DRAG_MIME = 'application/x-hookdash-field';
+const HOOKRELAY_DRAG_MIME = 'application/x-hookrelay-field';
 
 const customTheme = EditorView.theme({
   '&': {
@@ -253,7 +253,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       EditorView.domEventHandlers({
         dragover: (event) => {
           if (readOnly) return false;
-          if (event.dataTransfer?.types.includes(HOOKDASH_DRAG_MIME) || event.dataTransfer?.types.includes('text/plain')) {
+          if (event.dataTransfer?.types.includes(HOOKRELAY_DRAG_MIME) || event.dataTransfer?.types.includes('text/plain')) {
             event.preventDefault();
             event.dataTransfer.dropEffect = 'copy';
             setDragOver(true);
@@ -268,7 +268,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
         drop: (event, view) => {
           setDragOver(false);
           if (readOnly) return false;
-          const custom = event.dataTransfer?.getData(HOOKDASH_DRAG_MIME);
+          const custom = event.dataTransfer?.getData(HOOKRELAY_DRAG_MIME);
           const snippet = custom || event.dataTransfer?.getData('text/plain');
           if (!snippet) return false;
           event.preventDefault();
@@ -337,4 +337,4 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   );
 });
 
-export { HOOKDASH_DRAG_MIME };
+export { HOOKRELAY_DRAG_MIME };

@@ -20,7 +20,7 @@ describe('live runtime limits (ENV defaults + PostgreSQL overrides)', () => {
   beforeEach(() => {
     store = new Map();
     setLiveRuntimeLimitsForTests(null);
-    tmpDir = mkdtempSync(join(tmpdir(), 'hookdash-limits-test-'));
+    tmpDir = mkdtempSync(join(tmpdir(), 'hookrelay-limits-test-'));
 
     mockDb = {
       query: async (sql: string, params: any[] = []) => {
@@ -53,7 +53,7 @@ describe('live runtime limits (ENV defaults + PostgreSQL overrides)', () => {
       SPOOL_REJECTED_MAX_FILES: '25000',
       SPOOL_REJECTED_RETENTION_DAYS: '14',
       ALLOW_WEBHOOK_LOOPS: 'true',
-      HOOKDASH_METRICS_PUBLIC: 'true',
+      HOOKRELAY_METRICS_PUBLIC: 'true',
       SHUTDOWN_PRE_STOP_MS: '3000',
       SHUTDOWN_DRAIN_TIMEOUT_MS: '45000',
     });

@@ -9,6 +9,6 @@ dashboard/node_modules/
 data/
 spool/
 .env
-hookdash.config.yml
+hookrelay.config.yml
 .DS_Store
 coverage/

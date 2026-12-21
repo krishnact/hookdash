@@ -1,5 +1,5 @@
 /**
- * PostgreSQL 19 schema for hookdash.
+ * PostgreSQL 19 schema for hookrelay.
  * All statements are idempotent (IF NOT EXISTS).
  */
 export const SCHEMA_SQL = `
@@ -170,7 +170,7 @@ CREATE TABLE IF NOT EXISTS source_auth_tokens (
 CREATE INDEX IF NOT EXISTS idx_source_auth_tokens_token ON source_auth_tokens(token_id);
 
 -- Local database-backed users (roles: operator | admin)
--- Env-defined HOOKDASH_USERNAME/HOOKDASH_PASSWORD acts as super-admin and is the only principal allowed to manage users.
+-- Env-defined HOOKRELAY_USERNAME/HOOKRELAY_PASSWORD acts as super-admin and is the only principal allowed to manage users.
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   username TEXT NOT NULL UNIQUE,

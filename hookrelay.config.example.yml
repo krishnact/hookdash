@@ -1,9 +1,9 @@
-# hookdash configuration example (PostgreSQL 19)
+# hookrelay configuration example (PostgreSQL 19)
 #
 # Quick try with the bundled working receiver:
-#   1. cp hookdash.config.example.yml hookdash.config.yml
+#   1. cp hookrelay.config.example.yml hookrelay.config.yml
 #   2. Terminal 1: node examples/receiver.mjs
-#   3. Terminal 2: hookdash start
+#   3. Terminal 2: hookrelay start
 #   4. Send test webhooks via Dashboard -> Playground (or curl to /webhook/example-orders & /webhook/example-payments)
 
 server:
@@ -29,7 +29,7 @@ delivery:
 # Optional Redis for distributed per-endpoint / per-source rate limiting
 # redis:
 #   url: ${REDIS_URL}
-#   key_prefix: hookdash:rl
+#   key_prefix: hookrelay:rl
 
 retention:
   enabled: true

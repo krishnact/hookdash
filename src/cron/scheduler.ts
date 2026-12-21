@@ -92,21 +92,21 @@ export class CronScheduler {
       this.isTicking = true;
       void this.tick()
         .catch((err) => {
-          console.error('[hookdash-cron] Scheduler tick error:', err);
+          console.error('[hookrelay-cron] Scheduler tick error:', err);
         })
         .finally(() => {
           this.isTicking = false;
         });
     }, this.tickIntervalMs);
     this.intervalId.unref?.();
-    console.log('[hookdash-cron] Started PostgreSQL cron scheduler (tick: 15s)');
+    console.log('[hookrelay-cron] Started PostgreSQL cron scheduler (tick: 15s)');
   }
 
   stop(): void {
     if (this.intervalId) {
       clearInterval(this.intervalId);
       this.intervalId = null;
-      console.log('[hookdash-cron] Stopped cron scheduler');
+      console.log('[hookrelay-cron] Stopped cron scheduler');
     }
   }
 
@@ -178,7 +178,7 @@ export class CronScheduler {
         const rawBody = job.payload?.trim() || JSON.stringify({ event: 'cron.trigger', job: job.name, triggered_at: startedAt.toISOString() });
         const headers: Record<string, string> = {
           'content-type': 'application/json',
-          'x-hookdash-cron': job.name,
+          'x-hookrelay-cron': job.name,
           ...(job.headers ? JSON.parse(job.headers) : {}),
         };
         if (source.signing_secret) {
@@ -206,7 +206,7 @@ export class CronScheduler {
         const method = (job.method || 'POST').toUpperCase();
         const headers: Record<string, string> = {
           'content-type': 'application/json',
-          'x-hookdash-cron': job.name,
+          'x-hookrelay-cron': job.name,
           ...(job.headers ? JSON.parse(job.headers) : {}),
         };
         const controller = new AbortController();

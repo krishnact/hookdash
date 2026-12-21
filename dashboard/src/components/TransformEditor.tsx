@@ -60,7 +60,7 @@ const SAMPLE_PRESETS: SamplePreset[] = [
     sourceName: 'github',
     payload: {
       ref: 'refs/heads/main',
-      repository: { full_name: 'acme/hookdash', private: false },
+      repository: { full_name: 'acme/hookrelay', private: false },
       pusher: { name: 'krishna', email: 'krishna@example.com' },
       commits: [{ id: 'a1b2c3d', message: 'feat: add transform IDE' }],
     },
@@ -94,7 +94,7 @@ const SCRIPT_TEMPLATES: { label: string; code: string }[] = [
   },
   {
     label: 'Enrich Payload',
-    code: `return {\n  ...payload,\n  forwarded_by: 'hookdash',\n  source: source_name,\n  received_event_type: event_type,\n};`,
+    code: `return {\n  ...payload,\n  forwarded_by: 'hookrelay',\n  source: source_name,\n  received_event_type: event_type,\n};`,
   },
   {
     label: 'Reshape Fields',
@@ -102,7 +102,7 @@ const SCRIPT_TEMPLATES: { label: string; code: string }[] = [
   },
   {
     label: 'Modify Headers',
-    code: `return {\n  payload,\n  headers: {\n    ...headers,\n    'x-hookdash-source': source_name,\n    'x-hookdash-event': event_type || 'unknown',\n  },\n};`,
+    code: `return {\n  payload,\n  headers: {\n    ...headers,\n    'x-hookrelay-source': source_name,\n    'x-hookrelay-event': event_type || 'unknown',\n  },\n};`,
   },
 ];
 

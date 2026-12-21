@@ -1,6 +1,6 @@
 <div align="center">
 
-# ∿ hookdash
+# ∿ hookrelay
 
 **Self-hosted webhook gateway with zero-loss disk spooling, PostgreSQL 19, scalable remote workers, and a real-time dashboard.**
 
@@ -31,8 +31,8 @@ Webhook Providers / Senders (Stripe, GitHub, Twilio, Shopify, Generic)
                  ┌────────────────┴────────────────┐
                  ▼                                 ▼
    ┌──────────────────────────┐      ┌──────────────────────────┐
-   │  hookdash API node 1     │      │  hookdash API node N     │
-   │  Tokens + Disk Spool WAL │      │  HOOKDASH_EMBED_WORKER=  │
+   │  hookrelay API node 1     │      │  hookrelay API node N     │
+   │  Tokens + Disk Spool WAL │      │  HOOKRELAY_EMBED_WORKER=  │
    │  fsync + SHA-256 readback│      │   false                  │
    └────────────┬─────────────┘      └────────────┬─────────────┘
                 ▼                                 ▼
@@ -59,7 +59,7 @@ Webhook Providers / Senders (Stripe, GitHub, Twilio, Shopify, Generic)
 
 - **Zero-loss ingestion:** `POST /webhook/:source` writes every event to disk, `fsync`s it, atomically promotes it to `pending/`, and reads it back with SHA-256 verification **before** returning `202 Accepted`.
 - **Isolated slow receivers:** Per-receiver `max_in_flight` caps (default `5`, override per endpoint) exclude saturated endpoints in SQL so a slow receiver never chokes healthy destinations.
-- **Scalable delivery:** Run embedded inside `hookdash start` or scale isolated worker pods (`node dist/worker.js`) locally or on remote machines.
+- **Scalable delivery:** Run embedded inside `hookrelay start` or scale isolated worker pods (`node dist/worker.js`) locally or on remote machines.
 
 ---
 
@@ -67,10 +67,10 @@ Webhook Providers / Senders (Stripe, GitHub, Twilio, Shopify, Generic)
 
 - **Zero-Loss Disk Spool (WAL) & Recycle Bin** — `fsync` + atomic rename + SHA-256 read-back before returning `202 Accepted`, non-blocking capped `opendir` scans, `409` self-loop guard, and non-destructive `spool/recycle-bin/` with persistent dashboard & Prometheus warnings
 - **Multi-Provider Signatures & Named Auth Tokens** — HMAC verification for Stripe, GitHub, Twilio, Shopify, Generic **plus** hashed many-to-many Bearer/API auth tokens (multiple tokens per source, shared across sources, expiry, rotation)
-- **Local Users, Roles (`operator` / `admin`) & OIDC SSO** — PostgreSQL-backed users (`bcryptjs` + `HttpOnly` cookie sessions + CLI password reset script), env super-admin (`HOOKDASH_USERNAME`) for user & SSO management, and **`openid-client` v6** (PKCE `S256`) login for **Zitadel**, Authentik, Keycloak, Google, Microsoft Entra ID, Okta, Auth0, GitLab, and generic OIDC
+- **Local Users, Roles (`operator` / `admin`) & OIDC SSO** — PostgreSQL-backed users (`bcryptjs` + `HttpOnly` cookie sessions + CLI password reset script), env super-admin (`HOOKRELAY_USERNAME`) for user & SSO management, and **`openid-client` v6** (PKCE `S256`) login for **Zitadel**, Authentik, Keycloak, Google, Microsoft Entra ID, Okta, Auth0, GitLab, and generic OIDC
 - **Artifact Locking (Mistake Prevention)** — Admins can lock critical Sources and Endpoints (`HTTP 423 Locked` blocks edits/deletes for **everyone**, including admins) and temporarily unlock them (default **4 hours**, auto-relocks)
 - **PostgreSQL 19 Storage, Multi-Select & Saved Filters** — Filter events (and bulk cancel/retry off-page matches) by **multiple sources, endpoints, and statuses**, arrival presets (`Yesterday`, `Older than 90m`, etc.), and nested JSONB payload fields — filters persist across navigation and can be saved per user
-- **Live DB-Persisted Runtime Limits** — Env vars (`SPOOL_*`, `SHUTDOWN_*`, `ALLOW_WEBHOOK_LOOPS`, `HOOKDASH_METRICS_PUBLIC`) serve as starting defaults only; override them live in **Settings → Limits** without restarting
+- **Live DB-Persisted Runtime Limits** — Env vars (`SPOOL_*`, `SHUTDOWN_*`, `ALLOW_WEBHOOK_LOOPS`, `HOOKRELAY_METRICS_PUBLIC`) serve as starting defaults only; override them live in **Settings → Limits** without restarting
 - **Sandboxed Transforms & Studio IDE** — CodeMirror 6 JS editor with maximize mode, live sample payload picker, drag-and-drop field tree, `getField()`, `matchField()`, and `{ drop: true, reason }` to skip forwarding cleanly
 - **Rate Limiting, Batching, In-Flight Caps & Drain Policy** — Redis-backed per-source/per-endpoint rate limits (memory fallback), batched delivery, per-receiver `max_in_flight` protection, and per-endpoint `FIFO` / `LIFO` / `RANDOM` queue drain policies
 - **Export / Import, Backup & Migration** — Portable JSON export/import for Sources & Endpoints, one-click full configuration backup/restore (optional pending events only; **never** delivered events), and full server migration scripts (`scripts/export-data.*` / `scripts/import-data.*`)
@@ -84,14 +84,14 @@ Webhook Providers / Senders (Stripe, GitHub, Twilio, Shopify, Generic)
 
 ### Docker Compose (Recommended)
 
-Runs **PostgreSQL 19**, **Redis 7**, the **hookdash API/dashboard**, and **2 scalable worker pods** using portable local folders under `./data/` (no named Docker volumes):
+Runs **PostgreSQL 19**, **Redis 7**, the **hookrelay API/dashboard**, and **2 scalable worker pods** using portable local folders under `./data/` (no named Docker volumes):
 
 ```bash
-git clone https://github.com/krishnact/hookdash.git
-cd hookdash
+git clone https://github.com/krishnact/hookrelay.git
+cd hookrelay
 
 # 1. Generate .env with random secrets & create ./data/{postgres,redis,spool}
-#    (prompts whether to import sample sources & endpoints into hookdash.config.yml)
+#    (prompts whether to import sample sources & endpoints into hookrelay.config.yml)
 sh scripts/init-env.sh           # Linux / macOS
 # .\scripts\init-env.ps1         # Windows (PowerShell)
 
@@ -99,7 +99,7 @@ sh scripts/init-env.sh           # Linux / macOS
 #    (do NOT use 127.0.0.1 or 0.0.0.0)
 
 # 3. Copy the working example config (MUST be a file before `docker compose up`)
-cp hookdash.config.example.yml hookdash.config.yml
+cp hookrelay.config.example.yml hookrelay.config.yml
 
 # 4. Start the stack
 docker compose up -d
@@ -107,7 +107,7 @@ docker compose ps
 curl http://127.0.0.1:9090/readyz
 ```
 
-Open `http://127.0.0.1:9090` and sign in with `HOOKDASH_USERNAME` / `HOOKDASH_PASSWORD` from `.env`.
+Open `http://127.0.0.1:9090` and sign in with `HOOKRELAY_USERNAME` / `HOOKRELAY_PASSWORD` from `.env`.
 
 ### Standalone Node.js
 
@@ -117,7 +117,7 @@ Requires **Node.js ≥ 26** (Active LTS) and **PostgreSQL 19** (Redis optional):
 npm ci && npm run build:server
 npm --prefix dashboard ci && npm --prefix dashboard run build
 
-export DATABASE_URL="postgres://hookdash:your-password@127.0.0.1:5432/hookdash"
+export DATABASE_URL="postgres://hookrelay:your-password@127.0.0.1:5432/hookrelay"
 node dist/index.js init
 node dist/index.js start               # add --no-worker to run `node dist/worker.js` separately
 ```
@@ -128,10 +128,10 @@ node dist/index.js start               # add --no-worker to run `node dist/worke
 
 | Guide | What's Inside |
 |---|---|
-| [Configuration & Backups](./docs/configuration.md) | `hookdash.config.yml` reference, environment variables, CLI flags, portable `./data` backup & restore |
+| [Configuration & Backups](./docs/configuration.md) | `hookrelay.config.yml` reference, environment variables, CLI flags, portable `./data` backup & restore |
 | [Security Guide](./docs/security.md) | Auth overview, named many-to-many source auth tokens, signing secrets, VPN/TLS hardening for remote workers |
 | [Users, Roles & SSO / OIDC](./docs/auth-and-sso.md) | Local DB users (`view`/`admin`), password reset CLI, step-by-step **Zitadel** guide, Authentik/Keycloak/Google/Microsoft/Okta/Auth0/GitLab examples |
-| [Putting hookdash Behind Caddy](./docs/deployment-caddy.md) | Single-instance & load-balanced Caddyfiles, SSE `flush_interval -1`, drain mode, zero-downtime deploys |
+| [Putting hookrelay Behind Caddy](./docs/deployment-caddy.md) | Single-instance & load-balanced Caddyfiles, SSE `flush_interval -1`, drain mode, zero-downtime deploys |
 | [Deploying in Dokploy](./docs/deployment-dokploy.md) | Dokploy-ready Compose stack (no port conflicts) & separate managed PG/Redis + App + Worker setup |
 | [Adding Workers on Remote Machines](./docs/remote-workers.md) | `SKIP LOCKED` coordination, firewall/Tailscale setup, Docker Compose / CLI / `systemd` workers, connection budgeting |
 | [API Reference](./docs/api-reference.md) | Ingestion, health/drain, events + JSONB payload filters + bulk actions, sources, auth tokens, endpoints, transforms, metrics |
@@ -141,7 +141,7 @@ node dist/index.js start               # add --no-worker to run `node dist/worke
 
 ## 🧪 Examples & Stress Testing
 
-- **Two working example sources & destinations:** Start [`examples/receiver.mjs`](./examples/receiver.mjs) (`node examples/receiver.mjs`), then click **Load 2 Examples** in **Routing & Automation → Sources** (or use [`hookdash.config.example.yml`](./hookdash.config.example.yml)).
+- **Two working example sources & destinations:** Start [`examples/receiver.mjs`](./examples/receiver.mjs) (`node examples/receiver.mjs`), then click **Load 2 Examples** in **Routing & Automation → Sources** (or use [`hookrelay.config.example.yml`](./hookrelay.config.example.yml)).
   - `example-orders` (`generic`) → `http://localhost:3001/webhooks/orders` (with payload filter & transform)
   - `example-payments` (`stripe`) → `http://localhost:3001/webhooks/payments` (with event filter & rate limit)
 - **Stress test & latency benchmarking:** See [`examples/stressTest/README.md`](./examples/stressTest/README.md) for the Python `aiohttp` load generator + callback receiver.
@@ -161,6 +161,12 @@ npm run typecheck                 # TypeScript check
 npm run build                     # build server (dist/index.js + dist/worker.js) & dashboard
 npm test                          # vitest (PG integration tests skip unless DATABASE_URL is set)
 ```
+
+---
+
+## 🙏 Origin & Acknowledgements
+
+HookRelay originally started as a fork of [`me-npm/hookdash`](https://github.com/me-npm/hookdash) (MIT License, Copyright © 2024 hookdash contributors). Thank you to the original hookdash authors and contributors for the initial webhook gateway foundation.
 
 ---
 

@@ -8,7 +8,7 @@ describe('WebhookSpool (durable disk WAL)', () => {
   let tmpDir: string;
 
   beforeEach(() => {
-    tmpDir = mkdtempSync(join(tmpdir(), 'hookdash-spool-test-'));
+    tmpDir = mkdtempSync(join(tmpdir(), 'hookrelay-spool-test-'));
   });
 
   afterEach(() => {

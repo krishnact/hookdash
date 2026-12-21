@@ -197,7 +197,7 @@ export function RetentionSettings() {
               <span>Enable automatic cleanup</span>
               <HelpTooltip
                 label="Enable automatic cleanup"
-                text="When enabled, hookdash periodically prunes expired events in the background. Pending and retrying events are never deleted."
+                text="When enabled, hookrelay periodically prunes expired events in the background. Pending and retrying events are never deleted."
                 defaultValue={defaults?.enabled ? 'On' : 'Off'}
               />
             </label>

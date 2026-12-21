@@ -19,7 +19,7 @@ export async function runStandaloneWorker(options: {
   healthPort?: number;
 } = {}): Promise<void> {
   console.log('');
-  console.log('  ∿  hookdash worker (scalable delivery pod)');
+  console.log('  ∿  hookrelay worker (scalable delivery pod)');
   console.log('  ──────────────────────────────────────────');
   console.log('');
 
@@ -84,7 +84,7 @@ export async function runStandaloneWorker(options: {
   let shuttingDown = false;
   const shutdown = async (signal: string) => {
     if (shuttingDown) {
-      console.log(`[hookdash-worker] ${signal} received again, shutdown already in progress...`);
+      console.log(`[hookrelay-worker] ${signal} received again, shutdown already in progress...`);
       return;
     }
     shuttingDown = true;
@@ -96,7 +96,7 @@ export async function runStandaloneWorker(options: {
     const preStopMs = liveLimits.shutdown_pre_stop_ms;
     const drainTimeoutMs = liveLimits.shutdown_drain_timeout_ms;
 
-    console.log(`\n[hookdash-worker] ${signal} received, draining in-flight deliveries (timeout: ${drainTimeoutMs}ms)...`);
+    console.log(`\n[hookrelay-worker] ${signal} received, draining in-flight deliveries (timeout: ${drainTimeoutMs}ms)...`);
 
     if (preStopMs > 0) {
       await new Promise<void>((resolve) => setTimeout(resolve, preStopMs));
@@ -108,10 +108,10 @@ export async function runStandaloneWorker(options: {
     if (drainRes.timed_out) {
       const released = await worker.releaseOwnedLocks();
       console.warn(
-        `[hookdash-worker] Drain timed out (remaining_in_flight=${drainRes.remaining_in_flight}, released_locks=${released}).`,
+        `[hookrelay-worker] Drain timed out (remaining_in_flight=${drainRes.remaining_in_flight}, released_locks=${released}).`,
       );
     } else {
-      console.log('[hookdash-worker] All in-flight deliveries drained cleanly.');
+      console.log('[hookrelay-worker] All in-flight deliveries drained cleanly.');
     }
 
     await worker.stop();
@@ -120,7 +120,7 @@ export async function runStandaloneWorker(options: {
       await new Promise<void>((resolve) => probeServer!.close(() => resolve()));
     }
     await closeDatabase();
-    console.log('[hookdash-worker] Shutdown complete.');
+    console.log('[hookrelay-worker] Shutdown complete.');
     process.exit(0);
   };
 
@@ -131,7 +131,7 @@ export async function runStandaloneWorker(options: {
 // Allow direct invocation via `node dist/worker.js`
 if (process.argv[1] && process.argv[1].endsWith('worker.js')) {
   void runStandaloneWorker().catch((err) => {
-    console.error('[hookdash-worker] Fatal error:', err.message);
+    console.error('[hookrelay-worker] Fatal error:', err.message);
     process.exit(1);
   });
 }

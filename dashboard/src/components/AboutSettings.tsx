@@ -64,7 +64,7 @@ export function AboutSettings() {
       <div className="card">
         <div className="card-header">
           <div>
-            <h2 className="card-title">About hookdash</h2>
+            <h2 className="card-title">About hookrelay</h2>
             <p className="card-subtitle">Build metadata, git commit hash, and live runtime status</p>
           </div>
           <button type="button" className="btn btn-secondary btn-xs" onClick={load} disabled={loading}>

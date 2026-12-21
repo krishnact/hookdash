@@ -1,7 +1,7 @@
 import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from 'pg';
 import { randomBytes } from 'node:crypto';
 import { SCHEMA_SQL, CURRENT_SCHEMA_VERSION } from './schema.js';
-import type { HookdashConfig } from '../types/index.js';
+import type { HookRelayConfig } from '../types/index.js';
 
 let pool: Pool | null = null;
 let lastConnectionUrl: string | null = null;
@@ -10,12 +10,12 @@ function generateId(prefix = ''): string {
   return `${prefix}${randomBytes(8).toString('hex')}`;
 }
 
-export function resolveDatabaseUrl(config?: HookdashConfig): string {
+export function resolveDatabaseUrl(config?: HookRelayConfig): string {
   const fromConfig = config?.database?.url?.trim();
   if (fromConfig) return fromConfig;
   const fromEnv = process.env.DATABASE_URL?.trim();
   if (fromEnv) return fromEnv;
-  return 'postgres://hookdash:hookdash@localhost:5432/hookdash';
+  return 'postgres://hookrelay:hookrelay@localhost:5432/hookrelay';
 }
 
 /**
@@ -61,7 +61,7 @@ export async function withTransaction<T>(
 /**
  * Initialize the PostgreSQL pool, wait for connectivity, and apply schema/migrations.
  */
-export async function initDatabase(config?: HookdashConfig): Promise<Pool> {
+export async function initDatabase(config?: HookRelayConfig): Promise<Pool> {
   const url = resolveDatabaseUrl(config);
   if (pool && lastConnectionUrl === url) {
     return pool;
@@ -82,14 +82,14 @@ export async function initDatabase(config?: HookdashConfig): Promise<Pool> {
   lastConnectionUrl = url;
 
   pool.on('error', (err) => {
-    console.error('[hookdash-db] Unexpected PostgreSQL pool error:', err.message);
+    console.error('[hookrelay-db] Unexpected PostgreSQL pool error:', err.message);
   });
 
   // Apply schema idempotently
   await applySchema(pool);
 
   const safeDisplay = url.replace(/:\/\/([^:]+):[^@]+@/, '://$1:***@');
-  console.log(`[hookdash] PostgreSQL ready (${safeDisplay}, pool max: ${maxPool})`);
+  console.log(`[hookrelay] PostgreSQL ready (${safeDisplay}, pool max: ${maxPool})`);
   return pool;
 }
 
@@ -181,9 +181,9 @@ export async function closeDatabase(): Promise<void> {
 /**
  * Seed sources and endpoints defined in YAML config into PostgreSQL.
  */
-export async function seedFromConfig(config: HookdashConfig): Promise<void> {
+export async function seedFromConfig(config: HookRelayConfig): Promise<void> {
   if (config.sources.length === 0) {
-    console.log('[hookdash] Seeded 0 source(s) from config');
+    console.log('[hookrelay] Seeded 0 source(s) from config');
     return;
   }
 
@@ -243,5 +243,5 @@ export async function seedFromConfig(config: HookdashConfig): Promise<void> {
     }
   });
 
-  console.log(`[hookdash] Seeded ${config.sources.length} source(s) from config`);
+  console.log(`[hookrelay] Seeded ${config.sources.length} source(s) from config`);
 }

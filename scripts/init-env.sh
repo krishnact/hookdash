@@ -58,16 +58,16 @@ mkdir -p "$REPO_ROOT/data/postgres" "$REPO_ROOT/data/redis" \
 echo "Created $ENV_FILE from $EXAMPLE_FILE with generated secrets."
 echo "Created local data directories under $REPO_ROOT/data/{postgres,redis,spool}."
 
-EXAMPLE_CONFIG="$REPO_ROOT/hookdash.config.example.yml"
-TARGET_CONFIG="$REPO_ROOT/hookdash.config.yml"
+EXAMPLE_CONFIG="$REPO_ROOT/hookrelay.config.example.yml"
+TARGET_CONFIG="$REPO_ROOT/hookrelay.config.yml"
 
 if [ -f "$EXAMPLE_CONFIG" ] && [ -t 0 ]; then
-  printf "Import sample sources and endpoints into hookdash.config.yml? [y/N]: "
+  printf "Import sample sources and endpoints into hookrelay.config.yml? [y/N]: "
   read -r answer || answer=""
   case "$answer" in
     y|Y|yes|YES)
       if [ -f "$TARGET_CONFIG" ]; then
-        printf "hookdash.config.yml already exists. Overwrite it with sample sources and endpoints? [y/N]: "
+        printf "hookrelay.config.yml already exists. Overwrite it with sample sources and endpoints? [y/N]: "
         read -r overwrite || overwrite=""
         case "$overwrite" in
           y|Y|yes|YES)

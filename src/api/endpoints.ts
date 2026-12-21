@@ -143,9 +143,9 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     const dateTag = new Date().toISOString().slice(0, 10);
     return reply
       .header('Content-Type', 'application/json; charset=utf-8')
-      .header('Content-Disposition', `attachment; filename="hookdash-endpoints-${dateTag}.json"`)
+      .header('Content-Disposition', `attachment; filename="hookrelay-endpoints-${dateTag}.json"`)
       .send({
-        format: 'hookdash-endpoints',
+        format: 'hookrelay-endpoints',
         version: 1,
         exported_at: new Date().toISOString(),
         endpoints,
@@ -164,7 +164,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(400).send({ error: 'No endpoints found in import payload. Expected { endpoints: [...] }.' });
     }
 
-    const defaults = await getDeliverySettings(db, fastify.hookdashConfig?.delivery);
+    const defaults = await getDeliverySettings(db, fastify.hookrelayConfig?.delivery);
     const sourcesRes = await db.query<{ id: string; name: string }>('SELECT id, name FROM sources');
     const sourceByName = new Map(sourcesRes.rows.map((s) => [s.name, s.id]));
 
@@ -383,7 +383,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     const id = `ep_${nanoid(12)}`;
     const eventFilter = body.event_filter ? JSON.stringify(body.event_filter) : null;
     const customHeaders = body.headers ? JSON.stringify(body.headers) : null;
-    const defaults = await getDeliverySettings(db, fastify.hookdashConfig?.delivery);
+    const defaults = await getDeliverySettings(db, fastify.hookrelayConfig?.delivery);
 
     await db.query(
       `INSERT INTO endpoints (
@@ -597,15 +597,15 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     const timeout = ep.timeout_ms || 30000;
 
     const testPayload = {
-      event: 'hookdash.test',
+      event: 'hookrelay.test',
       timestamp: new Date().toISOString(),
       test: true,
-      message: 'This is a test webhook from hookdash dashboard',
+      message: 'This is a test webhook from hookrelay dashboard',
     };
     const bodyStr = JSON.stringify(testPayload);
     const requestHeaders: Record<string, string> = {
       'content-type': 'application/json',
-      'x-hookdash-test': 'true',
+      'x-hookrelay-test': 'true',
       ...customHeaders,
     };
 

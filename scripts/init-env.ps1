@@ -51,14 +51,14 @@ foreach ($sub in @('postgres', 'redis', 'spool')) {
 Write-Output "Created $EnvFile from $ExampleFile with generated secrets."
 Write-Output "Created local data directories under $RepoRoot\data\{postgres,redis,spool}."
 
-$ExampleConfig = Join-Path $RepoRoot 'hookdash.config.example.yml'
-$TargetConfig = Join-Path $RepoRoot 'hookdash.config.yml'
+$ExampleConfig = Join-Path $RepoRoot 'hookrelay.config.example.yml'
+$TargetConfig = Join-Path $RepoRoot 'hookrelay.config.yml'
 
 if ((Test-Path -LiteralPath $ExampleConfig -PathType Leaf) -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
-    $answer = Read-Host 'Import sample sources and endpoints into hookdash.config.yml? [y/N]'
+    $answer = Read-Host 'Import sample sources and endpoints into hookrelay.config.yml? [y/N]'
     if ($answer -match '^(y|yes)$') {
         if (Test-Path -LiteralPath $TargetConfig -PathType Leaf) {
-            $overwrite = Read-Host 'hookdash.config.yml already exists. Overwrite it with sample sources and endpoints? [y/N]'
+            $overwrite = Read-Host 'hookrelay.config.yml already exists. Overwrite it with sample sources and endpoints? [y/N]'
             if ($overwrite -match '^(y|yes)$') {
                 Copy-Item -LiteralPath $ExampleConfig -Destination $TargetConfig -Force
                 Write-Output "Copied sample sources and endpoints to $TargetConfig."

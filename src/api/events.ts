@@ -428,7 +428,7 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
       const createdDeliveries = insertRes.rowCount ?? 0;
 
       if (requeuedDeliveries > 0 || createdDeliveries > 0) {
-        await client.query("SELECT pg_notify('hookdash_queue_wake', 'bulk-retry')");
+        await client.query("SELECT pg_notify('hookrelay_queue_wake', 'bulk-retry')");
       }
 
       return {
@@ -517,7 +517,7 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
         newDeliveryIds.push(deliveryId);
       }
       if (newDeliveryIds.length > 0) {
-        await client.query("SELECT pg_notify('hookdash_queue_wake', $1)", [id]);
+        await client.query("SELECT pg_notify('hookrelay_queue_wake', $1)", [id]);
       }
     });
 

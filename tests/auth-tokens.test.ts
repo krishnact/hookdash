@@ -42,14 +42,14 @@ describe('source auth tokens (many-to-many with sources)', () => {
     mockDb = { query: dbQuery };
   });
 
-  it('generates prefixed tokens and extracts from Bearer, X-API-Key, and X-Hookdash-Token', () => {
+  it('generates prefixed tokens and extracts from Bearer, X-API-Key, and X-HookRelay-Token', () => {
     expect(shared.plaintext.startsWith('hdt_')).toBe(true);
     expect(shared.prefix).toBe(shared.plaintext.slice(0, 12));
     expect(shared.hash).toBe(hashAuthToken(shared.plaintext));
 
     expect(extractSourceAuthToken({ authorization: `Bearer ${shared.plaintext}` })).toBe(shared.plaintext);
     expect(extractSourceAuthToken({ 'x-api-key': ` ${ordersOnly.plaintext} ` })).toBe(ordersOnly.plaintext);
-    expect(extractSourceAuthToken({ 'x-hookdash-token': shared.plaintext })).toBe(shared.plaintext);
+    expect(extractSourceAuthToken({ 'x-hookrelay-token': shared.plaintext })).toBe(shared.plaintext);
     expect(extractSourceAuthToken({})).toBeNull();
   });
 
@@ -69,7 +69,7 @@ describe('source auth tokens (many-to-many with sources)', () => {
     expect(r2.matchedTokenName).toBe('mobile-app');
 
     // Shared token ALSO works on payments, while orders-only token does NOT!
-    const r3 = await verifySourceAuthToken(mockDb, 'payments', { 'x-hookdash-token': shared.plaintext });
+    const r3 = await verifySourceAuthToken(mockDb, 'payments', { 'x-hookrelay-token': shared.plaintext });
     expect(r3.allowed).toBe(true);
 
     const r4 = await verifySourceAuthToken(mockDb, 'payments', { authorization: `Bearer ${ordersOnly.plaintext}` });

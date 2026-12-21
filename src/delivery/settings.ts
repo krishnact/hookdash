@@ -120,7 +120,7 @@ export async function saveDeliverySettings(
 
   const state = await getDeliverySettingsState(db, configDefaults);
   settingsEvents.emit('settings:updated', state.settings);
-  await db.query("SELECT pg_notify('hookdash_settings_updated', 'delivery')").catch(() => {});
+  await db.query("SELECT pg_notify('hookrelay_settings_updated', 'delivery')").catch(() => {});
   return state;
 }
 
@@ -131,6 +131,6 @@ export async function resetDeliverySettings(
   await db.query('DELETE FROM settings WHERE key = $1', [DELIVERY_SETTINGS_KEY]);
   const state = await getDeliverySettingsState(db, configDefaults);
   settingsEvents.emit('settings:updated', state.settings);
-  await db.query("SELECT pg_notify('hookdash_settings_updated', 'delivery')").catch(() => {});
+  await db.query("SELECT pg_notify('hookrelay_settings_updated', 'delivery')").catch(() => {});
   return state;
 }

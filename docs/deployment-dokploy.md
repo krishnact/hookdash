@@ -18,13 +18,13 @@ services:
   postgres:
     image: postgres:19
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-hookdash}
+      POSTGRES_USER: ${POSTGRES_USER:-hookrelay}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB:-hookdash}
+      POSTGRES_DB: ${POSTGRES_DB:-hookrelay}
     volumes:
       - ../files/data/postgres:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-hookdash} -d $${POSTGRES_DB:-hookdash}"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-hookrelay} -d $${POSTGRES_DB:-hookrelay}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -42,18 +42,18 @@ services:
       retries: 5
     restart: unless-stopped
 
-  hookdash:
+  hookrelay:
     build:
-      context: https://github.com/krishnact/hookdash.git#main
+      context: https://github.com/krishnact/hookrelay.git#main
       dockerfile: Dockerfile
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-hookdash}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-hookdash}
+      DATABASE_URL: postgres://${POSTGRES_USER:-hookrelay}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-hookrelay}
       REDIS_URL: redis://redis:6379
-      HOOKDASH_EMBED_WORKER: "false"
+      HOOKRELAY_EMBED_WORKER: "false"
       SPOOL_DIR: /app/spool
-      HOOKDASH_USERNAME: ${HOOKDASH_USERNAME:-admin}
-      HOOKDASH_PASSWORD: ${HOOKDASH_PASSWORD:?Set HOOKDASH_PASSWORD}
-      HOOKDASH_METRICS_PUBLIC: "false"
+      HOOKRELAY_USERNAME: ${HOOKRELAY_USERNAME:-admin}
+      HOOKRELAY_PASSWORD: ${HOOKRELAY_PASSWORD:?Set HOOKRELAY_PASSWORD}
+      HOOKRELAY_METRICS_PUBLIC: "false"
       SHUTDOWN_PRE_STOP_MS: "3000"
       SHUTDOWN_DRAIN_TIMEOUT_MS: "30000"
     depends_on:
@@ -74,11 +74,11 @@ services:
 
   worker:
     build:
-      context: https://github.com/krishnact/hookdash.git#main
+      context: https://github.com/krishnact/hookrelay.git#main
       dockerfile: Dockerfile
     command: ["node", "dist/worker.js"]
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-hookdash}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-hookdash}
+      DATABASE_URL: postgres://${POSTGRES_USER:-hookrelay}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-hookrelay}
       REDIS_URL: redis://redis:6379
       WORKER_HEALTH_PORT: "9091"
       SHUTDOWN_DRAIN_TIMEOUT_MS: "30000"
@@ -95,24 +95,24 @@ services:
 
 3. **Environment tab** in Dokploy — set your generated secrets (`openssl rand -hex 32`):
    ```env
-   POSTGRES_USER=hookdash
+   POSTGRES_USER=hookrelay
    POSTGRES_PASSWORD=<generate-64-char-hex>
-   POSTGRES_DB=hookdash
-   HOOKDASH_USERNAME=admin
-   HOOKDASH_PASSWORD=<generate-64-char-hex>
+   POSTGRES_DB=hookrelay
+   HOOKRELAY_USERNAME=admin
+   HOOKRELAY_PASSWORD=<generate-64-char-hex>
    WORKER_REPLICAS=2
    ```
-   > **Tip:** You don't need `hookdash.config.yml` — manage sources, auth tokens, endpoints, retry policy, retention, and cron jobs directly in the Web UI.
+   > **Tip:** You don't need `hookrelay.config.yml` — manage sources, auth tokens, endpoints, retry policy, retention, and cron jobs directly in the Web UI.
 
 4. **Domains tab** in Dokploy:
    - Click **Add Domain**
-   - **Service Name:** `hookdash`
+   - **Service Name:** `hookrelay`
    - **Host:** `hooks.example.com`
    - **Container Port:** `9090`
    - **HTTPS:** Enabled (`Let's Encrypt`)
    - Note: `postgres`, `redis`, and `worker` do **not** get public domains.
 
-5. **Optional `hookdash.config.yml` mount:** Go to **Advanced → Mounts → File Mount**, set file path to `/app/hookdash.config.yml`, and paste your YAML content.
+5. **Optional `hookrelay.config.yml` mount:** Go to **Advanced → Mounts → File Mount**, set file path to `/app/hookrelay.config.yml`, and paste your YAML content.
 
 6. Click **Deploy** and verify:
    - `https://hooks.example.com/healthz` → `200 {"status":"alive"...}`
@@ -128,25 +128,25 @@ Use this layout if you want independent deploys, separate scaling sliders, or Do
 
 1. **Create PostgreSQL service** (prefer image `postgres:19`) and copy its **Internal Connection URL**.
 2. **Create Redis service** and copy its **Internal Connection URL**.
-3. **Create hookdash API Application**:
-   - **Source:** GitHub → `krishnact/hookdash`, branch `main`
+3. **Create hookrelay API Application**:
+   - **Source:** GitHub → `krishnact/hookrelay`, branch `main`
    - **Build Type:** `Dockerfile` (path: `Dockerfile`)
    - **Environment:**
      ```env
      DATABASE_URL=<internal-postgres-url>
      REDIS_URL=<internal-redis-url>
-     HOOKDASH_EMBED_WORKER=false
+     HOOKRELAY_EMBED_WORKER=false
      SPOOL_DIR=/app/spool
-     HOOKDASH_USERNAME=admin
-     HOOKDASH_PASSWORD=<strong-password>
+     HOOKRELAY_USERNAME=admin
+     HOOKRELAY_PASSWORD=<strong-password>
      SHUTDOWN_PRE_STOP_MS=3000
      SHUTDOWN_DRAIN_TIMEOUT_MS=30000
      ```
    - **Mounts:** Add a Bind/Volume mount at `/app/spool` so spooled webhooks survive container redeploys.
    - **Domains:** Add `hooks.example.com` → port `9090` → HTTPS On.
    - **Deploy** the API app.
-4. **Create hookdash Worker Application** (for scalable delivery pods):
-   - **Source:** Same repo (`krishnact/hookdash`, branch `main`)
+4. **Create hookrelay Worker Application** (for scalable delivery pods):
+   - **Source:** Same repo (`krishnact/hookrelay`, branch `main`)
    - **Build Type:** `Dockerfile`
    - **Start Command:** `node dist/worker.js`
    - **Environment:**

@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { hostname } from 'node:os';
 import { nanoid } from 'nanoid';
 import { Client, type Pool } from 'pg';
-import type { HookdashConfig, Delivery, DeliveryConfig } from '../types/index.js';
+import type { HookRelayConfig, Delivery, DeliveryConfig } from '../types/index.js';
 import { getPool, resolveDatabaseUrl, withTransaction } from '../db/connection.js';
 import { CircuitBreaker } from './circuit-breaker.js';
 import { getNextRetryDelay, shouldRetry } from './retry.js';
@@ -89,7 +89,7 @@ export class DeliveryWorker {
     this.wake();
   };
 
-  constructor(config: HookdashConfig, rateLimiter?: EndpointRateLimiter, workerId?: string) {
+  constructor(config: HookRelayConfig, rateLimiter?: EndpointRateLimiter, workerId?: string) {
     this.db = getPool();
     this.dbUrl = resolveDatabaseUrl(config);
     this.workerId = workerId || `${hostname()}-${process.pid}-${nanoid(6)}`;
@@ -171,7 +171,7 @@ export class DeliveryWorker {
     });
     if (this.isStarted && settings.poll_interval !== this.pollInterval) {
       this.schedulePoll(settings.poll_interval);
-      console.log(`[hookdash-worker] Updated poll interval to ${settings.poll_interval}ms`);
+      console.log(`[hookrelay-worker] Updated poll interval to ${settings.poll_interval}ms`);
     }
   }
 
@@ -205,7 +205,7 @@ export class DeliveryWorker {
       void this.dispatchQueue(this.getEffectiveSettingsSync())
         .catch((err) => {
           this.recordError(err);
-          console.error('[hookdash-worker] Error processing queue:', err);
+          console.error('[hookrelay-worker] Error processing queue:', err);
         })
         .finally(() => {
           this.isScheduling = false;
@@ -218,9 +218,9 @@ export class DeliveryWorker {
     try {
       const client = new Client({ connectionString: this.dbUrl });
       client.on('notification', (msg) => {
-        if (msg.channel === 'hookdash_queue_wake') {
+        if (msg.channel === 'hookrelay_queue_wake') {
           this.wake();
-        } else if (msg.channel === 'hookdash_settings_updated') {
+        } else if (msg.channel === 'hookrelay_settings_updated') {
           void getDeliverySettings(this.db, this.configDefaults)
             .then((next) => {
               this.applySettings(next);
@@ -230,14 +230,14 @@ export class DeliveryWorker {
         }
       });
       client.on('error', (err) => {
-        console.warn(`[hookdash-worker:${this.workerId}] PG listener error: ${err.message}`);
+        console.warn(`[hookrelay-worker:${this.workerId}] PG listener error: ${err.message}`);
       });
       await client.connect();
-      await client.query('LISTEN hookdash_queue_wake');
-      await client.query('LISTEN hookdash_settings_updated');
+      await client.query('LISTEN hookrelay_queue_wake');
+      await client.query('LISTEN hookrelay_settings_updated');
       this.listenClient = client;
     } catch (err) {
-      console.warn(`[hookdash-worker:${this.workerId}] Could not establish LISTEN/NOTIFY; falling back to polling: ${(err as Error).message}`);
+      console.warn(`[hookrelay-worker:${this.workerId}] Could not establish LISTEN/NOTIFY; falling back to polling: ${(err as Error).message}`);
     }
   }
 
@@ -261,7 +261,7 @@ export class DeliveryWorker {
     this.wake();
 
     console.log(
-      `[hookdash-worker:${this.workerId}] Started PostgreSQL worker (poll fallback: ${this.pollInterval}ms, concurrency: ${initial.concurrency})`,
+      `[hookrelay-worker:${this.workerId}] Started PostgreSQL worker (poll fallback: ${this.pollInterval}ms, concurrency: ${initial.concurrency})`,
     );
   }
 
@@ -279,7 +279,7 @@ export class DeliveryWorker {
       })()
         .catch((err) => {
           this.recordError(err);
-          console.error('[hookdash-worker] Error processing queue:', err);
+          console.error('[hookrelay-worker] Error processing queue:', err);
         })
         .finally(() => {
           this.isScheduling = false;
@@ -500,7 +500,7 @@ export class DeliveryWorker {
       .query('DELETE FROM worker_heartbeats WHERE worker_id = $1', [this.workerId])
       .catch(() => {});
     if (hadInterval) {
-      console.log(`[hookdash-worker:${this.workerId}] Stopped queue worker`);
+      console.log(`[hookrelay-worker:${this.workerId}] Stopped queue worker`);
     }
     if (this.ownsRateLimiter) {
       await this.rateLimiter.close();
@@ -714,7 +714,7 @@ export class DeliveryWorker {
         })
         .catch((err) => {
           this.recordError(err);
-          console.error(`[hookdash-worker] Batch delivery error for ${epId}:`, err);
+          console.error(`[hookrelay-worker] Batch delivery error for ${epId}:`, err);
         })
         .finally(async () => {
           for (const item of slice) this.inFlightIds.delete(item.id);
@@ -762,7 +762,7 @@ export class DeliveryWorker {
         })
         .catch((err) => {
           this.recordError(err);
-          console.error(`[hookdash-worker] Delivery error for ${d.id}:`, err);
+          console.error(`[hookrelay-worker] Delivery error for ${d.id}:`, err);
         })
         .finally(() => {
           this.inFlightIds.delete(d.id);
@@ -933,8 +933,8 @@ export class DeliveryWorker {
         headers: {
           'content-type': 'application/json',
           ...endpointHeaders,
-          'x-hookdash-batch': 'true',
-          'x-hookdash-batch-size': String(eventsEnvelope.length),
+          'x-hookrelay-batch': 'true',
+          'x-hookrelay-batch-size': String(eventsEnvelope.length),
         },
         body: JSON.stringify({
           batch: true,
@@ -1009,7 +1009,7 @@ export class DeliveryWorker {
         completed_at: completedAt,
       };
       deliveryEvents.emit('delivery:update', payload);
-      await this.db.query("SELECT pg_notify('hookdash_delivery_update', $1)", [d.id]).catch(() => {});
+      await this.db.query("SELECT pg_notify('hookrelay_delivery_update', $1)", [d.id]).catch(() => {});
     }
 
     return true;
@@ -1063,9 +1063,9 @@ export class DeliveryWorker {
       'content-type': d.event_content_type || 'application/json',
       ...eventHeaders,
       ...endpointHeaders,
-      'x-hookdash-delivery-id': d.id,
-      'x-hookdash-event-id': d.event_id,
-      'x-hookdash-attempt': (d.attempts + 1).toString(),
+      'x-hookrelay-delivery-id': d.id,
+      'x-hookrelay-event-id': d.event_id,
+      'x-hookrelay-attempt': (d.attempts + 1).toString(),
     };
 
     delete headers['connection'];
@@ -1212,6 +1212,6 @@ export class DeliveryWorker {
       last_error: errorMsg,
       completed_at: completedAt,
     });
-    await this.db.query("SELECT pg_notify('hookdash_delivery_update', $1)", [d.id]).catch(() => {});
+    await this.db.query("SELECT pg_notify('hookrelay_delivery_update', $1)", [d.id]).catch(() => {});
   }
 }

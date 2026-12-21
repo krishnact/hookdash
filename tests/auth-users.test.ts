@@ -120,7 +120,7 @@ describe('local users, bcrypt passwords, env-admin tokens, and RBAC', () => {
     expect(await verifyPassword('wrong-password', viewerHash)).toBe(false);
   });
 
-  it('signs env admin session tokens and invalidates them when HOOKDASH_PASSWORD changes', () => {
+  it('signs env admin session tokens and invalidates them when HOOKRELAY_PASSWORD changes', () => {
     const token = createEnvSessionToken(envAuth);
     expect(verifyEnvSessionToken(token, envAuth)).toBe(true);
     expect(verifyEnvSessionToken(token, { ...envAuth, password: 'rotated-password' })).toBe(false);
@@ -148,7 +148,7 @@ describe('local users, bcrypt passwords, env-admin tokens, and RBAC', () => {
     const opRead = await app.inject({
       method: 'GET',
       url: '/api/events',
-      headers: { cookie: 'hd_session=u.viewer_tok' },
+      headers: { cookie: 'hr_session=u.viewer_tok' },
     });
     expect(opRead.statusCode).toBe(200);
     expect(opRead.json().owner).toBe('user:usr_op');
@@ -156,7 +156,7 @@ describe('local users, bcrypt passwords, env-admin tokens, and RBAC', () => {
     const opFilter = await app.inject({
       method: 'POST',
       url: '/api/settings/saved-filters',
-      headers: { cookie: 'hd_session=u.viewer_tok' },
+      headers: { cookie: 'hr_session=u.viewer_tok' },
       payload: {},
     });
     expect(opFilter.statusCode).toBe(200);
@@ -167,7 +167,7 @@ describe('local users, bcrypt passwords, env-admin tokens, and RBAC', () => {
         await app.inject({
           method: 'POST',
           url: '/api/events/bulk/retry',
-          headers: { cookie: 'hd_session=u.viewer_tok' },
+          headers: { cookie: 'hr_session=u.viewer_tok' },
           payload: {},
         })
       ).statusCode,
@@ -178,7 +178,7 @@ describe('local users, bcrypt passwords, env-admin tokens, and RBAC', () => {
         await app.inject({
           method: 'POST',
           url: '/api/events/evt_1/replay',
-          headers: { cookie: 'hd_session=u.viewer_tok' },
+          headers: { cookie: 'hr_session=u.viewer_tok' },
           payload: {},
         })
       ).statusCode,
@@ -189,7 +189,7 @@ describe('local users, bcrypt passwords, env-admin tokens, and RBAC', () => {
         await app.inject({
           method: 'POST',
           url: '/api/sources',
-          headers: { cookie: 'hd_session=u.viewer_tok' },
+          headers: { cookie: 'hr_session=u.viewer_tok' },
           payload: {},
         })
       ).statusCode,
@@ -201,7 +201,7 @@ describe('local users, bcrypt passwords, env-admin tokens, and RBAC', () => {
         await app.inject({
           method: 'POST',
           url: '/api/sources/src_1/lock',
-          headers: { cookie: 'hd_session=u.viewer_tok' },
+          headers: { cookie: 'hr_session=u.viewer_tok' },
           payload: {},
         })
       ).statusCode,
@@ -212,7 +212,7 @@ describe('local users, bcrypt passwords, env-admin tokens, and RBAC', () => {
         await app.inject({
           method: 'PUT',
           url: '/api/settings/limits',
-          headers: { cookie: 'hd_session=u.viewer_tok' },
+          headers: { cookie: 'hr_session=u.viewer_tok' },
           payload: {},
         })
       ).statusCode,
@@ -223,7 +223,7 @@ describe('local users, bcrypt passwords, env-admin tokens, and RBAC', () => {
         await app.inject({
           method: 'GET',
           url: '/api/sources/export',
-          headers: { cookie: 'hd_session=u.viewer_tok' },
+          headers: { cookie: 'hr_session=u.viewer_tok' },
         })
       ).statusCode,
     ).toBe(403);
@@ -234,7 +234,7 @@ describe('local users, bcrypt passwords, env-admin tokens, and RBAC', () => {
         await app.inject({
           method: 'POST',
           url: '/api/sources/src_1/lock',
-          headers: { cookie: 'hd_session=u.admin_tok' },
+          headers: { cookie: 'hr_session=u.admin_tok' },
           payload: {},
         })
       ).statusCode,
@@ -245,7 +245,7 @@ describe('local users, bcrypt passwords, env-admin tokens, and RBAC', () => {
         await app.inject({
           method: 'GET',
           url: '/api/users',
-          headers: { cookie: 'hd_session=u.admin_tok' },
+          headers: { cookie: 'hr_session=u.admin_tok' },
         })
       ).statusCode,
     ).toBe(403);
@@ -257,7 +257,7 @@ describe('local users, bcrypt passwords, env-admin tokens, and RBAC', () => {
         await app.inject({
           method: 'POST',
           url: '/api/users',
-          headers: { cookie: `hd_session=${envToken}` },
+          headers: { cookie: `hr_session=${envToken}` },
           payload: {},
         })
       ).statusCode,
@@ -266,7 +266,7 @@ describe('local users, bcrypt passwords, env-admin tokens, and RBAC', () => {
     const envFilter = await app.inject({
       method: 'POST',
       url: '/api/settings/saved-filters',
-      headers: { cookie: `hd_session=${envToken}` },
+      headers: { cookie: `hr_session=${envToken}` },
       payload: {},
     });
     expect(envFilter.statusCode).toBe(200);

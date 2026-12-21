@@ -6,13 +6,13 @@ import type { FastifyInstance } from 'fastify';
 import { createServer } from '../src/server.js';
 import { closeDatabase } from '../src/db/connection.js';
 import { EndpointRateLimiter } from '../src/delivery/rate-limiter.js';
-import type { HookdashConfig } from '../src/types/index.js';
+import type { HookRelayConfig } from '../src/types/index.js';
 
 describe.skipIf(!process.env.DATABASE_URL)('Endpoint Rate Limiting', () => {
   let app: FastifyInstance;
 
   beforeEach(async () => {
-    const config: HookdashConfig = {
+    const config: HookRelayConfig = {
       server: { port: 0, host: '127.0.0.1' },
       database: { url: process.env.DATABASE_URL!, pool_size: 5 },
       delivery: {
@@ -27,7 +27,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Endpoint Rate Limiting', () => {
         circuit_failure_threshold: 5,
         circuit_cooldown_ms: 60000,
       },
-      redis: { key_prefix: 'hookdash:rl:test' },
+      redis: { key_prefix: 'hookrelay:rl:test' },
       retention: {
         enabled: true,
         retention_days: 30,

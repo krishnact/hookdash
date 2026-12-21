@@ -17,22 +17,22 @@ function parseEnvMs(name: string, fallback: number): number {
 const program = new Command();
 
 program
-  .name('hookdash')
+  .name('hookrelay')
   .description('Self-hosted webhook gateway powered by PostgreSQL 19')
   .version('0.2.0');
 
 program
   .command('start')
-  .description('Start the hookdash API/dashboard server')
+  .description('Start the hookrelay API/dashboard server')
   .option('-p, --port <port>', 'Server port', parseInt)
   .option('-h, --host <host>', 'Server host')
   .option('-c, --config <path>', 'Path to config file')
   .option('-d, --db <url>', 'PostgreSQL connection URL')
-  .option('--no-worker', 'Disable embedded delivery worker (run separate `hookdash worker` pods)')
+  .option('--no-worker', 'Disable embedded delivery worker (run separate `hookrelay worker` pods)')
   .action(async (options) => {
     try {
       console.log('');
-      console.log('  ∿  hookdash v0.2.0 (PostgreSQL 19)');
+      console.log('  ∿  hookrelay v0.2.0 (PostgreSQL 19)');
       console.log('  ──────────────────────────────────');
       console.log('');
 
@@ -46,7 +46,7 @@ program
       const app = await createServer(config);
 
       const embedWorker =
-        options.worker !== false && process.env.HOOKDASH_EMBED_WORKER !== 'false';
+        options.worker !== false && process.env.HOOKRELAY_EMBED_WORKER !== 'false';
 
       let worker: DeliveryWorker | null = null;
       if (embedWorker) {
@@ -56,9 +56,9 @@ program
         app.forceWakeWorker = () => worker!.forceWake();
         await worker.start();
       } else {
-        console.log('[hookdash] Embedded worker disabled (expecting external `hookdash worker` pods)');
+        console.log('[hookrelay] Embedded worker disabled (expecting external `hookrelay worker` pods)');
         app.forceWakeWorker = async () => {
-          await app.db.query("SELECT pg_notify('hookdash_queue_wake', 'api-wake')").catch(() => {});
+          await app.db.query("SELECT pg_notify('hookrelay_queue_wake', 'api-wake')").catch(() => {});
           return { dispatched: 0, in_flight_count: 0 };
         };
       }
@@ -69,7 +69,7 @@ program
       let shuttingDown = false;
       const shutdown = async (signal: string) => {
         if (shuttingDown) {
-          console.log(`[hookdash] ${signal} received again, shutdown already in progress...`);
+          console.log(`[hookrelay] ${signal} received again, shutdown already in progress...`);
           return;
         }
         shuttingDown = true;
@@ -79,14 +79,14 @@ program
         const drainTimeoutMs = liveLimits.shutdown_drain_timeout_ms;
         const deadline = Date.now() + preStopMs + drainTimeoutMs;
 
-        console.log(`\n[hookdash] ${signal} received, starting graceful shutdown (drain timeout: ${drainTimeoutMs}ms)...`);
+        console.log(`\n[hookrelay] ${signal} received, starting graceful shutdown (drain timeout: ${drainTimeoutMs}ms)...`);
 
         // 1. Immediately mark instance shutting_down so /readyz and /api/health return 503
         systemState.markShuttingDown(`${signal} received`);
 
         // 2. Optional grace window so Caddy / load balancers observe 503 before sockets close
         if (preStopMs > 0) {
-          console.log(`[hookdash] Waiting ${preStopMs}ms pre-stop window for load balancer deregistration...`);
+          console.log(`[hookrelay] Waiting ${preStopMs}ms pre-stop window for load balancer deregistration...`);
           await new Promise<void>((resolve) => setTimeout(resolve, preStopMs));
         }
 
@@ -100,14 +100,14 @@ program
             app.server.close(() => resolve());
             (app.server as any).closeIdleConnections?.();
           });
-          console.log('[hookdash] Stopped accepting new HTTP connections.');
+          console.log('[hookrelay] Stopped accepting new HTTP connections.');
         }
 
         // 5. Drain durable disk spool into PostgreSQL before stopping the worker
         app.webhookSpool.stop();
         let spoolRemaining = app.webhookSpool.getStatus().pending_files;
         if (spoolRemaining > 0) {
-          console.log(`[hookdash] Draining ${spoolRemaining} pending disk spool event(s) into PostgreSQL...`);
+          console.log(`[hookrelay] Draining ${spoolRemaining} pending disk spool event(s) into PostgreSQL...`);
         }
         while (spoolRemaining > 0 && Date.now() < deadline) {
           const res = await app.webhookSpool.drainOnce();
@@ -118,24 +118,24 @@ program
           }
         }
         if (spoolRemaining > 0) {
-          console.warn(`[hookdash] Spool drain timed out with ${spoolRemaining} file(s) safely remaining on disk.`);
+          console.warn(`[hookrelay] Spool drain timed out with ${spoolRemaining} file(s) safely remaining on disk.`);
         } else {
-          console.log('[hookdash] Disk spool drained.');
+          console.log('[hookrelay] Disk spool drained.');
         }
 
         // 6. Drain embedded delivery worker (in-flight + due queued rows) up to remaining timeout
         if (worker) {
           await worker.stopScheduling();
           const remainingMs = Math.max(0, deadline - Date.now());
-          console.log(`[hookdash] Draining outgoing delivery queue (up to ${remainingMs}ms)...`);
+          console.log(`[hookrelay] Draining outgoing delivery queue (up to ${remainingMs}ms)...`);
           const drainRes = await worker.drainQueueUntilEmpty(remainingMs);
           if (drainRes.timed_out) {
             const released = await worker.releaseOwnedLocks();
             console.warn(
-              `[hookdash] Queue drain timed out (in_flight=${drainRes.remaining_in_flight}, due=${drainRes.remaining_due}, released_locks=${released}).`,
+              `[hookrelay] Queue drain timed out (in_flight=${drainRes.remaining_in_flight}, due=${drainRes.remaining_due}, released_locks=${released}).`,
             );
           } else {
-            console.log('[hookdash] Outgoing delivery queue drained cleanly.');
+            console.log('[hookrelay] Outgoing delivery queue drained cleanly.');
           }
           await worker.stop();
         }
@@ -143,7 +143,7 @@ program
         // 7. Close Fastify hooks (SSE listener, rate limiter) and PostgreSQL pool
         await app.close();
         await closeDatabase();
-        console.log('[hookdash] Goodbye! 👋');
+        console.log('[hookrelay] Goodbye! 👋');
         process.exit(0);
       };
 
@@ -163,11 +163,11 @@ program
       console.log('');
 
       if (config.sources.length === 0) {
-        console.log('  ℹ  No sources configured in YAML. Create sources in the dashboard or add them to hookdash.config.yml.');
+        console.log('  ℹ  No sources configured in YAML. Create sources in the dashboard or add them to hookrelay.config.yml.');
         console.log('');
       }
     } catch (err) {
-      console.error('[hookdash] Failed to start:', (err as Error).message);
+      console.error('[hookrelay] Failed to start:', (err as Error).message);
       process.exit(1);
     }
   });
@@ -188,24 +188,24 @@ program
         healthPort: options.healthPort,
       });
     } catch (err) {
-      console.error('[hookdash-worker] Failed to start:', (err as Error).message);
+      console.error('[hookrelay-worker] Failed to start:', (err as Error).message);
       process.exit(1);
     }
   });
 
 program
   .command('init')
-  .description('Create an example hookdash.config.yml in the current directory')
+  .description('Create an example hookrelay.config.yml in the current directory')
   .action(async () => {
     const { writeFileSync, existsSync } = await import('node:fs');
-    const configPath = 'hookdash.config.yml';
+    const configPath = 'hookrelay.config.yml';
 
     if (existsSync(configPath)) {
-      console.log(`[hookdash] ${configPath} already exists. Skipping.`);
+      console.log(`[hookrelay] ${configPath} already exists. Skipping.`);
       return;
     }
 
-    const exampleConfig = `# hookdash configuration (PostgreSQL 19)
+    const exampleConfig = `# hookrelay configuration (PostgreSQL 19)
 
 server:
   port: 9090
@@ -237,7 +237,7 @@ retention:
 # Optional Redis for distributed per-endpoint/per-source rate limiting
 # redis:
 #   url: \${REDIS_URL}
-#   key_prefix: hookdash:rl
+#   key_prefix: hookrelay:rl
 
 # Two working example sources & destinations (start receiver with: node examples/receiver.mjs)
 sources:
@@ -275,8 +275,8 @@ sources:
 `;
 
     writeFileSync(configPath, exampleConfig);
-    console.log(`[hookdash] Created ${configPath}`);
-    console.log('[hookdash] Set DATABASE_URL and run: hookdash start');
+    console.log(`[hookrelay] Created ${configPath}`);
+    console.log('[hookrelay] Set DATABASE_URL and run: hookrelay start');
   });
 
 program.parse();

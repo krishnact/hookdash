@@ -2,7 +2,7 @@
 
 [← Back to README](../README.md) · [Security Guide](./security.md) · [Cron & Troubleshooting](./cron-and-troubleshooting.md)
 
-All `/api/*` routes require HTTP Basic Auth when `HOOKDASH_USERNAME` & `HOOKDASH_PASSWORD` are set (except `GET /api/health`).
+All `/api/*` routes require HTTP Basic Auth when `HOOKRELAY_USERNAME` & `HOOKRELAY_PASSWORD` are set (except `GET /api/health`).
 
 ---
 
@@ -12,7 +12,7 @@ All `/api/*` routes require HTTP Basic Auth when `HOOKDASH_USERNAME` & `HOOKDASH
 |---|---|---|---|
 | `POST` | `/webhook/:source` | Token (if linked) + Signature | Durably spool incoming webhook (`202 Accepted`, `401` if invalid/missing linked auth token, `409` if forwarding loop headers detected unless `ALLOW_WEBHOOK_LOOPS=true`, or `503` with `Retry-After: 5` when draining) |
 
-Accepted token headers: `Authorization: Bearer <token>`, `X-API-Key: <token>`, or `X-Hookdash-Token: <token>`.
+Accepted token headers: `Authorization: Bearer <token>`, `X-API-Key: <token>`, or `X-HookRelay-Token: <token>`.
 
 ---
 
@@ -38,12 +38,12 @@ See [Users, Roles & SSO / OIDC](./auth-and-sso.md) for the full RBAC matrix and 
 | Method | Endpoint | Auth | Description |
 |---|---|---|---|
 | `GET` | `/api/auth/me` | Public | Current session state (`auth_enabled`, `authenticated`, `user`) |
-| `POST` | `/api/auth/login` | Public | Authenticate env admin or local DB user (`hd_session` cookie) |
-| `POST` | `/api/auth/logout` | Public | Revoke DB session and clear `hd_session` cookie |
+| `POST` | `/api/auth/login` | Public | Authenticate env admin or local DB user (`hr_session` cookie) |
+| `POST` | `/api/auth/logout` | Public | Revoke DB session and clear `hr_session` cookie |
 | `POST` | `/api/auth/change-password` | DB User | Change own password and revoke all other active sessions |
 | `GET` | `/api/auth/oidc/providers` | Public | Enabled SSO provider buttons (`id`, `slug`, `name`, `provider_type`) |
 | `GET` | `/api/auth/oidc/:slug/start` | Public | Start OIDC Authorization Code + PKCE (`S256`) flow |
-| `GET` | `/api/auth/oidc/:slug/callback` | Public | Validate `state`/`nonce`/PKCE, link/provision user, set `hd_session` cookie |
+| `GET` | `/api/auth/oidc/:slug/callback` | Public | Validate `state`/`nonce`/PKCE, link/provision user, set `hr_session` cookie |
 | `GET` / `POST` | `/api/users` | Env Admin | List or create local DB users (`role`: `view` \| `admin`) |
 | `PUT` / `DELETE` | `/api/users/:id` | Env Admin | Update role/active status (disabling revokes sessions) or delete user |
 | `POST` | `/api/users/:id/reset-password` | Env Admin | Reset user password and revoke all active sessions |
@@ -95,7 +95,7 @@ Supported payload field operators (`op`): `eq`, `neq`, `contains`, `exists`, `no
 | `DELETE` | `/api/sources/:id` | Delete source (`operator` + `admin`; `409` if events exist, `423` if locked) |
 | `POST` | `/api/sources/:id/lock` | Lock source so nobody can edit/delete it (`admin` only) |
 | `POST` | `/api/sources/:id/unlock` | Temporarily unlock (`{ duration_hours?: 4 }`, `0.25–168`, or `{ permanent: true }`; `admin` only) |
-| `GET` | `/api/sources/export` | Download `hookdash-sources-YYYY-MM-DD.json` (`?include_secrets=true` optional; `admin` only) |
+| `GET` | `/api/sources/export` | Download `hookrelay-sources-YYYY-MM-DD.json` (`?include_secrets=true` optional; `admin` only) |
 | `POST` | `/api/sources/import` | Idempotently upsert unlocked sources by `name` (skips locked; `admin` only) |
 
 ---
@@ -122,7 +122,7 @@ Supported payload field operators (`op`): `eq`, `neq`, `contains`, `exists`, `no
 | `DELETE` | `/api/endpoints/:id` | Delete endpoint (`operator` + `admin`; returns `423 Locked` if locked) |
 | `POST` | `/api/endpoints/:id/lock` | Lock endpoint so nobody can edit/delete it (`admin` only) |
 | `POST` | `/api/endpoints/:id/unlock` | Temporarily unlock (`{ duration_hours?: 4 }`, `0.25–168`, or `{ permanent: true }`; `admin` only) |
-| `GET` | `/api/endpoints/export` | Download `hookdash-endpoints-YYYY-MM-DD.json` (linked by `source_name`; `admin` only) |
+| `GET` | `/api/endpoints/export` | Download `hookrelay-endpoints-YYYY-MM-DD.json` (linked by `source_name`; `admin` only) |
 | `POST` | `/api/endpoints/import` | Idempotently upsert unlocked endpoints by `(url, source_id)` (skips locked; `admin` only) |
 | `POST` | `/api/endpoints/:id/test` | Send test ping (returns response body + copyable `curl` on failure; `operator` + `admin`) |
 | `POST` | `/api/endpoints/transform/preview` | Preview a JS transform/filter (`operator` + `admin`) |
@@ -176,7 +176,7 @@ See [Cron Jobs & Troubleshooting](./cron-and-troubleshooting.md) for copy-paste 
 | `POST` | `/api/diagnostics/wake` | Force immediate worker dispatch |
 | `POST` | `/api/diagnostics/endpoints/:id/reset-circuit` | Close an open circuit breaker and wake workers |
 | `POST` | `/api/diagnostics/release-deferred` | Clear deferral timers on pending rows |
-| `GET` | `/api/backup/export` | Download `hookdash-backup-YYYY-MM-DD.json` (all config; `?include_pending_events=true` & `?include_secrets=true` optional; never exports delivered events) |
+| `GET` | `/api/backup/export` | Download `hookrelay-backup-YYYY-MM-DD.json` (all config; `?include_pending_events=true` & `?include_secrets=true` optional; never exports delivered events) |
 | `POST` | `/api/backup/import` | Restore config idempotently (`{ backup, import_pending_events }`; strictly ignores any delivered/`success` rows) |
 | `GET` | `/api/stats` | Aggregate metrics & 24h volume |
 | `GET` | `/api/stream` | SSE real-time coalesced updates (5s batch) |

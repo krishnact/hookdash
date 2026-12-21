@@ -55,7 +55,7 @@ export async function evaluateReadiness(fastify: FastifyInstance): Promise<Readi
     backend: 'memory',
     redis_configured: false,
     redis_connected: false,
-    key_prefix: 'hookdash:rl',
+    key_prefix: 'hookrelay:rl',
   };
   const spoolStatus = fastify.webhookSpool?.getStatus();
 
@@ -176,7 +176,7 @@ export const systemRoutes: FastifyPluginAsync = async (fastify) => {
     systemState.markDraining(body.reason);
     fastify.log.warn(
       { reason: systemState.getState().reason },
-      '[hookdash] System entered draining mode (health checks now return 503)',
+      '[hookrelay] System entered draining mode (health checks now return 503)',
     );
     return buildSystemStatus(fastify);
   });
@@ -190,7 +190,7 @@ export const systemRoutes: FastifyPluginAsync = async (fastify) => {
       });
     }
     systemState.markUp();
-    fastify.log.info('[hookdash] System resumed accepting traffic (health checks return 200 when healthy)');
+    fastify.log.info('[hookrelay] System resumed accepting traffic (health checks return 200 when healthy)');
     return buildSystemStatus(fastify);
   });
 

@@ -44,8 +44,8 @@ async function sendGithubWebhook() {
     before: '0000000000000000000000000000000000000000',
     after: '1ab6c0d8df30299fba5ec5a497b5bb50d8df3029',
     repository: {
-      name: 'hookdash',
-      full_name: 'me-npm/hookdash',
+      name: 'hookrelay',
+      full_name: 'krishnact/hookrelay',
     },
     pusher: {
       name: 'ahmerarain',
@@ -73,7 +73,7 @@ async function sendGithubWebhook() {
 }
 
 async function main() {
-  console.log('Sending mock webhooks to local hookdash ingestion endpoint...');
+  console.log('Sending mock webhooks to local hookrelay ingestion endpoint...');
   await sendStripeWebhook();
   await sendGithubWebhook();
   console.log('Done seeding webhooks.');

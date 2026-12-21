@@ -98,7 +98,7 @@ export function Layout({
         <div className="sidebar-brand">
           <div className="brand-mark">∿</div>
           <div>
-            <div className="brand-title">hookdash</div>
+            <div className="brand-title">hookrelay</div>
             <div className="brand-subtitle">Webhook Gateway</div>
           </div>
         </div>

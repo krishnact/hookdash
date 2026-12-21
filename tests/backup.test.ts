@@ -47,9 +47,9 @@ describe('one-click backup export/import (never delivered events)', () => {
     });
 
     expect(res.statusCode).toBe(200);
-    expect(res.headers['content-disposition']).toMatch(/hookdash-backup-\d{4}-\d{2}-\d{2}\.json/);
+    expect(res.headers['content-disposition']).toMatch(/hookrelay-backup-\d{4}-\d{2}-\d{2}\.json/);
     const json = res.json();
-    expect(json.format).toBe('hookdash-backup');
+    expect(json.format).toBe('hookrelay-backup');
     expect(json.sources[0].signing_secret).toBeUndefined(); // secrets omitted by default
     expect(json.pending_events).toHaveLength(1);
     const pendingSql = dbQuery.mock.calls[5][0];

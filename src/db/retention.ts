@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import type { Pool } from 'pg';
 import { retentionSettingsBaseSchema } from '../config/schema.js';
-import type { HookdashConfig, RetentionConfig } from '../types/index.js';
+import type { HookRelayConfig, RetentionConfig } from '../types/index.js';
 
 export const RETENTION_SETTINGS_KEY = 'retention_settings';
 export const retentionEvents = new EventEmitter();
@@ -139,7 +139,7 @@ export class RetentionCleaner {
     }
   };
 
-  constructor(db: Pool, config: HookdashConfig) {
+  constructor(db: Pool, config: HookRelayConfig) {
     this.db = db;
     this.configDefaults = config.retention;
   }
@@ -176,7 +176,7 @@ export class RetentionCleaner {
     const settings = await getRetentionSettings(this.db, this.configDefaults);
     this.schedule(settings.cleanup_interval_minutes * 60_000);
     console.log(
-      `[hookdash-retention] Started PostgreSQL cleanup scheduler (enabled: ${settings.enabled}, keep: ${settings.retention_days}d, every: ${settings.cleanup_interval_minutes}m)`,
+      `[hookrelay-retention] Started PostgreSQL cleanup scheduler (enabled: ${settings.enabled}, keep: ${settings.retention_days}d, every: ${settings.cleanup_interval_minutes}m)`,
     );
   }
 
@@ -190,7 +190,7 @@ export class RetentionCleaner {
         if (!settings.enabled) return;
         await this.runCleanup({ vacuum: false, force: false });
       })().catch((err) => {
-        console.error('[hookdash-retention] Cleanup error:', err);
+        console.error('[hookrelay-retention] Cleanup error:', err);
       });
     }, intervalMs);
     this.intervalId.unref?.();
@@ -202,7 +202,7 @@ export class RetentionCleaner {
       clearInterval(this.intervalId);
       this.intervalId = null;
       this.currentIntervalMs = 0;
-      console.log('[hookdash-retention] Stopped cleanup scheduler');
+      console.log('[hookrelay-retention] Stopped cleanup scheduler');
     }
   }
 
@@ -265,7 +265,7 @@ export class RetentionCleaner {
 
       if (totalDeleted > 0) {
         console.log(
-          `[hookdash-retention] Pruned ${totalDeleted} event(s) older than ${cutoffIso} (${batches} batch${batches === 1 ? '' : 'es'})`,
+          `[hookrelay-retention] Pruned ${totalDeleted} event(s) older than ${cutoffIso} (${batches} batch${batches === 1 ? '' : 'es'})`,
         );
       }
 
@@ -280,7 +280,7 @@ export class RetentionCleaner {
         }
         this.lastVacuumedAt = new Date().toISOString();
         vacuumed = true;
-        console.log('[hookdash-retention] Compacted PostgreSQL tables');
+        console.log('[hookrelay-retention] Compacted PostgreSQL tables');
       }
 
       const ranAt = new Date().toISOString();

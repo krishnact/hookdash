@@ -30,7 +30,7 @@ const TEMPLATES: Record<string, { eventType: string; payload: object }> = {
     eventType: 'push',
     payload: {
       ref: 'refs/heads/main',
-      repository: { full_name: 'acme/hookdash-demo' },
+      repository: { full_name: 'acme/hookrelay-demo' },
       pusher: { name: 'octocat' },
       commits: [{ id: 'abc1234', message: 'feat: test webhook from playground' }],
     },

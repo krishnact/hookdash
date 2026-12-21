@@ -93,7 +93,7 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <span className="brand-mark" aria-hidden="true">∿</span>
             <div>
-              <h1 className="card-title" style={{ fontSize: '16px' }}>Sign in to hookdash</h1>
+              <h1 className="card-title" style={{ fontSize: '16px' }}>Sign in to hookrelay</h1>
               <p className="card-subtitle">Webhook gateway dashboard</p>
             </div>
           </div>

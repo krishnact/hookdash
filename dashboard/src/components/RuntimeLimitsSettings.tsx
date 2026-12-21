@@ -156,7 +156,7 @@ export function RuntimeLimitsSettings({ readOnly = false }: RuntimeLimitsSetting
                     <label htmlFor="limit-pending-warn" className="field-label">Pending Warn Threshold</label>
                     <HelpTooltip
                       label="Pending Warn Threshold"
-                      text="Shows the amber warning banner and sets hookdash_spool_warning=1 when pending spool files reach this count. Starting ENV: SPOOL_PENDING_WARN_THRESHOLD."
+                      text="Shows the amber warning banner and sets hookrelay_spool_warning=1 when pending spool files reach this count. Starting ENV: SPOOL_PENDING_WARN_THRESHOLD."
                       defaultValue={defaults.spool_pending_warn_threshold.toLocaleString()}
                       range="1 – 10,000,000"
                     />
@@ -181,7 +181,7 @@ export function RuntimeLimitsSettings({ readOnly = false }: RuntimeLimitsSetting
                     <label htmlFor="limit-rejected-warn" className="field-label">Rejected Warn Threshold</label>
                     <HelpTooltip
                       label="Rejected Warn Threshold"
-                      text="Shows the amber warning banner and sets hookdash_spool_warning=1 when spool/rejected files reach this count. Starting ENV: SPOOL_REJECTED_WARN_THRESHOLD."
+                      text="Shows the amber warning banner and sets hookrelay_spool_warning=1 when spool/rejected files reach this count. Starting ENV: SPOOL_REJECTED_WARN_THRESHOLD."
                       defaultValue={defaults.spool_rejected_warn_threshold.toLocaleString()}
                       range="1 – 10,000,000"
                     />
@@ -330,7 +330,7 @@ export function RuntimeLimitsSettings({ readOnly = false }: RuntimeLimitsSetting
               <span>Allow webhook forwarding loops (disable <code className="mono">409</code> guard)</span>
               <HelpTooltip
                 label="Allow Webhook Loops"
-                text="When unchecked (recommended), POST /webhook/:source rejects requests carrying outgoing Hookdash delivery headers with HTTP 409. Enable only for intentional Hookdash-to-Hookdash chaining. Starting ENV: ALLOW_WEBHOOK_LOOPS."
+                text="When unchecked (recommended), POST /webhook/:source rejects requests carrying outgoing HookRelay delivery headers with HTTP 409. Enable only for intentional HookRelay-to-HookRelay chaining. Starting ENV: ALLOW_WEBHOOK_LOOPS."
                 defaultValue={String(defaults.allow_webhook_loops)}
               />
             </label>
@@ -345,7 +345,7 @@ export function RuntimeLimitsSettings({ readOnly = false }: RuntimeLimitsSetting
               <span>Expose <code className="mono">GET /metrics</code> without authentication</span>
               <HelpTooltip
                 label="Public Prometheus Metrics"
-                text="Allow Prometheus scrapers to fetch /metrics without logging in when auth is enabled. Starting ENV: HOOKDASH_METRICS_PUBLIC."
+                text="Allow Prometheus scrapers to fetch /metrics without logging in when auth is enabled. Starting ENV: HOOKRELAY_METRICS_PUBLIC."
                 defaultValue={String(defaults.metrics_public)}
               />
             </label>

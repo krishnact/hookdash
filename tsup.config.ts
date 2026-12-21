@@ -41,7 +41,7 @@ function readCommitFromDotGit(): string | null {
 
 function readGitCommit(): { full: string; short: string } {
   const envCommit =
-    process.env.HOOKDASH_GIT_COMMIT ||
+    process.env.HOOKRELAY_GIT_COMMIT ||
     process.env.GIT_COMMIT ||
     process.env.COMMIT_SHA ||
     process.env.SOURCE_COMMIT ||

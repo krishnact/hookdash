@@ -55,7 +55,7 @@ export function getEnvDefaultRuntimeLimits(env: NodeJS.ProcessEnv = process.env)
     spool_rejected_max_files: parseEnvInt(env, 'SPOOL_REJECTED_MAX_FILES', 200_000, 0, 10_000_000),
     spool_rejected_retention_days: parseEnvInt(env, 'SPOOL_REJECTED_RETENTION_DAYS', 7, 0, 3650),
     allow_webhook_loops: env.ALLOW_WEBHOOK_LOOPS === 'true',
-    metrics_public: env.HOOKDASH_METRICS_PUBLIC === 'true',
+    metrics_public: env.HOOKRELAY_METRICS_PUBLIC === 'true',
     shutdown_pre_stop_ms: parseEnvInt(env, 'SHUTDOWN_PRE_STOP_MS', 0, 0, 300_000),
     shutdown_drain_timeout_ms: parseEnvInt(env, 'SHUTDOWN_DRAIN_TIMEOUT_MS', 30_000, 0, 600_000),
   };
@@ -150,7 +150,7 @@ export async function saveRuntimeLimits(
 
   liveLimitsCache = validated;
   runtimeLimitsEvents.emit('limits:updated', validated);
-  await db.query("SELECT pg_notify('hookdash_runtime_limits', 'updated')").catch(() => {});
+  await db.query("SELECT pg_notify('hookrelay_runtime_limits', 'updated')").catch(() => {});
 
   return getRuntimeLimitsState(db);
 }
@@ -160,7 +160,7 @@ export async function resetRuntimeLimits(db: Pool): Promise<RuntimeLimitsState> 
   const defaults = getEnvDefaultRuntimeLimits();
   liveLimitsCache = defaults;
   runtimeLimitsEvents.emit('limits:updated', defaults);
-  await db.query("SELECT pg_notify('hookdash_runtime_limits', 'reset')").catch(() => {});
+  await db.query("SELECT pg_notify('hookrelay_runtime_limits', 'reset')").catch(() => {});
   return {
     settings: defaults,
     defaults,
