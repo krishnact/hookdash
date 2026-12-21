@@ -10,7 +10,7 @@ All `/api/*` routes require HTTP Basic Auth when `HOOKDASH_USERNAME` & `HOOKDASH
 
 | Method | Endpoint | Auth | Description |
 |---|---|---|---|
-| `POST` | `/webhook/:source` | Token (if linked) + Signature | Durably spool incoming webhook (`202 Accepted`, `401` if invalid/missing linked auth token, or `503` with `Retry-After: 5` when draining) |
+| `POST` | `/webhook/:source` | Token (if linked) + Signature | Durably spool incoming webhook (`202 Accepted`, `401` if invalid/missing linked auth token, `409` if forwarding loop headers detected unless `ALLOW_WEBHOOK_LOOPS=true`, or `503` with `Retry-After: 5` when draining) |
 
 Accepted token headers: `Authorization: Bearer <token>`, `X-API-Key: <token>`, or `X-Hookdash-Token: <token>`.
 
@@ -26,6 +26,7 @@ Accepted token headers: `Authorization: Bearer <token>`, `X-API-Key: <token>`, o
 | `GET` | `/api/system/status` | Basic | System mode (`up` / `draining` / `shutting_down`), dependency checks, spool & queue counts (always `200`) |
 | `POST` | `/api/system/drain` | Basic | Mark instance down (`{ "reason": "maintenance" }`); health & ingestion immediately return `503` |
 | `POST` | `/api/system/resume` | Basic | Resume accepting traffic (`409` if shutting down) |
+| `POST` | `/api/system/spool/clear-rejected` | Basic | Delete rejected spool files from disk in a bounded non-blocking batch (up to 5,000 per call) |
 
 ---
 
