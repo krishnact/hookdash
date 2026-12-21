@@ -356,6 +356,7 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
              next_retry_at = NULL,
              locked_by = NULL,
              locked_at = NULL,
+             lock_token = NULL,
              last_error = 'Cancelled manually from dashboard',
              completed_at = NOW()
          FROM target t
@@ -410,6 +411,7 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
              next_retry_at = NULL,
              locked_by = NULL,
              locked_at = NULL,
+             lock_token = NULL,
              completed_at = NULL,
              last_error = NULL
          FROM target t

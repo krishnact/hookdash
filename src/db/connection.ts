@@ -112,6 +112,7 @@ async function applySchema(pgPool: Pool): Promise<void> {
     ALTER TABLE auth_tokens ADD COLUMN IF NOT EXISTS workspace_id TEXT NOT NULL DEFAULT 'ws_default' REFERENCES workspaces(id) ON DELETE CASCADE;
     ALTER TABLE cron_jobs ADD COLUMN IF NOT EXISTS workspace_id TEXT NOT NULL DEFAULT 'ws_default' REFERENCES workspaces(id) ON DELETE CASCADE;
     ALTER TABLE user_saved_filters ADD COLUMN IF NOT EXISTS workspace_id TEXT NOT NULL DEFAULT 'ws_default' REFERENCES workspaces(id) ON DELETE CASCADE;
+    ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS lock_token TEXT;
 
     DO $$
     BEGIN

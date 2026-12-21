@@ -42,6 +42,7 @@ export class DeliveryWorker {
   private rateLimiter: EndpointRateLimiter;
   private ownsRateLimiter: boolean;
   private inFlightIds = new Set<string>();
+  private ownedClaimTokens = new Map<string, string>();
   private inFlightByEndpoint = new Map<string, number>();
   private endpointCapOverrides = new Map<string, number | null>();
   private inFlightDetails = new Map<
@@ -472,20 +473,28 @@ export class DeliveryWorker {
   }
 
   /**
-   * Release any database row locks still owned by this worker so sibling pods
-   * can immediately reclaim them without waiting for the 5m stale-lock timeout.
+   * Release any database row locks still owned by this worker's exact claim tokens
+   * so sibling pods can immediately reclaim them without touching locks reclaimed by
+   * another instance sharing the same worker_id.
    */
   async releaseOwnedLocks(): Promise<number> {
+    if (this.ownedClaimTokens.size === 0) return 0;
+    const entries = [...this.ownedClaimTokens.entries()];
+    let released = 0;
     try {
-      const res = await this.db.query(
-        `UPDATE deliveries
-         SET locked_by = NULL, locked_at = NULL
-         WHERE locked_by = $1 AND status IN ('pending', 'retrying')`,
-        [this.workerId],
-      );
-      return res.rowCount ?? 0;
+      for (const [id, token] of entries) {
+        const res = await this.db.query(
+          `UPDATE deliveries
+           SET locked_by = NULL, locked_at = NULL, lock_token = NULL
+           WHERE id = $1 AND lock_token = $2 AND status IN ('pending', 'retrying')`,
+          [id, token],
+        );
+        released += res.rowCount ?? 0;
+        this.ownedClaimTokens.delete(id);
+      }
+      return released;
     } catch {
-      return 0;
+      return released;
     }
   }
 
@@ -602,7 +611,7 @@ export class DeliveryWorker {
          ),
          claimed AS (
            UPDATE deliveries d
-           SET locked_by = $5, locked_at = NOW()
+           SET locked_by = $5, locked_at = NOW(), lock_token = gen_random_uuid()::text
            FROM candidates c
            WHERE d.id = c.id
            RETURNING d.*, c.rn
@@ -650,7 +659,7 @@ export class DeliveryWorker {
       }
     }
 
-    const releaseIds: string[] = [];
+    const releaseClaims: Array<{ id: string; lock_token: string | null }> = [];
     let dispatched = 0;
     let remainingSlots = availableSlots;
 
@@ -666,7 +675,7 @@ export class DeliveryWorker {
       const epInFlight = this.inFlightByEndpoint.get(epId) ?? 0;
 
       if (remainingSlots <= 0 || epInFlight >= epCap) {
-        for (const item of group) releaseIds.push(item.id);
+        for (const item of group) releaseClaims.push({ id: item.id, lock_token: item.lock_token ?? null });
         continue;
       }
 
@@ -680,16 +689,19 @@ export class DeliveryWorker {
           flush_at: new Date(nowMs + remaining).toISOString(),
         });
         this.scheduleBatchFlush(remaining);
-        for (const item of group) releaseIds.push(item.id);
+        for (const item of group) releaseClaims.push({ id: item.id, lock_token: item.lock_token ?? null });
         continue;
       }
 
       const slice = group.slice(0, batchSize);
       const overflow = group.slice(batchSize);
-      for (const item of overflow) releaseIds.push(item.id);
+      for (const item of overflow) releaseClaims.push({ id: item.id, lock_token: item.lock_token ?? null });
 
       const batchKey = `batch:${slice[0].id}`;
-      for (const item of slice) this.inFlightIds.add(item.id);
+      for (const item of slice) {
+        this.inFlightIds.add(item.id);
+        if (item.lock_token) this.ownedClaimTokens.set(item.id, item.lock_token);
+      }
       this.incrementEndpointInFlight(epId, slice[0].endpoint_max_in_flight);
       this.inFlightDetails.set(batchKey, {
         id: batchKey,
@@ -717,7 +729,12 @@ export class DeliveryWorker {
           console.error(`[hookrelay-worker] Batch delivery error for ${epId}:`, err);
         })
         .finally(async () => {
-          for (const item of slice) this.inFlightIds.delete(item.id);
+          for (const item of slice) {
+            this.inFlightIds.delete(item.id);
+            if (this.ownedClaimTokens.get(item.id) === item.lock_token) {
+              this.ownedClaimTokens.delete(item.id);
+            }
+          }
           this.decrementEndpointInFlight(epId);
           this.inFlightDetails.delete(batchKey);
           this.inFlightPromises.delete(task);
@@ -734,10 +751,11 @@ export class DeliveryWorker {
       const epInFlight = this.inFlightByEndpoint.get(epId) ?? 0;
 
       if (remainingSlots <= 0 || epInFlight >= epCap) {
-        releaseIds.push(d.id);
+        releaseClaims.push({ id: d.id, lock_token: d.lock_token ?? null });
         continue;
       }
       this.inFlightIds.add(d.id);
+      if (d.lock_token) this.ownedClaimTokens.set(d.id, d.lock_token);
       this.incrementEndpointInFlight(epId, d.endpoint_max_in_flight);
       this.inFlightDetails.set(d.id, {
         id: d.id,
@@ -766,6 +784,9 @@ export class DeliveryWorker {
         })
         .finally(() => {
           this.inFlightIds.delete(d.id);
+          if (this.ownedClaimTokens.get(d.id) === d.lock_token) {
+            this.ownedClaimTokens.delete(d.id);
+          }
           this.decrementEndpointInFlight(epId);
           this.inFlightDetails.delete(d.id);
           this.inFlightPromises.delete(task);
@@ -775,12 +796,9 @@ export class DeliveryWorker {
       this.inFlightPromises.add(task);
     }
 
-    // Release unclaimed overflow or waiting-batch rows so other workers / future flushes can grab them
-    if (releaseIds.length > 0) {
-      await this.db.query(
-        'UPDATE deliveries SET locked_by = NULL, locked_at = NULL WHERE id = ANY($1::text[])',
-        [releaseIds],
-      );
+    // Release unclaimed overflow or waiting-batch rows fenced by claim token
+    if (releaseClaims.length > 0) {
+      await this.releaseLocks(releaseClaims);
     }
 
     if (dispatched > 0) {
@@ -791,18 +809,34 @@ export class DeliveryWorker {
     return dispatched;
   }
 
-  private async releaseLocks(ids: string[]): Promise<void> {
-    if (ids.length === 0) return;
-    await this.db.query(
-      'UPDATE deliveries SET locked_by = NULL, locked_at = NULL WHERE id = ANY($1::text[])',
-      [ids],
-    );
+  private async releaseLocks(items: Array<{ id: string; lock_token?: string | null }>): Promise<void> {
+    if (items.length === 0) return;
+    const withToken = items.filter((i): i is { id: string; lock_token: string } => Boolean(i.lock_token));
+    const withoutToken = items.filter((i) => !i.lock_token).map((i) => i.id);
+
+    if (withToken.length > 0) {
+      const ids = withToken.map((i) => i.id);
+      const tokens = withToken.map((i) => i.lock_token);
+      await this.db.query(
+        `UPDATE deliveries d
+         SET locked_by = NULL, locked_at = NULL, lock_token = NULL
+         FROM unnest($1::text[], $2::text[]) AS t(id, lock_token)
+         WHERE d.id = t.id AND d.lock_token = t.lock_token`,
+        [ids, tokens],
+      );
+    }
+    if (withoutToken.length > 0) {
+      await this.db.query(
+        'UPDATE deliveries SET locked_by = NULL, locked_at = NULL, lock_token = NULL WHERE id = ANY($1::text[]) AND lock_token IS NULL',
+        [withoutToken],
+      );
+    }
   }
 
   private async processBatch(batch: any[], settings: DeliveryConfig): Promise<boolean> {
     const first = batch[0];
     if (!(await this.circuitBreaker.canDeliver(first.endpoint_id))) {
-      await this.releaseLocks(batch.map((d) => d.id));
+      await this.releaseLocks(batch.map((d) => ({ id: d.id, lock_token: d.lock_token ?? null })));
       return false;
     }
 
@@ -817,10 +851,16 @@ export class DeliveryWorker {
       const nextRetryAt = new Date(Date.now() + limitResult.retryAfterMs).toISOString();
       const message = `Rate limited (${first.endpoint_rate_limit_count} per ${first.endpoint_rate_limit_window_sec}s); deferred`;
       for (const d of batch) {
-        await this.db.query(
-          'UPDATE deliveries SET next_retry_at = $1, last_error = $2, locked_by = NULL, locked_at = NULL WHERE id = $3',
-          [nextRetryAt, message, d.id],
+        const res = await this.db.query(
+          `UPDATE deliveries
+           SET next_retry_at = $1, last_error = $2, locked_by = NULL, locked_at = NULL, lock_token = NULL
+           WHERE id = $3 AND lock_token IS NOT DISTINCT FROM $4`,
+          [nextRetryAt, message, d.id, d.lock_token ?? null],
         );
+        if ((res.rowCount ?? 0) === 0) {
+          console.warn(`[hookrelay-worker:${this.workerId}] Ignored stale rate-limit defer for delivery ${d.id}`);
+          continue;
+        }
         deliveryEvents.emit('delivery:update', {
           id: d.id,
           event_id: d.event_id,
@@ -861,11 +901,16 @@ export class DeliveryWorker {
               ? `Filtered by transform: ${transformed.dropReason}`
               : 'Filtered by transform';
             const completedAt = new Date().toISOString();
-            await this.db.query(
+            const res = await this.db.query(
               `UPDATE deliveries SET status = 'dead', next_retry_at = NULL, last_status_code = NULL,
-               last_response_body = '', last_error = $1, completed_at = $2, locked_by = NULL, locked_at = NULL WHERE id = $3`,
-              [skipMsg, completedAt, d.id],
+               last_response_body = '', last_error = $1, completed_at = $2, locked_by = NULL, locked_at = NULL, lock_token = NULL
+               WHERE id = $3 AND lock_token IS NOT DISTINCT FROM $4`,
+              [skipMsg, completedAt, d.id, d.lock_token ?? null],
             );
+            if ((res.rowCount ?? 0) === 0) {
+              console.warn(`[hookrelay-worker:${this.workerId}] Ignored stale transform-drop update for delivery ${d.id}`);
+              continue;
+            }
             deliveryEvents.emit('delivery:update', {
               id: d.id,
               event_id: d.event_id,
@@ -886,12 +931,17 @@ export class DeliveryWorker {
           const errorMsg = `Transform error: ${(err as Error).message}`;
           const attempts = d.attempts + 1;
           const completedAt = new Date().toISOString();
-          await this.db.query(
+          const res = await this.db.query(
             `UPDATE deliveries SET status = 'dead', attempts = $1, next_retry_at = NULL, last_status_code = NULL,
-             last_response_body = '', last_error = $2, completed_at = $3, locked_by = NULL, locked_at = NULL WHERE id = $4`,
-            [attempts, errorMsg, completedAt, d.id],
+             last_response_body = '', last_error = $2, completed_at = $3, locked_by = NULL, locked_at = NULL, lock_token = NULL
+             WHERE id = $4 AND lock_token IS NOT DISTINCT FROM $5`,
+            [attempts, errorMsg, completedAt, d.id, d.lock_token ?? null],
           );
-          metrics.recordDelivery('dead');
+          if ((res.rowCount ?? 0) > 0) {
+            metrics.recordDelivery('dead');
+          } else {
+            console.warn(`[hookrelay-worker:${this.workerId}] Ignored stale transform-error update for delivery ${d.id}`);
+          }
           continue;
         }
       }
@@ -987,14 +1037,18 @@ export class DeliveryWorker {
         }
       }
 
-      await this.db.query(
+      const updRes = await this.db.query(
         `UPDATE deliveries
          SET status = $1, attempts = $2, next_retry_at = $3, last_status_code = $4,
              last_response_body = $5, last_error = $6, completed_at = $7,
-             locked_by = NULL, locked_at = NULL
-         WHERE id = $8`,
-        [nextStatus, attempts, nextRetryAt, statusCode, cappedBody, errorMsg, completedAt, d.id],
+             locked_by = NULL, locked_at = NULL, lock_token = NULL
+         WHERE id = $8 AND lock_token IS NOT DISTINCT FROM $9`,
+        [nextStatus, attempts, nextRetryAt, statusCode, cappedBody, errorMsg, completedAt, d.id, d.lock_token ?? null],
       );
+      if ((updRes.rowCount ?? 0) === 0) {
+        console.warn(`[hookrelay-worker:${this.workerId}] Ignored stale batch completion for delivery ${d.id}`);
+        continue;
+      }
       metrics.recordDelivery(nextStatus, durationMs);
       const payload = {
         id: d.id,
@@ -1017,7 +1071,7 @@ export class DeliveryWorker {
 
   private async processDelivery(d: any, settings: DeliveryConfig): Promise<boolean> {
     if (!(await this.circuitBreaker.canDeliver(d.endpoint_id))) {
-      await this.releaseLocks([d.id]);
+      await this.releaseLocks([{ id: d.id, lock_token: d.lock_token ?? null }]);
       return false;
     }
 
@@ -1031,10 +1085,16 @@ export class DeliveryWorker {
       metrics.recordDeliveryRateLimited(d.endpoint_id);
       const nextRetryAt = new Date(Date.now() + limitResult.retryAfterMs).toISOString();
       const message = `Rate limited (${d.endpoint_rate_limit_count} per ${d.endpoint_rate_limit_window_sec}s); deferred`;
-      await this.db.query(
-        'UPDATE deliveries SET next_retry_at = $1, last_error = $2, locked_by = NULL, locked_at = NULL WHERE id = $3',
-        [nextRetryAt, message, d.id],
+      const res = await this.db.query(
+        `UPDATE deliveries
+         SET next_retry_at = $1, last_error = $2, locked_by = NULL, locked_at = NULL, lock_token = NULL
+         WHERE id = $3 AND lock_token IS NOT DISTINCT FROM $4`,
+        [nextRetryAt, message, d.id, d.lock_token ?? null],
       );
+      if ((res.rowCount ?? 0) === 0) {
+        console.warn(`[hookrelay-worker:${this.workerId}] Ignored stale rate-limit defer for delivery ${d.id}`);
+        return false;
+      }
 
       deliveryEvents.emit('delivery:update', {
         id: d.id,
@@ -1097,11 +1157,17 @@ export class DeliveryWorker {
             ? `Filtered by transform: ${transformed.dropReason}`
             : 'Filtered by transform';
           const completedAt = new Date().toISOString();
-          await this.db.query(
+          const res = await this.db.query(
             `UPDATE deliveries SET status = 'dead', next_retry_at = NULL, last_status_code = NULL,
-             last_response_body = '', last_error = $1, completed_at = $2, locked_by = NULL, locked_at = NULL WHERE id = $3`,
-            [skipMsg, completedAt, d.id],
+             last_response_body = '', last_error = $1, completed_at = $2, locked_by = NULL, locked_at = NULL, lock_token = NULL
+             WHERE id = $3 AND lock_token IS NOT DISTINCT FROM $4`,
+            [skipMsg, completedAt, d.id, d.lock_token ?? null],
           );
+          clearTimeout(timerId);
+          if ((res.rowCount ?? 0) === 0) {
+            console.warn(`[hookrelay-worker:${this.workerId}] Ignored stale transform-drop update for delivery ${d.id}`);
+            return;
+          }
           deliveryEvents.emit('delivery:update', {
             id: d.id,
             event_id: d.event_id,
@@ -1122,11 +1188,17 @@ export class DeliveryWorker {
         errorMsg = `Transform error: ${(err as Error).message}`;
         const attempts = d.attempts + 1;
         const completedAt = new Date().toISOString();
-        await this.db.query(
+        const res = await this.db.query(
           `UPDATE deliveries SET status = 'dead', attempts = $1, next_retry_at = NULL, last_status_code = NULL,
-           last_response_body = '', last_error = $2, completed_at = $3, locked_by = NULL, locked_at = NULL WHERE id = $4`,
-          [attempts, errorMsg, completedAt, d.id],
+           last_response_body = '', last_error = $2, completed_at = $3, locked_by = NULL, locked_at = NULL, lock_token = NULL
+           WHERE id = $4 AND lock_token IS NOT DISTINCT FROM $5`,
+          [attempts, errorMsg, completedAt, d.id, d.lock_token ?? null],
         );
+        clearTimeout(timerId);
+        if ((res.rowCount ?? 0) === 0) {
+          console.warn(`[hookrelay-worker:${this.workerId}] Ignored stale transform-error update for delivery ${d.id}`);
+          return;
+        }
         metrics.recordDelivery('dead');
         deliveryEvents.emit('delivery:update', {
           id: d.id,
@@ -1140,7 +1212,6 @@ export class DeliveryWorker {
           last_error: errorMsg,
           completed_at: completedAt,
         });
-        clearTimeout(timerId);
         return;
       }
     }
@@ -1190,14 +1261,18 @@ export class DeliveryWorker {
       }
     }
 
-    await this.db.query(
+    const updRes = await this.db.query(
       `UPDATE deliveries
        SET status = $1, attempts = $2, next_retry_at = $3, last_status_code = $4,
            last_response_body = $5, last_error = $6, completed_at = $7,
-           locked_by = NULL, locked_at = NULL
-       WHERE id = $8`,
-      [status, attempts, nextRetryAt, statusCode, responseBody.substring(0, 10000), errorMsg, completedAt, d.id],
+           locked_by = NULL, locked_at = NULL, lock_token = NULL
+       WHERE id = $8 AND lock_token IS NOT DISTINCT FROM $9`,
+      [status, attempts, nextRetryAt, statusCode, responseBody.substring(0, 10000), errorMsg, completedAt, d.id, d.lock_token ?? null],
     );
+    if ((updRes.rowCount ?? 0) === 0) {
+      console.warn(`[hookrelay-worker:${this.workerId}] Ignored stale delivery completion for ${d.id}`);
+      return;
+    }
     metrics.recordDelivery(status, performance.now() - deliveryStart);
 
     deliveryEvents.emit('delivery:update', {

@@ -93,6 +93,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
   next_retry_at TIMESTAMPTZ,
   locked_by TEXT,
   locked_at TIMESTAMPTZ,
+  lock_token TEXT,
   last_status_code INTEGER,
   last_response_body TEXT,
   last_error TEXT,
