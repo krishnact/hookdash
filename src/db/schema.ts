@@ -12,6 +12,10 @@ CREATE TABLE IF NOT EXISTS sources (
   rate_limit_count INTEGER,
   rate_limit_window_sec INTEGER,
   active SMALLINT NOT NULL DEFAULT 1,
+  locked SMALLINT NOT NULL DEFAULT 0,
+  unlocked_until TIMESTAMPTZ,
+  locked_by TEXT,
+  locked_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -32,6 +36,10 @@ CREATE TABLE IF NOT EXISTS endpoints (
   batch_window_ms INTEGER,
   transform_script TEXT,
   active SMALLINT NOT NULL DEFAULT 1,
+  locked SMALLINT NOT NULL DEFAULT 0,
+  unlocked_until TIMESTAMPTZ,
+  locked_by TEXT,
+  locked_at TIMESTAMPTZ,
   circuit_state TEXT NOT NULL DEFAULT 'closed',
   circuit_failure_count INTEGER NOT NULL DEFAULT 0,
   circuit_last_failure_at TIMESTAMPTZ,
@@ -161,14 +169,14 @@ CREATE TABLE IF NOT EXISTS source_auth_tokens (
 
 CREATE INDEX IF NOT EXISTS idx_source_auth_tokens_token ON source_auth_tokens(token_id);
 
--- Local database-backed users (roles: view | admin)
+-- Local database-backed users (roles: operator | admin)
 -- Env-defined HOOKDASH_USERNAME/HOOKDASH_PASSWORD acts as super-admin and is the only principal allowed to manage users.
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   username TEXT NOT NULL UNIQUE,
   display_name TEXT,
   password_hash TEXT NOT NULL,
-  role TEXT NOT NULL DEFAULT 'view' CHECK (role IN ('view', 'admin')),
+  role TEXT NOT NULL DEFAULT 'operator' CHECK (role IN ('operator', 'admin')),
   active SMALLINT NOT NULL DEFAULT 1,
   must_change_password SMALLINT NOT NULL DEFAULT 0,
   last_login_at TIMESTAMPTZ,
@@ -210,7 +218,7 @@ CREATE TABLE IF NOT EXISTS oidc_providers (
   client_id TEXT NOT NULL,
   client_secret TEXT,
   scopes TEXT NOT NULL DEFAULT 'openid profile email',
-  default_role TEXT NOT NULL DEFAULT 'view' CHECK (default_role IN ('view', 'admin')),
+  default_role TEXT NOT NULL DEFAULT 'operator' CHECK (default_role IN ('operator', 'admin')),
   admin_claim TEXT,
   admin_claim_value TEXT,
   auto_create_users SMALLINT NOT NULL DEFAULT 1,
@@ -239,4 +247,4 @@ CREATE TABLE IF NOT EXISTS schema_version (
 );
 `;
 
-export const CURRENT_SCHEMA_VERSION = 8;
+export const CURRENT_SCHEMA_VERSION = 9;

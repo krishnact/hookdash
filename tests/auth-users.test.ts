@@ -30,10 +30,10 @@ describe('local users, bcrypt passwords, env-admin tokens, and RBAC', () => {
             return {
               rows: [
                 {
-                  id: 'usr_view',
-                  username: 'viewer',
-                  display_name: 'Viewer User',
-                  role: 'view',
+                  id: 'usr_op',
+                  username: 'operator',
+                  display_name: 'Operator User',
+                  role: 'operator',
                   active: 1,
                   must_change_password: 0,
                 },
@@ -56,15 +56,15 @@ describe('local users, bcrypt passwords, env-admin tokens, and RBAC', () => {
           }
           return { rows: [] };
         }
-        if (sql.includes('FROM users') && params[0] === 'viewer') {
+        if (sql.includes('FROM users') && params[0] === 'operator') {
           return {
             rows: [
               {
-                id: 'usr_view',
-                username: 'viewer',
-                display_name: 'Viewer User',
+                id: 'usr_op',
+                username: 'operator',
+                display_name: 'Operator User',
                 password_hash: viewerHash,
-                role: 'view',
+                role: 'operator',
                 active: 1,
                 must_change_password: 0,
               },
@@ -95,9 +95,13 @@ describe('local users, bcrypt passwords, env-admin tokens, and RBAC', () => {
     app.addHook('onRequest', createAuthHook(envAuth, mockDb));
 
     app.get('/api/events', async (req) => ({ owner: req.authUser?.owner_key }));
+    app.post('/api/events/bulk/retry', async () => ({ retried: true }));
+    app.post('/api/events/:id/replay', async () => ({ replayed: true }));
     app.post('/api/sources', async () => ({ created: true }));
+    app.post('/api/sources/:id/lock', async () => ({ locked: true }));
     app.get('/api/sources/export', async () => ({ exported: true }));
     app.post('/api/settings/saved-filters', async (req) => ({ owner: req.authUser?.owner_key }));
+    app.put('/api/settings/limits', async () => ({ saved: true }));
     app.get('/api/users', async () => ({ users: [] }));
     app.post('/api/users', async () => ({ created: true }));
     app.get('/events', async () => '<html>SPA</html>');
@@ -139,30 +143,75 @@ describe('local users, bcrypt passwords, env-admin tokens, and RBAC', () => {
     expect(basicBad.headers['www-authenticate']).toContain('Basic');
   });
 
-  it('enforces view vs admin vs env-admin RBAC and per-user owner_key', async () => {
-    // View user: read allowed, own saved filters allowed, mutations/exports/users forbidden
-    const viewRead = await app.inject({
+  it('enforces operator vs admin vs env-admin RBAC and per-user owner_key', async () => {
+    // Operator: read, own saved filters, retries/replay, and editing unlocked sources allowed
+    const opRead = await app.inject({
       method: 'GET',
       url: '/api/events',
       headers: { cookie: 'hd_session=u.viewer_tok' },
     });
-    expect(viewRead.statusCode).toBe(200);
-    expect(viewRead.json().owner).toBe('user:usr_view');
+    expect(opRead.statusCode).toBe(200);
+    expect(opRead.json().owner).toBe('user:usr_op');
 
-    const viewFilter = await app.inject({
+    const opFilter = await app.inject({
       method: 'POST',
       url: '/api/settings/saved-filters',
       headers: { cookie: 'hd_session=u.viewer_tok' },
       payload: {},
     });
-    expect(viewFilter.statusCode).toBe(200);
-    expect(viewFilter.json().owner).toBe('user:usr_view');
+    expect(opFilter.statusCode).toBe(200);
+    expect(opFilter.json().owner).toBe('user:usr_op');
+
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/events/bulk/retry',
+          headers: { cookie: 'hd_session=u.viewer_tok' },
+          payload: {},
+        })
+      ).statusCode,
+    ).toBe(200);
+
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/events/evt_1/replay',
+          headers: { cookie: 'hd_session=u.viewer_tok' },
+          payload: {},
+        })
+      ).statusCode,
+    ).toBe(200);
 
     expect(
       (
         await app.inject({
           method: 'POST',
           url: '/api/sources',
+          headers: { cookie: 'hd_session=u.viewer_tok' },
+          payload: {},
+        })
+      ).statusCode,
+    ).toBe(200);
+
+    // Operator CANNOT lock/unlock, export secrets, edit settings/limits, or manage users
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/sources/src_1/lock',
+          headers: { cookie: 'hd_session=u.viewer_tok' },
+          payload: {},
+        })
+      ).statusCode,
+    ).toBe(403);
+
+    expect(
+      (
+        await app.inject({
+          method: 'PUT',
+          url: '/api/settings/limits',
           headers: { cookie: 'hd_session=u.viewer_tok' },
           payload: {},
         })
@@ -179,12 +228,12 @@ describe('local users, bcrypt passwords, env-admin tokens, and RBAC', () => {
       ).statusCode,
     ).toBe(403);
 
-    // DB Admin: mutations/exports allowed, user management STILL forbidden
+    // DB Admin: lock/unlock/mutations/exports allowed, user management STILL forbidden
     expect(
       (
         await app.inject({
           method: 'POST',
-          url: '/api/sources',
+          url: '/api/sources/src_1/lock',
           headers: { cookie: 'hd_session=u.admin_tok' },
           payload: {},
         })

@@ -4,7 +4,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
 import { getLiveRuntimeLimits } from './runtime-limits.js';
 
-export type UserRole = 'view' | 'admin';
+export type UserRole = 'operator' | 'admin';
 
 export interface AuthConfig {
   username: string;
@@ -278,7 +278,7 @@ async function resolveSessionCookieUser(
       id: row.id,
       username: row.username,
       display_name: row.display_name,
-      role: row.role === 'admin' ? 'admin' : 'view',
+      role: row.role === 'admin' ? 'admin' : 'operator',
       is_env_admin: false,
       must_change_password: Number(row.must_change_password) === 1,
       owner_key: `user:${row.id}`,
@@ -324,7 +324,7 @@ export async function authenticateCredentials(
     id: row.id,
     username: row.username,
     display_name: row.display_name,
-    role: row.role === 'admin' ? 'admin' : 'view',
+    role: row.role === 'admin' ? 'admin' : 'operator',
     is_env_admin: false,
     must_change_password: Number(row.must_change_password) === 1,
     owner_key: `user:${row.id}`,
@@ -418,17 +418,20 @@ function checkAuthorization(
     return { ok: true };
   }
 
-  // Per-user saved filters are available to both view and admin roles
+  // Per-user saved filters are available to both operator and admin roles
   if (path === '/api/settings/saved-filters' || path.startsWith('/api/settings/saved-filters/')) {
     return { ok: true };
   }
 
-  // Secrets-bearing exports require admin role even though they are GET
+  // Secrets-bearing exports/imports & lock/unlock require admin role
   if (
     path === '/api/sources/export' ||
+    path === '/api/sources/import' ||
     path === '/api/endpoints/export' ||
+    path === '/api/endpoints/import' ||
     path === '/api/backup/export' ||
-    path === '/metrics'
+    path === '/metrics' ||
+    /^\/api\/(sources|endpoints)\/[^/]+\/(lock|unlock)$/.test(path)
   ) {
     if (user.role !== 'admin') {
       return { ok: false, error: 'Admin role required.' };
@@ -436,8 +439,24 @@ function checkAuthorization(
     return { ok: true };
   }
 
-  // Read-only routes are allowed for both view and admin
+  // Read-only routes are allowed for both operator and admin
   if (method === 'GET' || method === 'HEAD') {
+    return { ok: true };
+  }
+
+  // Operators may retry/replay/cancel events and create/edit/delete unlocked sources & endpoints
+  const operatorAllowedWrite =
+    (method === 'POST' && /^\/api\/events\/[^/]+\/replay$/.test(path)) ||
+    (method === 'POST' && (path === '/api/events/bulk/retry' || path === '/api/events/bulk/cancel')) ||
+    (method === 'POST' && path === '/api/endpoints/transform/preview') ||
+    (method === 'POST' && /^\/api\/endpoints\/[^/]+\/test$/.test(path)) ||
+    ((method === 'POST' || method === 'PUT' || method === 'DELETE') &&
+      (path === '/api/sources' ||
+        /^\/api\/sources\/[^/]+$/.test(path) ||
+        path === '/api/endpoints' ||
+        /^\/api\/endpoints\/[^/]+$/.test(path)));
+
+  if (operatorAllowedWrite) {
     return { ok: true };
   }
 
@@ -450,7 +469,7 @@ function checkAuthorization(
 
 /**
  * Create a Fastify onRequest hook that enforces session cookie / Basic Auth
- * and centralized default-deny RBAC (`view` vs `admin` vs `env_admin`).
+ * and centralized default-deny RBAC (`operator` vs `admin` vs `env_admin`).
  */
 export function createAuthHook(envAuth: AuthConfig | null, db?: Pool) {
   return async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {

@@ -6,7 +6,7 @@ export interface AuthUserInfo {
   id: string;
   username: string;
   display_name: string | null;
-  role: 'view' | 'admin';
+  role: 'operator' | 'admin';
   is_env_admin: boolean;
   must_change_password: boolean;
 }

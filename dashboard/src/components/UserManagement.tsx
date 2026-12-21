@@ -7,7 +7,7 @@ interface LocalUser {
   id: string;
   username: string;
   display_name: string | null;
-  role: 'view' | 'admin';
+  role: 'operator' | 'admin';
   active: boolean;
   must_change_password: boolean;
   last_login_at: string | null;
@@ -24,7 +24,7 @@ export function UserManagement() {
   const [editing, setEditing] = useState<LocalUser | null>(null);
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [role, setRole] = useState<'view' | 'admin'>('view');
+  const [role, setRole] = useState<'operator' | 'admin'>('operator');
   const [password, setPassword] = useState('');
   const [mustChange, setMustChange] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -54,7 +54,7 @@ export function UserManagement() {
     setEditing(null);
     setUsername('');
     setDisplayName('');
-    setRole('view');
+    setRole('operator');
     setPassword('');
     setMustChange(true);
     setDrawerOpen(true);
@@ -180,7 +180,7 @@ export function UserManagement() {
             <div className="empty-state">Loading users...</div>
           ) : users.length === 0 ? (
             <div className="empty-state">
-              No local database users created yet. Click <strong>+ New User</strong> to add a <code className="mono">view</code> or <code className="mono">admin</code> user.
+              No local database users created yet. Click <strong>+ New User</strong> to add an <code className="mono">operator</code> or <code className="mono">admin</code> user.
             </div>
           ) : (
             <table className="data-table">
@@ -273,7 +273,7 @@ export function UserManagement() {
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         title={editing ? `Edit "${editing.username}"` : 'New Local User'}
-        subtitle={editing ? 'Update role or display name' : 'Create a PostgreSQL-backed account with view or admin access'}
+        subtitle={editing ? 'Update role or display name' : 'Create a PostgreSQL-backed account with operator or admin access'}
         width="460px"
       >
         <form onSubmit={handleSave} style={{ padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
@@ -313,11 +313,11 @@ export function UserManagement() {
               id="usr-role"
               className="input"
               value={role}
-              onChange={(e) => setRole(e.target.value as 'view' | 'admin')}
+              onChange={(e) => setRole(e.target.value as 'operator' | 'admin')}
               disabled={submitting}
             >
-              <option value="view">view — read-only + own saved filters</option>
-              <option value="admin">admin — full access (cannot create/manage users)</option>
+              <option value="operator">operator — retries, replay, edit unlocked sources &amp; endpoints</option>
+              <option value="admin">admin — full access + lock/unlock (cannot manage users)</option>
             </select>
           </div>
 

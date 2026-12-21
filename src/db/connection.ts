@@ -142,6 +142,28 @@ async function runMigrations(
   `);
   // v6: per-endpoint queue drain policy (fifo | lifo | random)
   await pgPool.query("ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS drain_policy TEXT NOT NULL DEFAULT 'fifo'");
+  // v9: artifact locking on sources & endpoints + rename 'view' role to 'operator'
+  await pgPool.query(`
+    ALTER TABLE sources ADD COLUMN IF NOT EXISTS locked SMALLINT NOT NULL DEFAULT 0;
+    ALTER TABLE sources ADD COLUMN IF NOT EXISTS unlocked_until TIMESTAMPTZ;
+    ALTER TABLE sources ADD COLUMN IF NOT EXISTS locked_by TEXT;
+    ALTER TABLE sources ADD COLUMN IF NOT EXISTS locked_at TIMESTAMPTZ;
+
+    ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS locked SMALLINT NOT NULL DEFAULT 0;
+    ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS unlocked_until TIMESTAMPTZ;
+    ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS locked_by TEXT;
+    ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS locked_at TIMESTAMPTZ;
+
+    ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+    UPDATE users SET role = 'operator' WHERE role = 'view';
+    ALTER TABLE users ALTER COLUMN role SET DEFAULT 'operator';
+    ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('operator', 'admin'));
+
+    ALTER TABLE oidc_providers DROP CONSTRAINT IF EXISTS oidc_providers_default_role_check;
+    UPDATE oidc_providers SET default_role = 'operator' WHERE default_role = 'view';
+    ALTER TABLE oidc_providers ALTER COLUMN default_role SET DEFAULT 'operator';
+    ALTER TABLE oidc_providers ADD CONSTRAINT oidc_providers_default_role_check CHECK (default_role IN ('operator', 'admin'));
+  `);
 }
 
 /**

@@ -13,7 +13,7 @@ describe('OIDC helpers (Zitadel, Keycloak, Authentik, generic OIDC)', () => {
     expect(
       resolveRoleFromClaims(
         { 'urn:zitadel:iam:org:project:roles': { 'hookdash-admin': { '12345': 'example.org' } } },
-        'view',
+        'operator',
         'urn:zitadel:iam:org:project:roles',
         'hookdash-admin',
       ),
@@ -23,7 +23,7 @@ describe('OIDC helpers (Zitadel, Keycloak, Authentik, generic OIDC)', () => {
     expect(
       resolveRoleFromClaims(
         { groups: ['developers', 'hookdash-admins'] },
-        'view',
+        'operator',
         'groups',
         'hookdash-admins',
       ),
@@ -33,7 +33,7 @@ describe('OIDC helpers (Zitadel, Keycloak, Authentik, generic OIDC)', () => {
     expect(
       resolveRoleFromClaims(
         { realm_access: { roles: ['offline_access', 'hookdash-admin'] } },
-        'view',
+        'operator',
         'realm_access.roles',
         'hookdash-admin',
       ),
@@ -43,11 +43,11 @@ describe('OIDC helpers (Zitadel, Keycloak, Authentik, generic OIDC)', () => {
     expect(
       resolveRoleFromClaims(
         { groups: ['readers'] },
-        'view',
+        'operator',
         'groups',
         'hookdash-admins',
       ),
-    ).toBe('view');
+    ).toBe('operator');
   });
 
   it('signs, verifies, rejects tampered, and rejects expired OIDC transaction cookies', () => {

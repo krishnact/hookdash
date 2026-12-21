@@ -14,13 +14,13 @@ const createUserSchema = z.object({
   username: z.string().min(3).max(40),
   display_name: z.string().trim().max(80).optional().nullable(),
   password: z.string().min(8).max(128),
-  role: z.enum(['view', 'admin']).default('view'),
+  role: z.enum(['operator', 'admin']).default('operator'),
   must_change_password: z.boolean().optional(),
 });
 
 const updateUserSchema = z.object({
   display_name: z.string().trim().max(80).optional().nullable(),
-  role: z.enum(['view', 'admin']).optional(),
+  role: z.enum(['operator', 'admin']).optional(),
   active: z.boolean().optional(),
   must_change_password: z.boolean().optional(),
 });
@@ -35,7 +35,7 @@ function serializeUser(row: any) {
     id: row.id,
     username: row.username,
     display_name: row.display_name ?? null,
-    role: row.role === 'admin' ? 'admin' : 'view',
+    role: row.role === 'admin' ? 'admin' : 'operator',
     active: Number(row.active) === 1,
     must_change_password: Number(row.must_change_password) === 1,
     last_login_at: row.last_login_at instanceof Date ? row.last_login_at.toISOString() : row.last_login_at ?? null,

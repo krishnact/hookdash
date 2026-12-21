@@ -7,8 +7,10 @@ import {
   CheckIcon,
   CopyIcon,
   EditIcon,
+  LockIcon,
   ShieldCheckIcon,
   TrashIcon,
+  UnlockIcon,
   XIcon,
 } from './Icons.tsx';
 
@@ -20,6 +22,12 @@ export interface SourceItem {
   rate_limit_count: number | null;
   rate_limit_window_sec: number | null;
   active: number;
+  locked?: boolean;
+  is_locked?: boolean;
+  temporarily_unlocked?: boolean;
+  unlocked_until?: string | null;
+  locked_by?: string | null;
+  locked_at?: string | null;
   created_at: string;
   endpoint_count: number;
   event_count: number;
@@ -29,6 +37,7 @@ export interface SourceItem {
 
 interface SourceListProps {
   onSourcesChange: () => void;
+  isAdmin?: boolean;
 }
 
 const PROVIDERS = [
@@ -71,7 +80,7 @@ function generateSecret(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export function SourceList({ onSourcesChange }: SourceListProps) {
+export function SourceList({ onSourcesChange, isAdmin = true }: SourceListProps) {
   const [sources, setSources] = useState<SourceItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -290,6 +299,13 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
   };
 
   const handleToggleActive = async (source: SourceItem) => {
+    if (source.is_locked) {
+      setFeedback({
+        type: 'error',
+        message: `Source "${source.name}" is locked. An admin must temporarily unlock it first.`,
+      });
+      return;
+    }
     const nextActive = source.active !== 1;
     try {
       setFeedback(null);
@@ -304,6 +320,38 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
       });
     } catch (err: any) {
       setFeedback({ type: 'error', message: `Failed to update status: ${err.message}` });
+    }
+  };
+
+  const handleLock = async (source: SourceItem) => {
+    try {
+      setFeedback(null);
+      await api.lockSource(source.id);
+      await fetchSources();
+      onSourcesChange();
+      setFeedback({ type: 'success', message: `Locked source "${source.name}". Nobody can modify or delete it until unlocked.` });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err.message || 'Failed to lock source.' });
+    }
+  };
+
+  const handleTempUnlock = async (source: SourceItem) => {
+    const raw = window.prompt(`Temporarily unlock "${source.name}" for how many hours? (0.25 – 168)`, '4');
+    if (raw === null) return;
+    const hours = Number(raw);
+    if (!Number.isFinite(hours) || hours < 0.25 || hours > 168) {
+      setFeedback({ type: 'error', message: 'Enter a number of hours between 0.25 and 168.' });
+      return;
+    }
+    try {
+      setFeedback(null);
+      const updated = await api.unlockSource(source.id, { duration_hours: hours });
+      await fetchSources();
+      onSourcesChange();
+      const untilStr = updated.unlocked_until ? new Date(updated.unlocked_until).toLocaleString() : `${hours}h`;
+      setFeedback({ type: 'success', message: `Temporarily unlocked "${source.name}" until ${untilStr}.` });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err.message || 'Failed to unlock source.' });
     }
   };
 
@@ -493,7 +541,27 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
                         style={src.active === 1 ? undefined : { opacity: 0.65 }}
                       >
                         <td>
-                          <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{src.name}</div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                            <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{src.name}</span>
+                            {src.is_locked && (
+                              <span
+                                className="badge badge-pending"
+                                style={{ fontSize: '10px', padding: '0 6px', gap: '3px' }}
+                                title={src.locked_by ? `Locked by ${src.locked_by}` : 'Locked — nobody can edit or delete'}
+                              >
+                                <LockIcon size={9} /> Locked
+                              </span>
+                            )}
+                            {src.temporarily_unlocked && src.unlocked_until && (
+                              <span
+                                className="badge badge-accent"
+                                style={{ fontSize: '10px', padding: '0 6px', gap: '3px' }}
+                                title={`Auto-relocks at ${new Date(src.unlocked_until).toLocaleString()}`}
+                              >
+                                <UnlockIcon size={9} /> Unlocked until {new Date(src.unlocked_until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                              </span>
+                            )}
+                          </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '3px' }}>
                             <code className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
                               {src.webhook_path}
@@ -548,8 +616,15 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
                           <button
                             type="button"
                             onClick={() => handleToggleActive(src)}
+                            disabled={Boolean(src.is_locked)}
                             className={`toggle-pill ${src.active ? 'toggle-pill-active' : ''}`}
-                            title={src.active ? 'Click to disable source' : 'Click to enable source'}
+                            title={
+                              src.is_locked
+                                ? 'Locked — an admin must temporarily unlock this source first'
+                                : src.active
+                                  ? 'Click to disable source'
+                                  : 'Click to enable source'
+                            }
                             aria-label={src.active ? `Disable source ${src.name}` : `Enable source ${src.name}`}
                           >
                             <span className="badge-dot" style={{ background: src.active ? 'var(--success-color)' : '#71717a' }} />
@@ -558,11 +633,33 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
                         </td>
                         <td>
                           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '4px' }}>
+                            {isAdmin && (
+                              src.is_locked ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-xs"
+                                  onClick={() => handleTempUnlock(src)}
+                                  title="Temporarily unlock (default 4h)"
+                                >
+                                  <UnlockIcon size={11} /> Unlock
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-xs"
+                                  onClick={() => handleLock(src)}
+                                  title="Lock source to prevent accidental changes"
+                                >
+                                  <LockIcon size={12} />
+                                </button>
+                              )
+                            )}
                             <button
                               type="button"
                               className="btn btn-ghost btn-xs"
                               onClick={() => startEdit(src)}
-                              title="Edit source"
+                              disabled={Boolean(src.is_locked)}
+                              title={src.is_locked ? 'Locked — unlock first to edit' : 'Edit source'}
                             >
                               <EditIcon size={12} />
                             </button>
@@ -571,7 +668,8 @@ export function SourceList({ onSourcesChange }: SourceListProps) {
                               className="btn btn-ghost btn-xs"
                               style={{ color: '#f87171' }}
                               onClick={() => handleDelete(src)}
-                              title="Delete source"
+                              disabled={Boolean(src.is_locked)}
+                              title={src.is_locked ? 'Locked — unlock first to delete' : 'Delete source'}
                             >
                               <TrashIcon size={12} />
                             </button>

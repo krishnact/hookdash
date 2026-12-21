@@ -113,6 +113,9 @@ export const api = {
     },
   ) => request(`/api/sources/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteSource: (id: string) => request(`/api/sources/${id}`, { method: 'DELETE' }),
+  lockSource: (id: string) => request(`/api/sources/${id}/lock`, { method: 'POST' }),
+  unlockSource: (id: string, data: { duration_hours?: number; permanent?: boolean } = { duration_hours: 4 }) =>
+    request(`/api/sources/${id}/unlock`, { method: 'POST', body: JSON.stringify(data) }),
   exportSources: (includeSecrets = false) =>
     request(`/api/sources/export${includeSecrets ? '?include_secrets=true' : ''}`),
   importSources: (data: unknown) =>
@@ -144,6 +147,9 @@ export const api = {
   createEndpoint: (data: any) => request('/api/endpoints', { method: 'POST', body: JSON.stringify(data) }),
   updateEndpoint: (id: string, data: any) => request(`/api/endpoints/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteEndpoint: (id: string) => request(`/api/endpoints/${id}`, { method: 'DELETE' }),
+  lockEndpoint: (id: string) => request(`/api/endpoints/${id}/lock`, { method: 'POST' }),
+  unlockEndpoint: (id: string, data: { duration_hours?: number; permanent?: boolean } = { duration_hours: 4 }) =>
+    request(`/api/endpoints/${id}/unlock`, { method: 'POST', body: JSON.stringify(data) }),
   exportEndpoints: () => request('/api/endpoints/export'),
   importEndpoints: (data: unknown) =>
     request('/api/endpoints/import', { method: 'POST', body: JSON.stringify(data) }),
@@ -272,14 +278,14 @@ export const api = {
     username: string;
     display_name?: string | null;
     password: string;
-    role: 'view' | 'admin';
+    role: 'operator' | 'admin';
     must_change_password?: boolean;
   }) => request('/api/users', { method: 'POST', body: JSON.stringify(data) }),
   updateUser: (
     id: string,
     data: {
       display_name?: string | null;
-      role?: 'view' | 'admin';
+      role?: 'operator' | 'admin';
       active?: boolean;
       must_change_password?: boolean;
     },

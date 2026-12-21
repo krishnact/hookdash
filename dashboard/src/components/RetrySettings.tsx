@@ -640,7 +640,7 @@ export function RetrySettings({
 
       {/* TAB 3: Live Runtime Limits */}
       {activeTab === 'limits' && (
-        <RuntimeLimitsSettings readOnly={currentUser?.role === 'view'} />
+        <RuntimeLimitsSettings readOnly={currentUser?.role !== 'admin' && Boolean(authEnabled)} />
       )}
 
       {/* TAB 4: Data Retention */}

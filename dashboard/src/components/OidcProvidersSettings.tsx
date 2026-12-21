@@ -13,7 +13,7 @@ interface OidcProvider {
   client_id: string;
   has_client_secret: boolean;
   scopes: string;
-  default_role: 'view' | 'admin';
+  default_role: 'operator' | 'admin';
   admin_claim: string | null;
   admin_claim_value: string | null;
   auto_create_users: boolean;
@@ -151,7 +151,7 @@ export function OidcProvidersSettings() {
   const [clientSecret, setClientSecret] = useState('');
   const [clearSecret, setClearSecret] = useState(false);
   const [scopes, setScopes] = useState('openid profile email urn:zitadel:iam:org:project:roles');
-  const [defaultRole, setDefaultRole] = useState<'view' | 'admin'>('view');
+  const [defaultRole, setDefaultRole] = useState<'operator' | 'admin'>('operator');
   const [adminClaim, setAdminClaim] = useState('urn:zitadel:iam:org:project:roles');
   const [adminClaimValue, setAdminClaimValue] = useState('');
   const [autoCreateUsers, setAutoCreateUsers] = useState(true);
@@ -194,7 +194,7 @@ export function OidcProvidersSettings() {
     setClientId('');
     setClientSecret('');
     setClearSecret(false);
-    setDefaultRole('view');
+    setDefaultRole('operator');
     setAdminClaimValue('');
     setAutoCreateUsers(true);
     setEnabled(true);
@@ -549,10 +549,10 @@ export function OidcProvidersSettings() {
                 id="oidc-default-role"
                 className="input"
                 value={defaultRole}
-                onChange={(e) => setDefaultRole(e.target.value as 'view' | 'admin')}
+                onChange={(e) => setDefaultRole(e.target.value as 'operator' | 'admin')}
                 disabled={submitting}
               >
-                <option value="view">view (recommended)</option>
+                <option value="operator">operator (recommended)</option>
                 <option value="admin">admin</option>
               </select>
             </div>

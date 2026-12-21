@@ -9,14 +9,17 @@ import {
   CheckIcon,
   CopyIcon,
   EditIcon,
+  LockIcon,
   SendIcon,
   TrashIcon,
+  UnlockIcon,
   XIcon,
 } from './Icons.tsx';
 
 interface EndpointListProps {
   sources: any[];
   onNavigateToSources?: () => void;
+  isAdmin?: boolean;
 }
 
 interface RateLimiterStatus {
@@ -26,7 +29,7 @@ interface RateLimiterStatus {
   key_prefix: string;
 }
 
-export function EndpointList({ sources, onNavigateToSources }: EndpointListProps) {
+export function EndpointList({ sources, onNavigateToSources, isAdmin = true }: EndpointListProps) {
   const [endpoints, setEndpoints] = useState<any[]>([]);
   const [rateLimiterStatus, setRateLimiterStatus] = useState<RateLimiterStatus | null>(null);
   const [defaultTimeout, setDefaultTimeout] = useState(30000);
@@ -321,6 +324,13 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
   };
 
   const handleToggleActive = async (ep: any) => {
+    if (ep.is_locked) {
+      setFeedback({
+        type: 'error',
+        message: 'This endpoint is locked. An admin must temporarily unlock it first.',
+      });
+      return;
+    }
     const nextActive = !ep.active;
     try {
       setFeedback(null);
@@ -334,6 +344,36 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
       });
     } catch (err: any) {
       setFeedback({ type: 'error', message: `Failed to toggle status: ${err.message}` });
+    }
+  };
+
+  const handleLockEndpoint = async (ep: any) => {
+    try {
+      setFeedback(null);
+      await api.lockEndpoint(ep.id);
+      await fetchEndpoints();
+      setFeedback({ type: 'success', message: `Locked endpoint "${ep.url}". Nobody can modify or delete it until unlocked.` });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err.message || 'Failed to lock endpoint.' });
+    }
+  };
+
+  const handleTempUnlockEndpoint = async (ep: any) => {
+    const raw = window.prompt(`Temporarily unlock "${ep.url}" for how many hours? (0.25 – 168)`, '4');
+    if (raw === null) return;
+    const hours = Number(raw);
+    if (!Number.isFinite(hours) || hours < 0.25 || hours > 168) {
+      setFeedback({ type: 'error', message: 'Enter a number of hours between 0.25 and 168.' });
+      return;
+    }
+    try {
+      setFeedback(null);
+      const updated = await api.unlockEndpoint(ep.id, { duration_hours: hours });
+      await fetchEndpoints();
+      const untilStr = updated.unlocked_until ? new Date(updated.unlocked_until).toLocaleString() : `${hours}h`;
+      setFeedback({ type: 'success', message: `Temporarily unlocked "${ep.url}" until ${untilStr}.` });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err.message || 'Failed to unlock endpoint.' });
     }
   };
 
@@ -534,6 +574,24 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
                                 Batch {ep.batch_size}/{ep.batch_window_ms >= 1000 ? `${ep.batch_window_ms / 1000}s` : `${ep.batch_window_ms}ms`}
                               </span>
                             )}
+                            {ep.is_locked && (
+                              <span
+                                className="badge badge-pending"
+                                style={{ fontSize: '10px', padding: '0px 6px', gap: '3px' }}
+                                title={ep.locked_by ? `Locked by ${ep.locked_by}` : 'Locked — nobody can edit or delete'}
+                              >
+                                <LockIcon size={9} /> Locked
+                              </span>
+                            )}
+                            {ep.temporarily_unlocked && ep.unlocked_until && (
+                              <span
+                                className="badge badge-accent"
+                                style={{ fontSize: '10px', padding: '0px 6px', gap: '3px' }}
+                                title={`Auto-relocks at ${new Date(ep.unlocked_until).toLocaleString()}`}
+                              >
+                                <UnlockIcon size={9} /> Unlocked until {new Date(ep.unlocked_until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                              </span>
+                            )}
                           </div>
                           {ep.event_filter && ep.event_filter.length > 0 && (
                             <div style={{ marginTop: '4px', display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
@@ -580,8 +638,15 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
                           <button
                             type="button"
                             onClick={() => handleToggleActive(ep)}
+                            disabled={Boolean(ep.is_locked)}
                             className={`toggle-pill ${ep.active ? 'toggle-pill-active' : ''}`}
-                            title={ep.active ? 'Click to disable endpoint' : 'Click to enable endpoint'}
+                            title={
+                              ep.is_locked
+                                ? 'Locked — an admin must temporarily unlock this endpoint first'
+                                : ep.active
+                                  ? 'Click to disable endpoint'
+                                  : 'Click to enable endpoint'
+                            }
                             aria-label={ep.active ? `Disable endpoint ${ep.url}` : `Enable endpoint ${ep.url}`}
                           >
                             <span className="badge-dot" style={{ background: ep.active ? 'var(--success-color)' : '#71717a' }} />
@@ -590,11 +655,33 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
                         </td>
                         <td>
                           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '4px' }}>
+                            {isAdmin && (
+                              ep.is_locked ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-xs"
+                                  onClick={() => handleTempUnlockEndpoint(ep)}
+                                  title="Temporarily unlock (default 4h)"
+                                >
+                                  <UnlockIcon size={11} /> Unlock
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-xs"
+                                  onClick={() => handleLockEndpoint(ep)}
+                                  title="Lock endpoint to prevent accidental changes"
+                                >
+                                  <LockIcon size={12} />
+                                </button>
+                              )
+                            )}
                             <button
                               type="button"
                               className="btn btn-ghost btn-xs"
                               onClick={() => startEdit(ep)}
-                              title="Edit endpoint"
+                              disabled={Boolean(ep.is_locked)}
+                              title={ep.is_locked ? 'Locked — unlock first to edit' : 'Edit endpoint'}
                             >
                               <EditIcon size={12} />
                             </button>
@@ -612,7 +699,8 @@ export function EndpointList({ sources, onNavigateToSources }: EndpointListProps
                               className="btn btn-ghost btn-xs"
                               style={{ color: '#f87171' }}
                               onClick={() => handleDelete(ep.id)}
-                              title="Delete endpoint"
+                              disabled={Boolean(ep.is_locked)}
+                              title={ep.is_locked ? 'Locked — unlock first to delete' : 'Delete endpoint'}
                             >
                               <TrashIcon size={12} />
                             </button>

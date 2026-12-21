@@ -430,14 +430,23 @@ export default function App() {
         </>
       )}
 
-      {!selectedEventId && currentPage === 'sources' && <SourceList onSourcesChange={loadSharedData} />}
+      {!selectedEventId && currentPage === 'sources' && (
+        <SourceList
+          onSourcesChange={loadSharedData}
+          isAdmin={!authEnabled || currentUser?.role === 'admin'}
+        />
+      )}
 
       {!selectedEventId && currentPage === 'tokens' && (
         <AuthTokens sources={sources} onChanged={loadSharedData} />
       )}
 
       {!selectedEventId && currentPage === 'endpoints' && (
-        <EndpointList sources={sources} onNavigateToSources={() => handleNavigate('sources')} />
+        <EndpointList
+          sources={sources}
+          onNavigateToSources={() => handleNavigate('sources')}
+          isAdmin={!authEnabled || currentUser?.role === 'admin'}
+        />
       )}
 
       {!selectedEventId && currentPage === 'playground' && (

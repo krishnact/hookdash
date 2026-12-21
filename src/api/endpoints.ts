@@ -51,6 +51,12 @@ function parseBatchConfig(
 
 import { DRAIN_POLICIES } from '../config/schema.js';
 import type { DrainPolicy } from '../types/index.js';
+import {
+  isArtifactLocked,
+  LOCKED_HTTP_STATUS,
+  parseUnlockRequest,
+  serializeLockFields,
+} from '../artifact-lock.js';
 
 function parseDrainPolicy(
   raw: unknown,
@@ -86,6 +92,7 @@ function serializeEndpoint(ep: any) {
     batch_size: ep.batch_size ?? null,
     batch_window_ms: ep.batch_window_ms ?? null,
     transform_script: ep.transform_script ?? null,
+    ...serializeLockFields(ep),
     created_at: ep.created_at instanceof Date ? ep.created_at.toISOString() : ep.created_at,
     circuit_last_failure_at:
       ep.circuit_last_failure_at instanceof Date
@@ -219,12 +226,22 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         resolvedSourceId = String(item.source_id);
       }
 
-      const existing = await db.query<{ id: string }>(
+      const existing = await db.query<{
+        id: string;
+        locked: number;
+        unlocked_until: Date | string | null;
+      }>(
         resolvedSourceId
-          ? 'SELECT id FROM endpoints WHERE url = $1 AND source_id = $2'
-          : 'SELECT id FROM endpoints WHERE url = $1 AND source_id IS NULL',
+          ? 'SELECT id, locked, unlocked_until FROM endpoints WHERE url = $1 AND source_id = $2'
+          : 'SELECT id, locked, unlocked_until FROM endpoints WHERE url = $1 AND source_id IS NULL',
         resolvedSourceId ? [item.url.trim(), resolvedSourceId] : [item.url.trim()],
       );
+
+      if (existing.rows[0] && isArtifactLocked(existing.rows[0])) {
+        skipped++;
+        errors.push(`Item #${i + 1}: endpoint "${item.url.trim()}" is locked; temporarily unlock it first.`);
+        continue;
+      }
 
       const eventFilter = item.event_filter ? JSON.stringify(item.event_filter) : null;
       const customHeaders = item.headers ? JSON.stringify(item.headers) : null;
@@ -410,6 +427,11 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     if (!existing) {
       return reply.status(404).send({ error: 'Endpoint not found' });
     }
+    if (isArtifactLocked(existing)) {
+      return reply.status(LOCKED_HTTP_STATUS).send({
+        error: `Endpoint "${existing.url}" is locked. An admin must temporarily unlock it before making changes.`,
+      });
+    }
 
     let nextRateLimitCount: number | null = existing.rate_limit_count ?? null;
     let nextRateLimitWindow: number | null = existing.rate_limit_window_sec ?? null;
@@ -490,11 +512,76 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
   // DELETE /api/endpoints/:id
   fastify.delete('/:id', async (request, reply) => {
     const { id } = request.params as { id: string };
-    const result = await db.query('DELETE FROM endpoints WHERE id = $1', [id]);
-    if ((result.rowCount ?? 0) === 0) {
+    const existingRes = await db.query(
+      'SELECT id, url, locked, unlocked_until FROM endpoints WHERE id = $1',
+      [id],
+    );
+    const existing = existingRes.rows[0];
+    if (!existing) {
       return reply.status(404).send({ error: 'Endpoint not found' });
     }
+    if (isArtifactLocked(existing)) {
+      return reply.status(LOCKED_HTTP_STATUS).send({
+        error: `Endpoint "${existing.url}" is locked. An admin must temporarily unlock it before deleting.`,
+      });
+    }
+    await db.query('DELETE FROM endpoints WHERE id = $1', [id]);
     return { success: true };
+  });
+
+  // POST /api/endpoints/:id/lock (admin only)
+  fastify.post('/:id/lock', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const actor = request.authUser?.username ?? 'admin';
+    const res = await db.query(
+      `UPDATE endpoints
+       SET locked = 1, unlocked_until = NULL, locked_by = $1, locked_at = NOW()
+       WHERE id = $2
+       RETURNING id`,
+      [actor, id],
+    );
+    if ((res.rowCount ?? 0) === 0) {
+      return reply.status(404).send({ error: 'Endpoint not found' });
+    }
+    const updated = await db.query(
+      `SELECT e.*, s.name AS source_name, s.provider AS source_provider
+       FROM endpoints e LEFT JOIN sources s ON e.source_id = s.id WHERE e.id = $1`,
+      [id],
+    );
+    return serializeEndpoint(updated.rows[0]);
+  });
+
+  // POST /api/endpoints/:id/unlock (admin only — defaults to 4-hour temporary unlock)
+  fastify.post('/:id/unlock', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const parsed = parseUnlockRequest(request.body);
+    if (!parsed.ok) {
+      return reply.status(400).send({ error: parsed.error });
+    }
+    const res = parsed.permanent
+      ? await db.query(
+          `UPDATE endpoints
+           SET locked = 0, unlocked_until = NULL, locked_by = NULL, locked_at = NULL
+           WHERE id = $1
+           RETURNING id`,
+          [id],
+        )
+      : await db.query(
+          `UPDATE endpoints
+           SET locked = 1, unlocked_until = $1::timestamptz
+           WHERE id = $2
+           RETURNING id`,
+          [parsed.unlockedUntil, id],
+        );
+    if ((res.rowCount ?? 0) === 0) {
+      return reply.status(404).send({ error: 'Endpoint not found' });
+    }
+    const updated = await db.query(
+      `SELECT e.*, s.name AS source_name, s.provider AS source_provider
+       FROM endpoints e LEFT JOIN sources s ON e.source_id = s.id WHERE e.id = $1`,
+      [id],
+    );
+    return serializeEndpoint(updated.rows[0]);
   });
 
   // POST /api/endpoints/:id/test

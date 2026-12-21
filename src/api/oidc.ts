@@ -31,7 +31,7 @@ const createProviderSchema = z.object({
   client_id: z.string().trim().min(1, 'Client ID is required').max(200),
   client_secret: z.string().max(500).optional().nullable(),
   scopes: z.string().trim().min(1).max(200).default('openid profile email'),
-  default_role: z.enum(['view', 'admin']).default('view'),
+  default_role: z.enum(['operator', 'admin']).default('operator'),
   admin_claim: z.string().trim().max(200).optional().nullable(),
   admin_claim_value: z.string().trim().max(200).optional().nullable(),
   auto_create_users: z.boolean().default(true),

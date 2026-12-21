@@ -5,7 +5,7 @@
 hookdash supports **three layers of authentication** working together through `HttpOnly` session cookies (`hd_session`) and optional HTTP Basic Auth for CLI/API scripts:
 
 1. **Environment super-admin** (`HOOKDASH_USERNAME` / `HOOKDASH_PASSWORD` in `.env`) — **the only principal allowed to create/manage local users and SSO providers**.
-2. **Local PostgreSQL-backed users** — hashed with **`bcryptjs`** (cost `12`), two roles (`view` and `admin`), self-service password change, per-user saved filters, and CLI password reset script.
+2. **Local PostgreSQL-backed users** — hashed with **`bcryptjs`** (cost `12`), two roles (`operator` and `admin`), self-service password change, per-user saved filters, and CLI password reset script.
 3. **OpenID Connect (OIDC) SSO providers** — powered by the OpenID Certified™ **`openid-client` v6** library (Authorization Code + **PKCE `S256`**), supporting **Zitadel**, **Authentik**, **Keycloak**, **Google**, **Microsoft Entra ID**, **Okta**, **Auth0**, **GitLab**, and any generic OIDC provider.
 
 > **Default configuration note:** No local users and **no SSO providers are pre-configured by default**. Sign in using `HOOKDASH_USERNAME` / `HOOKDASH_PASSWORD` and add local users under **Settings → Users** or SSO providers under **Settings → SSO / OIDC**. Runtime limits in `.env` (`SPOOL_*`, `SHUTDOWN_*`, `ALLOW_WEBHOOK_LOOPS`, `HOOKDASH_METRICS_PUBLIC`) are **starting defaults only** and can be overridden live in **Settings → Limits**.
@@ -14,17 +14,21 @@ hookdash supports **three layers of authentication** working together through `H
 
 ## Roles & Permissions Matrix
 
-| Action | Env Admin (`HOOKDASH_USERNAME`) | DB User (`admin`) | DB User (`view`) |
+| Action | Env Admin (`HOOKDASH_USERNAME`) | DB User (`admin`) | DB User (`operator`) |
 | --- | :---: | :---: | :---: |
 | View Events, Analytics, Sources, Endpoints, Diagnostics, Settings | ✅ | ✅ | ✅ |
 | Manage own Saved Event Log Filters | ✅ | ✅ | ✅ |
 | Change own password | Via `.env` | Local users only | Local users only |
-| Create/edit/delete Sources, Endpoints, Tokens, Cron Jobs | ✅ | ✅ | ❌ (`403`) |
-| Bulk retry/cancel events, Playground, Drain/Resume, Spool cleanup | ✅ | ✅ | ❌ (`403`) |
-| Edit Settings (Retry, Worker, Limits, Retention) & Backup/Restore | ✅ | ✅ | ❌ (`403`) |
-| Secrets-bearing exports (`/sources/export`, `/endpoints/export`, `/backup/export`, `/metrics`) | ✅ | ✅ | ❌ (`403`) |
+| Replay events, Bulk Retry / Cancel, Test endpoint, Transform preview | ✅ | ✅ | ✅ |
+| Create/edit/delete **unlocked** Sources & Endpoints | ✅ | ✅ | ✅ |
+| Modify/delete a **locked** Source or Endpoint | ❌ (`423` until unlocked) | ❌ (`423` until unlocked) | ❌ (`423` until unlocked) |
+| **Lock** or **temporarily unlock** (e.g. 4h) Sources & Endpoints | ✅ | ✅ | ❌ (`403`) |
+| Auth Tokens, Cron Jobs, Settings, Limits, Retention, Backup/Restore, Drain, Spool cleanup | ✅ | ✅ | ❌ (`403`) |
+| Secrets-bearing exports/imports (`/sources/export`, `/endpoints/export`, `/backup/export`, `/metrics`) | ✅ | ✅ | ❌ (`403`) |
 | Create/edit/disable/delete **Local Users** (`/api/users*`) | **✅ (exclusive)** | ❌ (`403`) | ❌ (`403`) |
 | Create/edit/delete/test **SSO / OIDC Providers** (`/api/oidc-providers*`) | **✅ (exclusive)** | ❌ (`403`) | ❌ (`403`) |
+
+> **Artifact Locking:** Admins can lock any critical Source or Endpoint to prevent accidental edits or deletions. While locked, **no one — not even admins — can edit or delete it (`HTTP 423 Locked`)**. Admins can temporarily unlock it (default **4 hours**, range `0.25–168` hours), after which it automatically re-locks.
 
 > **Zero-config local dev:** If `HOOKDASH_USERNAME`/`HOOKDASH_PASSWORD` are unset **and** there are no DB users and no enabled OIDC providers, authentication stays disabled. As soon as any of the three is configured, login is enforced automatically.
 
@@ -74,7 +78,7 @@ hookdash includes a built-in **Zitadel** preset supporting both **Public PKCE** 
 | **Client ID** | `<your Zitadel Client ID>` |
 | **Client Secret** | *(leave blank for PKCE app, or paste secret for confidential `Basic` app)* |
 | **Scopes** | `openid profile email urn:zitadel:iam:org:project:roles` |
-| **Default Role** | `view` *(least-privilege default for anyone without the admin role)* |
+| **Default Role** | `operator` *(least-privilege default for anyone without the admin role)* |
 | **Admin Claim Name** | `urn:zitadel:iam:org:project:roles` |
 | **Admin Claim Value** | `hookdash-admin` |
 | **Auto-create local user accounts** | Checked *(provisions a linked `users` row automatically on first login)* |

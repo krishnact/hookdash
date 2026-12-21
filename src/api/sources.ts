@@ -2,6 +2,12 @@ import type { FastifyPluginAsync } from 'fastify';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { SUPPORTED_PROVIDERS, SOURCE_NAME_REGEX } from '../config/schema.js';
+import {
+  isArtifactLocked,
+  LOCKED_HTTP_STATUS,
+  parseUnlockRequest,
+  serializeLockFields,
+} from '../artifact-lock.js';
 
 const createSourceSchema = z.object({
   name: z
@@ -43,6 +49,10 @@ interface SourceRow {
   rate_limit_count: number | null;
   rate_limit_window_sec: number | null;
   active: number;
+  locked: number;
+  unlocked_until: Date | string | null;
+  locked_by: string | null;
+  locked_at: Date | string | null;
   created_at: Date | string;
   endpoint_count: string | number;
   event_count: string | number;
@@ -58,6 +68,10 @@ const SOURCE_SELECT_SQL = `
     s.rate_limit_count,
     s.rate_limit_window_sec,
     s.active,
+    s.locked,
+    s.unlocked_until,
+    s.locked_by,
+    s.locked_at,
     s.created_at,
     (SELECT COUNT(ep.id)::text FROM endpoints ep WHERE ep.source_id = s.id) AS endpoint_count,
     (SELECT COUNT(ev.id)::text FROM events ev WHERE ev.source_id = s.id) AS event_count,
@@ -74,6 +88,7 @@ function serializeSource(row: SourceRow) {
     rate_limit_count: row.rate_limit_count ?? null,
     rate_limit_window_sec: row.rate_limit_window_sec ?? null,
     active: Number(row.active),
+    ...serializeLockFields(row),
     created_at: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
     endpoint_count: Number(row.endpoint_count),
     event_count: Number(row.event_count),
@@ -154,11 +169,21 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
         continue;
       }
       const s = parsed.data;
-      const existing = await db.query<{ id: string; signing_secret: string | null }>(
-        'SELECT id, signing_secret FROM sources WHERE name = $1',
+      const existing = await db.query<{
+        id: string;
+        signing_secret: string | null;
+        locked: number;
+        unlocked_until: Date | string | null;
+      }>(
+        'SELECT id, signing_secret, locked, unlocked_until FROM sources WHERE name = $1',
         [s.name],
       );
       if (existing.rows[0]) {
+        if (isArtifactLocked(existing.rows[0])) {
+          skipped++;
+          errors.push(`Item #${i + 1}: source "${s.name}" is locked; temporarily unlock it first.`);
+          continue;
+        }
         const nextSecret =
           s.signing_secret !== undefined ? (s.signing_secret || null) : existing.rows[0].signing_secret;
         await db.query(
@@ -249,12 +274,17 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
     const { id } = request.params as { id: string };
 
     const existingRes = await db.query(
-      'SELECT id, name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active FROM sources WHERE id = $1',
+      'SELECT id, name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active, locked, unlocked_until FROM sources WHERE id = $1',
       [id],
     );
     const existing = existingRes.rows[0];
     if (!existing) {
       return reply.status(404).send({ error: 'Source not found' });
+    }
+    if (isArtifactLocked(existing)) {
+      return reply.status(LOCKED_HTTP_STATUS).send({
+        error: `Source "${existing.name}" is locked. An admin must temporarily unlock it before making changes.`,
+      });
     }
 
     const parsed = updateSourceSchema.safeParse(request.body);
@@ -309,10 +339,18 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.delete('/:id', async (request, reply) => {
     const { id } = request.params as { id: string };
 
-    const existingRes = await db.query('SELECT id, name FROM sources WHERE id = $1', [id]);
+    const existingRes = await db.query(
+      'SELECT id, name, locked, unlocked_until FROM sources WHERE id = $1',
+      [id],
+    );
     const existing = existingRes.rows[0];
     if (!existing) {
       return reply.status(404).send({ error: 'Source not found' });
+    }
+    if (isArtifactLocked(existing)) {
+      return reply.status(LOCKED_HTTP_STATUS).send({
+        error: `Source "${existing.name}" is locked. An admin must temporarily unlock it before deleting.`,
+      });
     }
 
     const eventCountRes = await db.query<{ count: string }>(
@@ -337,5 +375,54 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
       success: true,
       detached_endpoints: Number(epCountRes.rows[0]?.count ?? 0),
     };
+  });
+
+  // POST /api/sources/:id/lock (admin only)
+  fastify.post('/:id/lock', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const actor = request.authUser?.username ?? 'admin';
+    const res = await db.query(
+      `UPDATE sources
+       SET locked = 1, unlocked_until = NULL, locked_by = $1, locked_at = NOW()
+       WHERE id = $2
+       RETURNING id`,
+      [actor, id],
+    );
+    if ((res.rowCount ?? 0) === 0) {
+      return reply.status(404).send({ error: 'Source not found' });
+    }
+    const updated = await db.query<SourceRow>(`${SOURCE_SELECT_SQL} WHERE s.id = $1`, [id]);
+    return serializeSource(updated.rows[0]);
+  });
+
+  // POST /api/sources/:id/unlock (admin only — defaults to 4-hour temporary unlock)
+  fastify.post('/:id/unlock', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const parsed = parseUnlockRequest(request.body);
+    if (!parsed.ok) {
+      return reply.status(400).send({ error: parsed.error });
+    }
+
+    const res = parsed.permanent
+      ? await db.query(
+          `UPDATE sources
+           SET locked = 0, unlocked_until = NULL, locked_by = NULL, locked_at = NULL
+           WHERE id = $1
+           RETURNING id`,
+          [id],
+        )
+      : await db.query(
+          `UPDATE sources
+           SET locked = 1, unlocked_until = $1::timestamptz
+           WHERE id = $2
+           RETURNING id`,
+          [parsed.unlockedUntil, id],
+        );
+
+    if ((res.rowCount ?? 0) === 0) {
+      return reply.status(404).send({ error: 'Source not found' });
+    }
+    const updated = await db.query<SourceRow>(`${SOURCE_SELECT_SQL} WHERE s.id = $1`, [id]);
+    return serializeSource(updated.rows[0]);
   });
 };
