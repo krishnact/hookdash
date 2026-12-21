@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { api } from '../api/client.ts';
 import { RetentionSettings } from './RetentionSettings.tsx';
 import { BackupSettings } from './BackupSettings.tsx';
+import { AboutSettings } from './AboutSettings.tsx';
 import { HelpTooltip } from './HelpTooltip.tsx';
 import { XIcon } from './Icons.tsx';
 
@@ -26,7 +27,7 @@ interface SettingsStateResponse {
   updated_at: string | null;
 }
 
-type SettingsTab = 'retry' | 'worker' | 'retention' | 'backup';
+type SettingsTab = 'retry' | 'worker' | 'retention' | 'backup' | 'about';
 
 function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return '—';
@@ -157,6 +158,7 @@ export function RetrySettings() {
     { id: 'worker', label: 'Worker & Circuit' },
     { id: 'retention', label: 'Data Retention' },
     { id: 'backup', label: 'Backup & Restore' },
+    { id: 'about', label: 'About' },
   ];
 
   const renderFooter = () => (
@@ -221,7 +223,7 @@ export function RetrySettings() {
         </span>
       </div>
 
-      {feedback && activeTab !== 'retention' && activeTab !== 'backup' && (
+      {feedback && activeTab !== 'retention' && activeTab !== 'backup' && activeTab !== 'about' && (
         <div className={`banner ${feedback.type === 'success' ? 'banner-success' : 'banner-error'}`}>
           <span>{feedback.message}</span>
           <button type="button" className="banner-close" onClick={() => setFeedback(null)} aria-label="Dismiss">
@@ -611,6 +613,9 @@ export function RetrySettings() {
 
       {/* TAB 4: Backup & Restore */}
       {activeTab === 'backup' && <BackupSettings />}
+
+      {/* TAB 5: About */}
+      {activeTab === 'about' && <AboutSettings />}
     </div>
   );
 }

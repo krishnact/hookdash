@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { systemState, type SystemStateSnapshot } from '../system-state.js';
+import { getBuildInfo, type BuildInfo } from '../version.js';
 
 export interface ReadinessCheckResult {
   httpStatus: 200 | 503;
@@ -7,6 +8,7 @@ export interface ReadinessCheckResult {
     status: 'ok' | 'draining' | 'shutting_down' | 'unhealthy';
     ready: boolean;
     version: string;
+    build: BuildInfo;
     uptime: number;
     timestamp: string;
     system: SystemStateSnapshot;
@@ -85,6 +87,7 @@ export async function evaluateReadiness(fastify: FastifyInstance): Promise<Readi
       status,
       ready,
       version: '0.2.0',
+      build: getBuildInfo(),
       uptime: process.uptime(),
       timestamp: new Date().toISOString(),
       system: sys,
