@@ -51,7 +51,7 @@ chmod 600 "$TMP_FILE"
 mv "$TMP_FILE" "$ENV_FILE"
 trap - EXIT
 
-mkdir -p "$REPO_ROOT/data/postgres" "$REPO_ROOT/data/redis" \
+mkdir -p "$REPO_ROOT/data/postgres" "$REPO_ROOT/data/redis" "$REPO_ROOT/data/wal" \
   "$REPO_ROOT/data/spool/pending" "$REPO_ROOT/data/spool/rejected" \
   "$REPO_ROOT/data/spool/recycle-bin" "$REPO_ROOT/data/spool/.tmp"
 

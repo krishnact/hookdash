@@ -55,6 +55,34 @@ services:
     stop_grace_period: 60s
     restart: unless-stopped
 
+  ingest:
+    build:
+      context: ${HOOKRELAY_REPO_URL:-https://github.com/krishnact/hookrelay.git#main}
+      dockerfile: Dockerfile
+      args:
+        BUILDKIT_CONTEXT_KEEP_GIT_DIR: "1"
+    user: "${PUID:-1000}:${PGID:-1000}"
+    command: ["node", "dist/ingest.js"]
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgres://hookrelay:hookrelay@postgres:5432/hookrelay}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      INGEST_PORT: "9092"
+      WAL_DIR: /app/wal
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${INGEST_PORT:-9092}:9092"
+      - "${SERVER_BIND_IP:?Set SERVER_BIND_IP in .env}:${INGEST_PORT:-9092}:9092"
+    volumes:
+      - ${DATA_DIR:-./data}/wal:/app/wal
+    stop_grace_period: 60s
+    restart: unless-stopped
+
   worker:
     build:
       context: ${HOOKRELAY_REPO_URL:-https://github.com/krishnact/hookrelay.git#main}

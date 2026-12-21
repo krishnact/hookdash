@@ -41,7 +41,7 @@ $outputLines = foreach ($line in Get-Content -LiteralPath $ExampleFile) {
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllLines($EnvFile, [string[]]$outputLines, $utf8NoBom)
 
-foreach ($sub in @('postgres', 'redis', 'spool')) {
+foreach ($sub in @('postgres', 'redis', 'wal', 'spool')) {
     $dir = Join-Path $RepoRoot (Join-Path 'data' $sub)
     if (-not (Test-Path -LiteralPath $dir)) {
         New-Item -ItemType Directory -Path $dir -Force | Out-Null

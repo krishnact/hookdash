@@ -68,6 +68,39 @@ hooks.example.com {
 
 ---
 
+## Routing `/webhook/*` to the Isolated `ingest` Service
+
+`docker-compose.yml` runs a dedicated `ingest` process on port `9092` backed by a segmented append-only WAL (`./data/wal:/app/wal`), keeping incoming webhook traffic isolated from heavy dashboard/analytics/backup queries on `hookrelay:9090`:
+
+```caddyfile
+hooks.example.com {
+    request_body {
+        max_size 16MB
+    }
+
+    handle /webhook/* {
+        reverse_proxy 127.0.0.1:9092 {
+            health_uri /readyz
+            health_interval 5s
+            health_timeout 2s
+        }
+    }
+
+    handle {
+        reverse_proxy 127.0.0.1:9090 {
+            flush_interval -1
+            health_uri /readyz
+            health_interval 5s
+            health_timeout 2s
+        }
+    }
+}
+```
+
+> Each `ingest` instance must own its own dedicated local `WAL_DIR` — never share a WAL directory across containers or with `SPOOL_DIR`.
+
+---
+
 ## Multi-Instance Load Balancing Caddyfile
 
 When running multiple `hookrelay` API/ingestion nodes pointing at the **same PostgreSQL 19 and Redis**:

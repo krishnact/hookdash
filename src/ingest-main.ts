@@ -1,0 +1,221 @@
+import Fastify from 'fastify';
+import fastifyRawBody from 'fastify-raw-body';
+import { loadConfig } from './config/loader.js';
+import { initDatabase, closeDatabase } from './db/connection.js';
+import { EndpointRateLimiter } from './delivery/rate-limiter.js';
+import { normalizeHeaders } from './ingestion/parser.js';
+import { SegmentedWal } from './ingestion/wal.js';
+import { SourceTokenCache } from './ingestion/token-cache.js';
+import { initRuntimeLimits, getLiveRuntimeLimits } from './runtime-limits.js';
+import { systemState } from './system-state.js';
+
+/**
+ * Isolated webhook ingestion & segmented WAL service (`dist/ingest.js`).
+ *
+ * Intentionally contains NO dashboard, analytics, backups, cron scheduler,
+ * transforms, or delivery worker — so heavy admin/UI queries can never stall
+ * incoming `POST /webhook/:source` traffic.
+ */
+export async function runStandaloneIngest(options: {
+  configPath?: string;
+  dbUrl?: string;
+  port?: number;
+  host?: string;
+  walDir?: string;
+} = {}): Promise<void> {
+  console.log('');
+  console.log('  ∿  hookrelay ingest (isolated segmented WAL)');
+  console.log('  ────────────────────────────────────────────');
+  console.log('');
+
+  const config = loadConfig({
+    configPath: options.configPath,
+    dbPath: options.dbUrl,
+  });
+
+  const port = options.port ?? Number.parseInt(process.env.INGEST_PORT || '9092', 10);
+  const host = options.host ?? process.env.INGEST_HOST ?? '0.0.0.0';
+  const walDir = options.walDir ?? process.env.WAL_DIR ?? './data/wal';
+  const enableDrainer = process.env.WAL_ENABLE_DRAINER !== 'false';
+
+  const db = await initDatabase(config);
+  await initRuntimeLimits(db).catch(() => {});
+
+  const rateLimiter = new EndpointRateLimiter(config.redis);
+  const tokenCache = new SourceTokenCache(db, walDir);
+  await tokenCache.refresh();
+  tokenCache.start();
+
+  const wal = new SegmentedWal(walDir);
+  wal.setRateLimiter(rateLimiter);
+  if (enableDrainer) {
+    wal.start();
+  } else {
+    console.log('[hookrelay-wal] Drainer disabled (WAL_ENABLE_DRAINER=false); append-only mode.');
+  }
+
+  const app = Fastify({
+    logger: process.env.LOG_FORMAT === 'pretty'
+      ? {
+          transport: {
+            target: 'pino-pretty',
+            options: { translateTime: 'HH:MM:ss', ignore: 'pid,hostname' },
+          },
+        }
+      : { level: process.env.LOG_LEVEL || 'info' },
+    bodyLimit: 16 * 1024 * 1024,
+  });
+
+  await app.register(fastifyRawBody, {
+    field: 'rawBody',
+    global: true,
+    encoding: false,
+    runFirst: true,
+  });
+
+  app.get('/healthz', async (_req, reply) => {
+    return reply.header('Cache-Control', 'no-store').status(200).send({
+      status: 'alive',
+      uptime: process.uptime(),
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  app.get('/readyz', async (_req, reply) => {
+    const ready = systemState.isReady();
+    return reply.header('Cache-Control', 'no-store').status(ready ? 200 : 503).send({
+      status: systemState.getState().mode,
+      ready,
+      wal: wal.getStatus(),
+    });
+  });
+
+  app.get('/status', async (_req, reply) => {
+    return reply.header('Cache-Control', 'no-store').send({
+      status: systemState.getState().mode,
+      wal: wal.getStatus(),
+      rate_limiter: rateLimiter.getStatus(),
+    });
+  });
+
+  app.post<{ Params: { source: string } }>('/webhook/:source', async (request, reply) => {
+    if (!systemState.isReady()) {
+      const sys = systemState.getState();
+      return reply
+        .header('Retry-After', '5')
+        .header('Cache-Control', 'no-store')
+        .status(503)
+        .send({
+          error:
+            sys.mode === 'shutting_down'
+              ? 'Ingest node is shutting down; please retry on another node.'
+              : 'Ingest node is draining; please retry on another node.',
+          status: sys.mode,
+        });
+    }
+
+    const { source: sourceName } = request.params;
+    const headers = normalizeHeaders(
+      request.headers as Record<string, string | string[] | undefined>,
+    );
+
+    if (
+      !getLiveRuntimeLimits().allow_webhook_loops &&
+      (headers['x-hookrelay-delivery-id'] || headers['x-hookrelay-batch'] === 'true')
+    ) {
+      return reply.status(409).send({
+        error:
+          'Webhook forwarding loop detected: request carries outgoing HookRelay delivery headers.',
+      });
+    }
+
+    const rawBody = (request as typeof request & { rawBody?: Buffer }).rawBody;
+    if (!rawBody) {
+      return reply.status(400).send({ error: 'Missing raw body.' });
+    }
+
+    // Verified against in-memory/on-disk SHA-256 snapshot (works even during PG outages)
+    const tokenCheck = tokenCache.verify(sourceName, headers);
+    if (!tokenCheck.allowed) {
+      return reply
+        .header('WWW-Authenticate', 'Bearer realm="hookrelay-webhook"')
+        .status(401)
+        .send({ error: tokenCheck.reason || 'Unauthorized' });
+    }
+
+    try {
+      const appended = await wal.appendAndVerify({
+        sourceName,
+        headers,
+        rawBody,
+      });
+      return reply.status(202).send({
+        event_id: appended.eventId,
+        source: sourceName,
+        wal_segment: appended.segment,
+        wal_offset: appended.offset,
+        sha256: appended.sha256,
+        received_at: appended.receivedAt,
+      });
+    } catch (err) {
+      app.log.error(err, `WAL append failed for "${sourceName}"`);
+      return reply.status(503).send({
+        error: 'Failed to durably persist incoming webhook to WAL; please retry.',
+      });
+    }
+  });
+
+  let shuttingDown = false;
+  const shutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+
+    await initRuntimeLimits(db).catch(() => {});
+    const live = getLiveRuntimeLimits();
+    const preStopMs = live.shutdown_pre_stop_ms;
+    const drainTimeoutMs = live.shutdown_drain_timeout_ms;
+    const deadline = Date.now() + preStopMs + drainTimeoutMs;
+
+    console.log(`\n[hookrelay-ingest] ${signal} received, draining gracefully (timeout: ${drainTimeoutMs}ms)...`);
+    systemState.markShuttingDown(`${signal} received`);
+
+    if (preStopMs > 0) {
+      await new Promise<void>((r) => setTimeout(r, preStopMs));
+    }
+
+    await app.close();
+    tokenCache.stop();
+    wal.flushPendingWrites();
+
+    if (enableDrainer) {
+      while (wal.getStatus().pending_bytes > 0 && Date.now() < deadline) {
+        const res = await wal.drainOnce(1000);
+        if (res.pending_bytes === 0) break;
+        if (res.drained === 0 && res.rejected === 0) {
+          await new Promise<void>((r) => setTimeout(r, Math.min(500, Math.max(0, deadline - Date.now()))));
+        }
+      }
+    }
+
+    wal.close();
+    await rateLimiter.close();
+    await closeDatabase();
+    console.log('[hookrelay-ingest] Shutdown complete.');
+    process.exit(0);
+  };
+
+  process.on('SIGINT', () => { void shutdown('SIGINT'); });
+  process.on('SIGTERM', () => { void shutdown('SIGTERM'); });
+
+  await app.listen({ port, host });
+  console.log(`  🪝 Isolated ingest listening on http://${host}:${port}/webhook/:source`);
+  console.log(`  🩺 Health probes: http://${host}:${port}/healthz · /readyz · /status`);
+  console.log('');
+}
+
+if (process.argv[1] && process.argv[1].endsWith('ingest.js')) {
+  void runStandaloneIngest().catch((err) => {
+    console.error('[hookrelay-ingest] Fatal error:', err.message);
+    process.exit(1);
+  });
+}

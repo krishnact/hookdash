@@ -4,6 +4,7 @@ import { createServer } from './server.js';
 import { DeliveryWorker } from './delivery/worker.js';
 import { closeDatabase } from './db/connection.js';
 import { runStandaloneWorker } from './worker-main.js';
+import { runStandaloneIngest } from './ingest-main.js';
 import { systemState } from './system-state.js';
 import { getLiveRuntimeLimits } from './runtime-limits.js';
 
@@ -182,6 +183,29 @@ program
       });
     } catch (err) {
       console.error('[hookrelay-worker] Failed to start:', (err as Error).message);
+      process.exit(1);
+    }
+  });
+
+program
+  .command('ingest')
+  .description('Run an isolated webhook ingestion server backed by the segmented append-only WAL')
+  .option('-p, --port <port>', 'Ingest server port', parseInt)
+  .option('-h, --host <host>', 'Ingest server host')
+  .option('-c, --config <path>', 'Path to config file')
+  .option('-d, --db <url>', 'PostgreSQL connection URL')
+  .option('--wal-dir <dir>', 'Segmented WAL directory (default: ./data/wal)')
+  .action(async (options) => {
+    try {
+      await runStandaloneIngest({
+        configPath: options.config,
+        dbUrl: options.db,
+        port: options.port,
+        host: options.host,
+        walDir: options.walDir,
+      });
+    } catch (err) {
+      console.error('[hookrelay-ingest] Failed to start:', (err as Error).message);
       process.exit(1);
     }
   });

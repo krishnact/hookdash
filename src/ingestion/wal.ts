@@ -1,0 +1,841 @@
+import { createHash } from 'node:crypto';
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  ftruncateSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeSync,
+} from 'node:fs';
+import { join, resolve } from 'node:path';
+import { nanoid } from 'nanoid';
+import { getPool, withTransaction } from '../db/connection.js';
+import { getProvider } from '../providers/registry.js';
+import { parseBodyEventType, matchesEventFilter } from './parser.js';
+import type { SpoolEnvelope } from './spool.js';
+import type { Endpoint, Source } from '../types/index.js';
+import type { EndpointRateLimiter } from '../delivery/rate-limiter.js';
+import { deliveryEvents } from '../delivery/worker.js';
+import { broadcastSSE } from '../api/sse.js';
+import { metrics } from '../metrics.js';
+
+/**
+ * Record frame format (big-endian, crash-safe):
+ *   [ 4 bytes: uint32BE payloadLength ][ 32 bytes: SHA-256(payloadBytes) ][ payloadBytes ]
+ */
+export const WAL_FRAME_HEADER_BYTES = 36;
+export const WAL_MAX_RECORD_BYTES = 16 * 1024 * 1024;
+export const WAL_DEFAULT_SEGMENT_BYTES = 64 * 1024 * 1024; // 64 MB rotation limit (NOT a write buffer!)
+export const WAL_DEFAULT_GROUP_COMMIT_MS = 3;
+export const WAL_DEFAULT_REJECTED_MAX_BYTES = 256 * 1024 * 1024;
+
+const SEGMENT_FILE_REGEX = /^wal-(\d{6,})\.log$/;
+
+export interface WalCheckpoint {
+  segment: number;
+  offset: number;
+}
+
+export interface WalOptions {
+  /** Rotate segment file when it reaches this size (bytes). Default: 64 MB. */
+  maxSegmentBytes?: number;
+  /** Group-commit fsync window in ms. 0 = strict immediate fsync per request. Default: 3ms. */
+  groupCommitMs?: number;
+  /** Max records coalesced into one group-commit batch. Default: 64. */
+  maxBatchSize?: number;
+  /** Read back written frame bytes and verify SHA-256 before resolving 202. Default: true. */
+  verifyReadBack?: boolean;
+  /** Soft cap on rejected.log before overflowing to recycle-bin.log. Default: 256 MB. */
+  rejectedMaxBytes?: number;
+}
+
+export interface WalStatus {
+  wal_dir: string;
+  active_segment: number;
+  active_segment_bytes: number;
+  segment_count: number;
+  checkpoint: WalCheckpoint;
+  pending_bytes: number;
+  rejected_bytes: number;
+  recycle_bin_bytes: number;
+  recycle_bin_non_empty: boolean;
+  written_total: number;
+  drained_total: number;
+  rejected_total: number;
+  moved_to_recycle_bin_total: number;
+  group_commit_ms: number;
+  fsync_batches_total: number;
+  draining: boolean;
+  last_drain_at: string | null;
+  last_drain_error: string | null;
+}
+
+export type WalDrainHandler = (envelope: SpoolEnvelope) => Promise<'accepted' | 'rejected'>;
+
+interface PendingWriteItem {
+  frame: Buffer;
+  eventId: string;
+  sha256: string;
+  receivedAt: string;
+  resolve: (result: { eventId: string; segment: number; offset: number; sha256: string; receivedAt: string }) => void;
+  reject: (err: Error) => void;
+}
+
+export function formatSegmentFilename(segment: number): string {
+  return `wal-${String(segment).padStart(6, '0')}.log`;
+}
+
+export function encodeWalFrame(payload: Buffer): Buffer {
+  if (payload.length > WAL_MAX_RECORD_BYTES) {
+    throw new Error(`WAL record exceeds max size (${WAL_MAX_RECORD_BYTES} bytes)`);
+  }
+  const digest = createHash('sha256').update(payload).digest();
+  const frame = Buffer.allocUnsafe(WAL_FRAME_HEADER_BYTES + payload.length);
+  frame.writeUInt32BE(payload.length, 0);
+  digest.copy(frame, 4);
+  payload.copy(frame, WAL_FRAME_HEADER_BYTES);
+  return frame;
+}
+
+export function verifyWalFrame(frame: Buffer): Buffer {
+  if (frame.length < WAL_FRAME_HEADER_BYTES) {
+    throw new Error('Truncated WAL frame header');
+  }
+  const payloadLen = frame.readUInt32BE(0);
+  if (payloadLen > WAL_MAX_RECORD_BYTES || frame.length !== WAL_FRAME_HEADER_BYTES + payloadLen) {
+    throw new Error('WAL frame length mismatch');
+  }
+  const expectedSha = frame.subarray(4, WAL_FRAME_HEADER_BYTES);
+  const payload = frame.subarray(WAL_FRAME_HEADER_BYTES);
+  const actualSha = createHash('sha256').update(payload).digest();
+  if (!expectedSha.equals(actualSha)) {
+    throw new Error('WAL frame SHA-256 checksum mismatch');
+  }
+  return payload;
+}
+
+/**
+ * Segmented, append-only Write-Ahead Log (WAL) with group-commit fsync,
+ * optional read-back SHA-256 verification, crash-safe tail recovery,
+ * and append-only rejected / recycle-bin logs (zero inode explosion).
+ */
+export class SegmentedWal {
+  readonly walDir: string;
+  readonly checkpointPath: string;
+  readonly rejectedLogPath: string;
+  readonly recycleBinLogPath: string;
+
+  private readonly maxSegmentBytes: number;
+  private readonly groupCommitMs: number;
+  private readonly maxBatchSize: number;
+  private readonly verifyReadBack: boolean;
+  private readonly rejectedMaxBytes: number;
+
+  private activeSegment = 1;
+  private activeSegmentBytes = 0;
+  private activeFd: number | null = null;
+  private segmentSizes = new Map<number, number>();
+
+  private checkpoint: WalCheckpoint = { segment: 1, offset: 0 };
+  private writeQueue: PendingWriteItem[] = [];
+  private flushTimer: NodeJS.Timeout | null = null;
+  private isFlushing = false;
+
+  private isStarted = false;
+  private stopRequested = false;
+  private isDraining = false;
+  private drainImmediate: NodeJS.Immediate | null = null;
+  private retryTimer: NodeJS.Timeout | null = null;
+  private consecutiveFailures = 0;
+
+  private writtenTotal = 0;
+  private drainedTotal = 0;
+  private rejectedTotal = 0;
+  private movedToRecycleBinTotal = 0;
+  private fsyncBatchesTotal = 0;
+  private rejectedBytes = 0;
+  private recycleBinBytes = 0;
+  private lastDrainAt: string | null = null;
+  private lastDrainError: string | null = null;
+
+  private handler: WalDrainHandler;
+  private rateLimiter: EndpointRateLimiter | null = null;
+
+  constructor(walDir?: string, customHandler?: WalDrainHandler, options: WalOptions = {}) {
+    this.walDir = resolve(walDir || process.env.WAL_DIR || './data/wal');
+    this.checkpointPath = join(this.walDir, 'wal.checkpoint');
+    this.rejectedLogPath = join(this.walDir, 'rejected.log');
+    this.recycleBinLogPath = join(this.walDir, 'recycle-bin.log');
+
+    this.maxSegmentBytes = options.maxSegmentBytes ?? parsePositiveEnv('WAL_SEGMENT_MAX_BYTES', WAL_DEFAULT_SEGMENT_BYTES);
+    this.groupCommitMs = options.groupCommitMs ?? parseNonNegativeEnv('WAL_GROUP_COMMIT_MS', WAL_DEFAULT_GROUP_COMMIT_MS);
+    this.maxBatchSize = options.maxBatchSize ?? 64;
+    this.verifyReadBack = options.verifyReadBack ?? true;
+    this.rejectedMaxBytes = options.rejectedMaxBytes ?? WAL_DEFAULT_REJECTED_MAX_BYTES;
+
+    mkdirSync(this.walDir, { recursive: true });
+    this.handler = customHandler ?? ((env) => this.defaultDrainToPostgres(env));
+
+    this.initFromDisk();
+  }
+
+  setRateLimiter(rateLimiter: EndpointRateLimiter): void {
+    this.rateLimiter = rateLimiter;
+  }
+
+  private segmentPath(segment: number): string {
+    return join(this.walDir, formatSegmentFilename(segment));
+  }
+
+  private initFromDisk(): void {
+    const existingSegments = this.discoverSegments();
+    this.checkpoint = this.loadCheckpoint();
+
+    if (existingSegments.length === 0) {
+      this.activeSegment = Math.max(1, this.checkpoint.segment);
+      this.checkpoint = { segment: this.activeSegment, offset: 0 };
+      this.openActiveSegment(this.activeSegment);
+      this.persistCheckpoint(this.checkpoint);
+    } else {
+      for (const seg of existingSegments) {
+        const size = statSync(this.segmentPath(seg)).size;
+        this.segmentSizes.set(seg, size);
+      }
+      this.activeSegment = existingSegments[existingSegments.length - 1];
+      if (this.checkpoint.segment < existingSegments[0]) {
+        this.checkpoint = { segment: existingSegments[0], offset: 0 };
+      }
+      this.recoverSegmentTail(this.activeSegment);
+      this.openActiveSegment(this.activeSegment);
+    }
+
+    this.rejectedBytes = existsSync(this.rejectedLogPath) ? statSync(this.rejectedLogPath).size : 0;
+    this.recycleBinBytes = existsSync(this.recycleBinLogPath) ? statSync(this.recycleBinLogPath).size : 0;
+  }
+
+  private discoverSegments(): number[] {
+    const out: number[] = [];
+    for (const file of readdirSync(this.walDir)) {
+      const m = SEGMENT_FILE_REGEX.exec(file);
+      if (m) out.push(Number.parseInt(m[1], 10));
+    }
+    return out.sort((a, b) => a - b);
+  }
+
+  private loadCheckpoint(): WalCheckpoint {
+    if (!existsSync(this.checkpointPath)) {
+      return { segment: 1, offset: 0 };
+    }
+    try {
+      const parsed = JSON.parse(readFileSync(this.checkpointPath, 'utf8')) as Partial<WalCheckpoint>;
+      const segment = Number(parsed.segment);
+      const offset = Number(parsed.offset);
+      if (Number.isInteger(segment) && segment >= 1 && Number.isInteger(offset) && offset >= 0) {
+        return { segment, offset };
+      }
+    } catch {
+      // Fall back to segment 1 offset 0
+    }
+    return { segment: 1, offset: 0 };
+  }
+
+  private persistCheckpoint(cp: WalCheckpoint): void {
+    const tmpPath = `${this.checkpointPath}.tmp`;
+    const bytes = Buffer.from(JSON.stringify(cp), 'utf8');
+    const fd = openSync(tmpPath, 'w');
+    try {
+      writeAllSync(fd, bytes);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmpPath, this.checkpointPath);
+    this.checkpoint = cp;
+  }
+
+  /**
+   * Scan the active segment starting from checkpoint offset (if same segment) or 0,
+   * truncating any incomplete/corrupt tail frame left by a hard crash mid-write.
+   */
+  private recoverSegmentTail(segment: number): void {
+    const filePath = this.segmentPath(segment);
+    if (!existsSync(filePath)) return;
+
+    const startOffset = segment === this.checkpoint.segment ? this.checkpoint.offset : 0;
+    const fileSize = statSync(filePath).size;
+    if (startOffset >= fileSize) {
+      this.segmentSizes.set(segment, fileSize);
+      return;
+    }
+
+    const fd = openSync(filePath, 'r+');
+    try {
+      let pos = startOffset;
+      const header = Buffer.allocUnsafe(WAL_FRAME_HEADER_BYTES);
+
+      while (pos < fileSize) {
+        if (fileSize - pos < WAL_FRAME_HEADER_BYTES) {
+          console.warn(`[hookrelay-wal] Truncating incomplete tail header in ${formatSegmentFilename(segment)} at offset ${pos}`);
+          ftruncateSync(fd, pos);
+          fsyncSync(fd);
+          this.segmentSizes.set(segment, pos);
+          return;
+        }
+        readFullySync(fd, header, pos);
+        const payloadLen = header.readUInt32BE(0);
+        const frameLen = WAL_FRAME_HEADER_BYTES + payloadLen;
+        if (payloadLen > WAL_MAX_RECORD_BYTES || pos + frameLen > fileSize) {
+          console.warn(`[hookrelay-wal] Truncating incomplete tail frame in ${formatSegmentFilename(segment)} at offset ${pos}`);
+          ftruncateSync(fd, pos);
+          fsyncSync(fd);
+          this.segmentSizes.set(segment, pos);
+          return;
+        }
+        const frameBuf = Buffer.allocUnsafe(frameLen);
+        readFullySync(fd, frameBuf, pos);
+        try {
+          verifyWalFrame(frameBuf);
+        } catch {
+          console.warn(`[hookrelay-wal] Truncating corrupted tail frame in ${formatSegmentFilename(segment)} at offset ${pos}`);
+          ftruncateSync(fd, pos);
+          fsyncSync(fd);
+          this.segmentSizes.set(segment, pos);
+          return;
+        }
+        pos += frameLen;
+      }
+      this.segmentSizes.set(segment, fileSize);
+    } finally {
+      closeSync(fd);
+    }
+  }
+
+  private openActiveSegment(segment: number): void {
+    if (this.activeFd !== null) {
+      try {
+        closeSync(this.activeFd);
+      } catch {
+        // Ignore
+      }
+      this.activeFd = null;
+    }
+    const filePath = this.segmentPath(segment);
+    // Use r+/w+ instead of a+ so POSIX O_APPEND never overrides positioned pwrite offsets
+    this.activeFd = existsSync(filePath) ? openSync(filePath, 'r+') : openSync(filePath, 'w+');
+    const size = statSync(filePath).size;
+    this.activeSegment = segment;
+    this.activeSegmentBytes = size;
+    this.segmentSizes.set(segment, size);
+  }
+
+  /**
+   * Durably append an incoming webhook to the active WAL segment.
+   * Resolves ONLY after fsync (and optional read-back SHA-256 verify) succeeds.
+   */
+  appendAndVerify(input: {
+    eventId?: string;
+    sourceName: string;
+    headers: Record<string, string>;
+    rawBody: Buffer;
+  }): Promise<{ eventId: string; segment: number; offset: number; sha256: string; receivedAt: string }> {
+    const eventId = input.eventId || nanoid();
+    const receivedAt = new Date().toISOString();
+    const sha256 = createHash('sha256').update(input.rawBody).digest('hex');
+
+    const envelope: SpoolEnvelope = {
+      version: 1,
+      event_id: eventId,
+      source_name: input.sourceName,
+      headers: input.headers,
+      body_base64: input.rawBody.toString('base64'),
+      sha256,
+      received_at: receivedAt,
+    };
+    const payloadBytes = Buffer.from(JSON.stringify(envelope), 'utf8');
+    const frame = encodeWalFrame(payloadBytes);
+
+    return new Promise((resolvePromise, rejectPromise) => {
+      this.writeQueue.push({
+        frame,
+        eventId,
+        sha256,
+        receivedAt,
+        resolve: resolvePromise,
+        reject: rejectPromise,
+      });
+
+      if (this.groupCommitMs === 0 || this.writeQueue.length >= this.maxBatchSize) {
+        this.flushPendingWrites();
+      } else if (!this.flushTimer) {
+        this.flushTimer = setTimeout(() => {
+          this.flushTimer = null;
+          this.flushPendingWrites();
+        }, this.groupCommitMs);
+      }
+    });
+  }
+
+  flushPendingWrites(): void {
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+    if (this.isFlushing || this.writeQueue.length === 0) return;
+
+    this.isFlushing = true;
+    const batch = this.writeQueue;
+    this.writeQueue = [];
+
+    try {
+      // Group items per segment (rotating when active segment hits maxSegmentBytes)
+      let currentOffset = this.activeSegmentBytes;
+      let batchStartOffset = currentOffset;
+      let batchFrames: Buffer[] = [];
+      let batchItems: Array<{ item: PendingWriteItem; segment: number; offset: number }> = [];
+
+      const commitGroup = () => {
+        if (batchFrames.length === 0) return;
+        const combined = batchFrames.length === 1 ? batchFrames[0] : Buffer.concat(batchFrames);
+        const fd = this.activeFd!;
+        writeAllSync(fd, combined, batchStartOffset);
+        fsyncSync(fd);
+        this.fsyncBatchesTotal++;
+
+        if (this.verifyReadBack) {
+          const readBack = Buffer.allocUnsafe(combined.length);
+          readFullySync(fd, readBack, batchStartOffset);
+          let rel = 0;
+          for (const frame of batchFrames) {
+            const slice = readBack.subarray(rel, rel + frame.length);
+            verifyWalFrame(slice);
+            rel += frame.length;
+          }
+        }
+
+        this.activeSegmentBytes = batchStartOffset + combined.length;
+        this.segmentSizes.set(this.activeSegment, this.activeSegmentBytes);
+        for (const entry of batchItems) {
+          this.writtenTotal++;
+          entry.item.resolve({
+            eventId: entry.item.eventId,
+            segment: entry.segment,
+            offset: entry.offset,
+            sha256: entry.item.sha256,
+            receivedAt: entry.item.receivedAt,
+          });
+        }
+
+        batchFrames = [];
+        batchItems = [];
+      };
+
+      for (const item of batch) {
+        if (
+          batchFrames.length > 0 &&
+          currentOffset + item.frame.length > this.maxSegmentBytes
+        ) {
+          commitGroup();
+          this.openActiveSegment(this.activeSegment + 1);
+          currentOffset = 0;
+          batchStartOffset = 0;
+        } else if (
+          batchFrames.length === 0 &&
+          this.activeSegmentBytes > 0 &&
+          this.activeSegmentBytes + item.frame.length > this.maxSegmentBytes
+        ) {
+          this.openActiveSegment(this.activeSegment + 1);
+          currentOffset = 0;
+          batchStartOffset = 0;
+        }
+
+        batchFrames.push(item.frame);
+        batchItems.push({ item, segment: this.activeSegment, offset: currentOffset });
+        currentOffset += item.frame.length;
+      }
+
+      commitGroup();
+      this.scheduleDrain();
+    } catch (err) {
+      const errorObj = err instanceof Error ? err : new Error(String(err));
+      for (const item of batch) {
+        item.reject(errorObj);
+      }
+    } finally {
+      this.isFlushing = false;
+      if (this.writeQueue.length > 0) {
+        this.flushPendingWrites();
+      }
+    }
+  }
+
+  start(): void {
+    if (this.isStarted) return;
+    this.isStarted = true;
+    this.stopRequested = false;
+    this.scheduleDrain();
+    console.log(
+      `[hookrelay-wal] Segmented WAL ready at ${this.walDir} ` +
+        `(segment=${this.activeSegment}, maxSegment=${Math.round(this.maxSegmentBytes / (1024 * 1024))}MB, groupCommit=${this.groupCommitMs}ms)`,
+    );
+  }
+
+  stop(): void {
+    this.isStarted = false;
+    this.stopRequested = true;
+    this.flushPendingWrites();
+    if (this.drainImmediate) {
+      clearImmediate(this.drainImmediate);
+      this.drainImmediate = null;
+    }
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+  }
+
+  close(): void {
+    this.stop();
+    if (this.activeFd !== null) {
+      try {
+        closeSync(this.activeFd);
+      } catch {
+        // Ignore
+      }
+      this.activeFd = null;
+    }
+  }
+
+  scheduleDrain(): void {
+    if (!this.isStarted || this.isDraining || this.drainImmediate) return;
+    this.drainImmediate = setImmediate(() => {
+      this.drainImmediate = null;
+      void this.drainOnce();
+    });
+  }
+
+  private scheduleRetry(): void {
+    if (!this.isStarted || this.retryTimer) return;
+    const delayMs = Math.min(1000 * Math.pow(2, Math.min(this.consecutiveFailures, 3)), 5000);
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      void this.drainOnce();
+    }, delayMs);
+    this.retryTimer.unref?.();
+  }
+
+  private appendSideLog(frame: Buffer): void {
+    const useRecycle = this.rejectedBytes + frame.length > this.rejectedMaxBytes;
+    const targetPath = useRecycle ? this.recycleBinLogPath : this.rejectedLogPath;
+    const fd = openSync(targetPath, 'a');
+    try {
+      writeAllSync(fd, frame);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    if (useRecycle) {
+      this.recycleBinBytes += frame.length;
+      this.movedToRecycleBinTotal++;
+      metrics.recordSpoolMovedToRecycleBin();
+    } else {
+      this.rejectedBytes += frame.length;
+    }
+  }
+
+  async drainOnce(maxRecords = 500): Promise<{ drained: number; rejected: number; pending_bytes: number }> {
+    if (this.isDraining) {
+      return { drained: 0, rejected: 0, pending_bytes: this.computePendingBytes() };
+    }
+    this.isDraining = true;
+    let drained = 0;
+    let rejected = 0;
+
+    try {
+      const segments = Array.from(this.segmentSizes.keys()).sort((a, b) => a - b);
+      let processed = 0;
+
+      for (const seg of segments) {
+        if (this.stopRequested || processed >= maxRecords) break;
+        if (seg < this.checkpoint.segment) continue;
+
+        const filePath = this.segmentPath(seg);
+        if (!existsSync(filePath)) continue;
+        const size = this.segmentSizes.get(seg) ?? statSync(filePath).size;
+        let pos = seg === this.checkpoint.segment ? this.checkpoint.offset : 0;
+
+        if (pos >= size) {
+          if (seg < this.activeSegment) {
+            this.retireSegment(seg);
+          }
+          continue;
+        }
+
+        const fd = openSync(filePath, 'r');
+        const header = Buffer.allocUnsafe(WAL_FRAME_HEADER_BYTES);
+        try {
+          while (pos < size && !this.stopRequested && processed < maxRecords) {
+            if (size - pos < WAL_FRAME_HEADER_BYTES) break;
+            readFullySync(fd, header, pos);
+            const payloadLen = header.readUInt32BE(0);
+            const frameLen = WAL_FRAME_HEADER_BYTES + payloadLen;
+            if (payloadLen > WAL_MAX_RECORD_BYTES || pos + frameLen > size) break;
+
+            const frameBuf = Buffer.allocUnsafe(frameLen);
+            readFullySync(fd, frameBuf, pos);
+
+            let envelope: SpoolEnvelope;
+            try {
+              const payload = verifyWalFrame(frameBuf);
+              envelope = JSON.parse(payload.toString('utf8')) as SpoolEnvelope;
+            } catch (corruptErr) {
+              this.appendSideLog(frameBuf);
+              rejected++;
+              this.rejectedTotal++;
+              this.lastDrainError = `Corrupted WAL frame in ${formatSegmentFilename(seg)}@${pos}: ${(corruptErr as Error).message}`;
+              pos += frameLen;
+              this.persistCheckpoint({ segment: seg, offset: pos });
+              processed++;
+              continue;
+            }
+
+            try {
+              const outcome = await this.handler(envelope);
+              if (outcome === 'rejected') {
+                this.appendSideLog(frameBuf);
+                rejected++;
+                this.rejectedTotal++;
+              } else {
+                drained++;
+                this.drainedTotal++;
+              }
+              pos += frameLen;
+              this.persistCheckpoint({ segment: seg, offset: pos });
+              this.consecutiveFailures = 0;
+              this.lastDrainError = null;
+              this.lastDrainAt = new Date().toISOString();
+              processed++;
+            } catch (dbErr) {
+              this.consecutiveFailures++;
+              this.lastDrainError = (dbErr as Error).message;
+              this.scheduleRetry();
+              return { drained, rejected, pending_bytes: this.computePendingBytes() };
+            }
+          }
+        } finally {
+          closeSync(fd);
+        }
+
+        if (pos >= size && seg < this.activeSegment) {
+          this.retireSegment(seg);
+        }
+      }
+
+      const pendingBytes = this.computePendingBytes();
+      if (pendingBytes > 0 && this.isStarted && !this.stopRequested && !this.retryTimer) {
+        this.scheduleDrain();
+      }
+      return { drained, rejected, pending_bytes: pendingBytes };
+    } finally {
+      this.isDraining = false;
+    }
+  }
+
+  private retireSegment(segment: number): void {
+    const filePath = this.segmentPath(segment);
+    try {
+      unlinkSync(filePath);
+    } catch {
+      // Ignore
+    }
+    this.segmentSizes.delete(segment);
+    if (this.checkpoint.segment <= segment) {
+      this.persistCheckpoint({ segment: segment + 1, offset: 0 });
+    }
+  }
+
+  private computePendingBytes(): number {
+    let total = 0;
+    for (const [seg, size] of this.segmentSizes.entries()) {
+      if (seg < this.checkpoint.segment) continue;
+      if (seg === this.checkpoint.segment) {
+        total += Math.max(0, size - this.checkpoint.offset);
+      } else {
+        total += size;
+      }
+    }
+    return total;
+  }
+
+  private async defaultDrainToPostgres(envelope: SpoolEnvelope): Promise<'accepted' | 'rejected'> {
+    const db = getPool();
+    const rawBody = Buffer.from(envelope.body_base64, 'base64');
+
+    const sourceRes = await db.query<Source>(
+      'SELECT * FROM sources WHERE name = $1 AND active = 1',
+      [envelope.source_name],
+    );
+    const source = sourceRes.rows[0];
+    if (!source) return 'rejected';
+
+    if (source.rate_limit_count && source.rate_limit_window_sec && this.rateLimiter) {
+      const rl = await this.rateLimiter.consume(
+        `source:${source.id}`,
+        source.rate_limit_count,
+        source.rate_limit_window_sec,
+      );
+      if (!rl.allowed) {
+        metrics.recordEventRateLimited(envelope.source_name);
+        return 'rejected';
+      }
+    }
+
+    const { parsed: parsedBody } = parseBodyEventType(rawBody);
+
+    let signatureValid: boolean | null = null;
+    if (source.signing_secret) {
+      const provider = getProvider(source.provider);
+      signatureValid = provider.verify(source.signing_secret, envelope.headers, rawBody);
+      if (!signatureValid) {
+        metrics.recordEventInvalidSignature(envelope.source_name);
+        return 'rejected';
+      }
+    }
+
+    let eventType: string | null = null;
+    try {
+      const provider = getProvider(source.provider);
+      eventType = provider.extractEventType(envelope.headers, parsedBody ?? rawBody.toString('utf8'));
+    } catch {
+      // Optional
+    }
+
+    const contentType = envelope.headers['content-type'] ?? null;
+    let deliveryCount = 0;
+
+    const inserted = await withTransaction(async (client) => {
+      const evInsert = await client.query(
+        `INSERT INTO events (id, source_id, event_type, headers, body, content_type, signature_valid, received_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz)
+         ON CONFLICT (id) DO NOTHING
+         RETURNING id`,
+        [
+          envelope.event_id,
+          source.id,
+          eventType,
+          JSON.stringify(envelope.headers),
+          rawBody.toString('utf8'),
+          contentType,
+          signatureValid === null ? null : signatureValid ? 1 : 0,
+          envelope.received_at,
+        ],
+      );
+
+      if ((evInsert.rowCount ?? 0) === 0) return false;
+
+      const epRes = await client.query<Endpoint>(
+        'SELECT * FROM endpoints WHERE (source_id = $1 OR source_id IS NULL) AND active = 1',
+        [source.id],
+      );
+
+      for (const endpoint of epRes.rows) {
+        let filterPatterns: string[] | null = null;
+        if (endpoint.event_filter) {
+          try {
+            filterPatterns = JSON.parse(endpoint.event_filter) as string[];
+          } catch {
+            // Ignore malformed filter JSON
+          }
+        }
+        if (!matchesEventFilter(eventType, filterPatterns)) continue;
+
+        await client.query(
+          `INSERT INTO deliveries (id, event_id, endpoint_id, status)
+           VALUES ($1, $2, $3, 'pending')`,
+          [nanoid(), envelope.event_id, endpoint.id],
+        );
+        deliveryCount++;
+      }
+
+      if (deliveryCount > 0) {
+        await client.query("SELECT pg_notify('hookrelay_queue_wake', $1)", [envelope.event_id]);
+      }
+      return true;
+    });
+
+    if (inserted) {
+      metrics.recordEventReceived(envelope.source_name);
+      if (deliveryCount > 0) deliveryEvents.emit('queue:wake');
+      broadcastSSE('event:new', {
+        id: envelope.event_id,
+        source_id: source.id,
+        source_name: source.name,
+        source_provider: source.provider,
+        event_type: eventType,
+        delivery_count: deliveryCount,
+        received_at: envelope.received_at,
+      });
+    }
+
+    return 'accepted';
+  }
+
+  getStatus(): WalStatus {
+    return {
+      wal_dir: this.walDir,
+      active_segment: this.activeSegment,
+      active_segment_bytes: this.activeSegmentBytes,
+      segment_count: this.segmentSizes.size,
+      checkpoint: { ...this.checkpoint },
+      pending_bytes: this.computePendingBytes(),
+      rejected_bytes: this.rejectedBytes,
+      recycle_bin_bytes: this.recycleBinBytes,
+      recycle_bin_non_empty: this.recycleBinBytes > 0,
+      written_total: this.writtenTotal,
+      drained_total: this.drainedTotal,
+      rejected_total: this.rejectedTotal,
+      moved_to_recycle_bin_total: this.movedToRecycleBinTotal,
+      group_commit_ms: this.groupCommitMs,
+      fsync_batches_total: this.fsyncBatchesTotal,
+      draining: this.isDraining,
+      last_drain_at: this.lastDrainAt,
+      last_drain_error: this.lastDrainError,
+    };
+  }
+}
+
+function writeAllSync(fd: number, buf: Buffer, position?: number): void {
+  let written = 0;
+  while (written < buf.length) {
+    written += writeSync(fd, buf, written, buf.length - written, position !== undefined ? position + written : undefined);
+  }
+}
+
+function readFullySync(fd: number, target: Buffer, position: number): void {
+  let read = 0;
+  while (read < target.length) {
+    const n = readSync(fd, target, read, target.length - read, position + read);
+    if (n === 0) break;
+    read += n;
+  }
+}
+
+function parsePositiveEnv(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function parseNonNegativeEnv(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}

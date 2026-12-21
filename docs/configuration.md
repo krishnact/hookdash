@@ -111,6 +111,12 @@ sources:
 | `DATA_DIR` | `./data` | Base local folder for `postgres/`, `redis/`, and `spool/` bind mounts. |
 | `PUID` / `PGID` | `1000` / `1000` | Non-root UID/GID used by the `hookrelay` and `worker` containers (`USER node`) so bind-mounted files (such as `data/spool`) are owned by your host user instead of `root`. |
 | `SPOOL_DIR` | `./data/spool` (`/app/spool` in Compose) | Directory for durable write-ahead disk spool (`pending/`, `rejected/`, `recycle-bin/`, `.tmp/`). |
+| `INGEST_PORT` | `9092` | Listening port for the isolated `hookrelay ingest` service (`dist/ingest.js`). |
+| `INGEST_HOST` | `0.0.0.0` | Bind host for the isolated `hookrelay ingest` service. |
+| `WAL_DIR` | `./data/wal` (`/app/wal` in Compose) | Dedicated directory for the segmented append-only WAL, `wal.checkpoint`, `auth-snapshot.json`, `rejected.log`, and `recycle-bin.log`. Do **not** share with `SPOOL_DIR` or across instances. |
+| `WAL_SEGMENT_MAX_BYTES` | `67108864` (64 MB) | Size limit at which the active WAL segment rotates to the next `wal-XXXXXX.log` file (this is a rotation threshold, **not** an in-memory buffer). |
+| `WAL_GROUP_COMMIT_MS` | `3` | Group-commit `fsync` coalescing window in milliseconds before resolving `202 Accepted` (`0` = strict per-request `fsync`). |
+| `WAL_ENABLE_DRAINER` | `true` | Set to `false` to run `hookrelay ingest` in append-only mode without draining into PostgreSQL. |
 | `SPOOL_PENDING_WARN_THRESHOLD` | `100000` | **Starting default** (live-editable in **Settings → Limits**). Shows a dashboard warning banner when pending spool files reach this count. |
 | `SPOOL_REJECTED_WARN_THRESHOLD` | `100000` | **Starting default** (live-editable in **Settings → Limits**). Shows a dashboard warning banner when rejected spool files reach this count. |
 | `SPOOL_REJECTED_MAX_FILES` | `200000` | **Starting default** (live-editable in **Settings → Limits**). Soft cap on `SPOOL_DIR/rejected/`; overflow moves safely to `SPOOL_DIR/recycle-bin/` (`0` = archive immediately). |
@@ -216,6 +222,14 @@ hookrelay start [options]
   -d, --db <url>         PostgreSQL connection URL
   --no-worker            Disable embedded delivery worker
 
+# Start an isolated webhook ingestion server backed by the segmented append-only WAL
+hookrelay ingest [options]
+  -p, --port <port>      Ingest server port (default: 9092)
+  -h, --host <host>      Ingest server host (default: 0.0.0.0)
+  -c, --config <path>    Path to YAML config file
+  -d, --db <url>         PostgreSQL connection URL
+  --wal-dir <dir>        Segmented WAL directory (default: ./data/wal)
+
 # Start a standalone outgoing delivery worker pod
 hookrelay worker [options]
   -c, --config <path>    Path to YAML config file
@@ -243,6 +257,7 @@ docker compose exec hookrelay node scripts/reset-password.mjs --username <name>
 | `./data/postgres` | `/var/lib/postgresql` | PostgreSQL 19 cluster data (PG 19 requires mounting `/var/lib/postgresql`, **not** `/var/lib/postgresql/data`) |
 | `./data/redis` | `/data` | Redis append-only file (`appendonly yes`) |
 | `./data/spool` | `/app/spool` | Durable write-ahead disk spool (`pending/`, `rejected/`, `recycle-bin/`, `.tmp/`) — owned by `PUID:PGID` (`1000:1000` default) |
+| `./data/wal` | `/app/wal` | Segmented append-only WAL used exclusively by the isolated `ingest` service (`wal-*.log`, `wal.checkpoint`, `auth-snapshot.json`, `rejected.log`, `recycle-bin.log`) |
 
 > **Upgrading from an older `root`-run container:** Run `sudo chown -R "$(id -u):$(id -g)" ./data/spool` once before restarting so the non-root `node` user can write to existing spool directories.
 

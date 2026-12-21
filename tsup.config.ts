@@ -81,6 +81,7 @@ export default defineConfig({
   entry: {
     index: 'src/index.ts',
     worker: 'src/worker-main.ts',
+    ingest: 'src/ingest-main.ts',
   },
   format: ['esm'],
   target: 'node26',
