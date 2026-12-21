@@ -51,7 +51,9 @@ chmod 600 "$TMP_FILE"
 mv "$TMP_FILE" "$ENV_FILE"
 trap - EXIT
 
-mkdir -p "$REPO_ROOT/data/postgres" "$REPO_ROOT/data/redis" "$REPO_ROOT/data/spool"
+mkdir -p "$REPO_ROOT/data/postgres" "$REPO_ROOT/data/redis" \
+  "$REPO_ROOT/data/spool/pending" "$REPO_ROOT/data/spool/rejected" \
+  "$REPO_ROOT/data/spool/recycle-bin" "$REPO_ROOT/data/spool/.tmp"
 
 echo "Created $ENV_FILE from $EXAMPLE_FILE with generated secrets."
 echo "Created local data directories under $REPO_ROOT/data/{postgres,redis,spool}."

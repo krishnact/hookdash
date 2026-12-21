@@ -106,6 +106,7 @@ sources:
 | `POSTGRES_DB` | `hookdash` | PostgreSQL container database name (`docker-compose.yml`). |
 | `REDIS_URL` | *(unset)* | Optional Redis URL (e.g. `redis://redis:6379` or `rediss://...`). |
 | `DATA_DIR` | `./data` | Base local folder for `postgres/`, `redis/`, and `spool/` bind mounts. |
+| `PUID` / `PGID` | `1000` / `1000` | Non-root UID/GID used by the `hookdash` and `worker` containers so bind-mounted files (such as `data/spool`) are owned by your host user instead of `root`. |
 | `SPOOL_DIR` | `./data/spool` (`/app/spool` in Compose) | Directory for durable write-ahead disk spool (`pending/`, `rejected/`, `recycle-bin/`, `.tmp/`). |
 | `SPOOL_PENDING_WARN_THRESHOLD` | `1000` | Minimum `1`. Shows a dashboard warning banner when pending spool files on disk reach this count. |
 | `SPOOL_REJECTED_WARN_THRESHOLD` | `1000` | Minimum `1`. Shows a dashboard warning banner when rejected spool files on disk reach this count. |
