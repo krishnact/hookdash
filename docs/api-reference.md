@@ -23,11 +23,35 @@ Accepted token headers: `Authorization: Bearer <token>`, `X-API-Key: <token>`, o
 | `GET` | `/healthz` | Public | Liveness probe (always `200` while process is alive) |
 | `GET` | `/readyz` | Public | Readiness probe for Caddy / K8s (`200` when `up` + PG healthy, `503` otherwise) |
 | `GET` | `/api/health` | Public | Detailed readiness check including `checks.postgres`, `checks.redis`, `checks.spool`, and `rate_limiter` (`200` or `503`) |
-| `GET` | `/api/system/status` | Basic | System mode (`up` / `draining` / `shutting_down`), dependency checks, spool & queue counts (always `200`) |
-| `POST` | `/api/system/drain` | Basic | Mark instance down (`{ "reason": "maintenance" }`); health & ingestion immediately return `503` |
-| `POST` | `/api/system/resume` | Basic | Resume accepting traffic (`409` if shutting down) |
-| `POST` | `/api/system/spool/clear-rejected` | Basic | Move rejected spool files into `spool/recycle-bin` in a bounded non-blocking batch (up to 5,000 per call; preserves payloads) |
-| `POST` | `/api/system/spool/empty-recycle-bin` | Basic | Permanently delete files from `spool/recycle-bin` (requires `{ "confirm": true }`, up to 5,000 per call) |
+| `GET` | `/api/system/status` | Session/Basic | System mode (`up` / `draining` / `shutting_down`), dependency checks, spool & queue counts (always `200`) |
+| `POST` | `/api/system/drain` | Admin | Mark instance down (`{ "reason": "maintenance" }`); health & ingestion immediately return `503` |
+| `POST` | `/api/system/resume` | Admin | Resume accepting traffic (`409` if shutting down) |
+| `POST` | `/api/system/spool/clear-rejected` | Admin | Move rejected spool files into `spool/recycle-bin` in a bounded non-blocking batch (up to 5,000 per call; preserves payloads) |
+| `POST` | `/api/system/spool/empty-recycle-bin` | Admin | Permanently delete files from `spool/recycle-bin` (requires `{ "confirm": true }`, up to 5,000 per call) |
+
+---
+
+## Auth, Local Users, OIDC SSO & Live Runtime Limits
+
+See [Users, Roles & SSO / OIDC](./auth-and-sso.md) for the full RBAC matrix and Zitadel setup guide.
+
+| Method | Endpoint | Auth | Description |
+|---|---|---|---|
+| `GET` | `/api/auth/me` | Public | Current session state (`auth_enabled`, `authenticated`, `user`) |
+| `POST` | `/api/auth/login` | Public | Authenticate env admin or local DB user (`hd_session` cookie) |
+| `POST` | `/api/auth/logout` | Public | Revoke DB session and clear `hd_session` cookie |
+| `POST` | `/api/auth/change-password` | DB User | Change own password and revoke all other active sessions |
+| `GET` | `/api/auth/oidc/providers` | Public | Enabled SSO provider buttons (`id`, `slug`, `name`, `provider_type`) |
+| `GET` | `/api/auth/oidc/:slug/start` | Public | Start OIDC Authorization Code + PKCE (`S256`) flow |
+| `GET` | `/api/auth/oidc/:slug/callback` | Public | Validate `state`/`nonce`/PKCE, link/provision user, set `hd_session` cookie |
+| `GET` / `POST` | `/api/users` | Env Admin | List or create local DB users (`role`: `view` \| `admin`) |
+| `PUT` / `DELETE` | `/api/users/:id` | Env Admin | Update role/active status (disabling revokes sessions) or delete user |
+| `POST` | `/api/users/:id/reset-password` | Env Admin | Reset user password and revoke all active sessions |
+| `GET` / `POST` | `/api/oidc-providers` | Env Admin | List or create OIDC/SSO providers (never returns `client_secret`) |
+| `PUT` / `DELETE` | `/api/oidc-providers/:id` | Env Admin | Update or delete an OIDC/SSO provider |
+| `POST` | `/api/oidc-providers/:id/test` | Env Admin | Run live OIDC Discovery check against `issuer_url` |
+| `GET` / `PUT` / `DELETE` | `/api/settings/limits` | View (GET) / Admin | Read, live-override in PostgreSQL, or reset runtime limits to ENV defaults |
+| `GET` / `POST` / `DELETE` | `/api/settings/saved-filters` | Any User | Manage current user's private saved Event Log filters |
 
 ---
 

@@ -126,7 +126,8 @@ node dist/index.js start               # add --no-worker to run `node dist/worke
 | Guide | What's Inside |
 |---|---|
 | [Configuration & Backups](./docs/configuration.md) | `hookdash.config.yml` reference, environment variables, CLI flags, portable `./data` backup & restore |
-| [Security Guide](./docs/security.md) | Basic Auth, named many-to-many source auth tokens, signing secrets, VPN/TLS hardening for remote workers |
+| [Security Guide](./docs/security.md) | Auth overview, named many-to-many source auth tokens, signing secrets, VPN/TLS hardening for remote workers |
+| [Users, Roles & SSO / OIDC](./docs/auth-and-sso.md) | Local DB users (`view`/`admin`), password reset CLI, step-by-step **Zitadel** guide, Authentik/Keycloak/Google/Microsoft/Okta/Auth0/GitLab examples |
 | [Putting hookdash Behind Caddy](./docs/deployment-caddy.md) | Single-instance & load-balanced Caddyfiles, SSE `flush_interval -1`, drain mode, zero-downtime deploys |
 | [Deploying in Dokploy](./docs/deployment-dokploy.md) | Dokploy-ready Compose stack (no port conflicts) & separate managed PG/Redis + App + Worker setup |
 | [Adding Workers on Remote Machines](./docs/remote-workers.md) | `SKIP LOCKED` coordination, firewall/Tailscale setup, Docker Compose / CLI / `systemd` workers, connection budgeting |

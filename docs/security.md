@@ -8,14 +8,14 @@ hookdash is built for self-hosting where webhook ingestion must be reachable by 
 
 ## 1. Enable Web UI & API Authentication
 
-Always set **both** `HOOKDASH_USERNAME` and `HOOKDASH_PASSWORD` in production (the server refuses to start if only one is set):
+Always set **both** `HOOKDASH_USERNAME` and `HOOKDASH_PASSWORD` in production (the server refuses to start if only one is set). This account acts as the **environment super-admin** — the only user allowed to manage local DB users (`view`/`admin`) and **SSO / OpenID Connect** providers (**Zitadel**, Authentik, Keycloak, Google, Microsoft, Okta, Auth0, GitLab, generic OIDC). See [Users, Roles & SSO / OIDC](./auth-and-sso.md) for setup guides and the full RBAC matrix.
 
 ```env
 HOOKDASH_USERNAME=admin
 HOOKDASH_PASSWORD=<strong-random-64-char-secret>
 ```
 
-When enabled, HTTP Basic Auth protects the Dashboard and **all** `/api/*` endpoints (including `/api/auth-tokens`, `/api/system/drain`, `/api/system/resume`, `/api/cron-jobs`, `/api/settings/*`, and `/api/diagnostics`).
+When enabled, session cookies (`hd_session`) or HTTP Basic Auth protect the Dashboard API and **all** `/api/*` endpoints (including `/api/auth-tokens`, `/api/users`, `/api/oidc-providers`, `/api/system/drain`, `/api/system/resume`, `/api/cron-jobs`, `/api/settings/*`, and `/api/diagnostics`).
 
 **Routes that remain public by design:**
 

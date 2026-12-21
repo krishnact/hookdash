@@ -1,0 +1,157 @@
+# Users, Roles & SSO / OpenID Connect (Zitadel & Others)
+
+[← Back to README](../README.md) · [Security Guide](./security.md) · [Configuration](./configuration.md) · [API Reference](./api-reference.md)
+
+hookdash supports **three layers of authentication** working together through `HttpOnly` session cookies (`hd_session`) and optional HTTP Basic Auth for CLI/API scripts:
+
+1. **Environment super-admin** (`HOOKDASH_USERNAME` / `HOOKDASH_PASSWORD` in `.env`) — **the only principal allowed to create/manage local users and SSO providers**.
+2. **Local PostgreSQL-backed users** — hashed with **`bcryptjs`** (cost `12`), two roles (`view` and `admin`), self-service password change, per-user saved filters, and CLI password reset script.
+3. **OpenID Connect (OIDC) SSO providers** — powered by the OpenID Certified™ **`openid-client` v6** library (Authorization Code + **PKCE `S256`**), supporting **Zitadel**, **Authentik**, **Keycloak**, **Google**, **Microsoft Entra ID**, **Okta**, **Auth0**, **GitLab**, and any generic OIDC provider.
+
+> **Default configuration note:** No local users and **no SSO providers are pre-configured by default**. Sign in using `HOOKDASH_USERNAME` / `HOOKDASH_PASSWORD` and add local users under **Settings → Users** or SSO providers under **Settings → SSO / OIDC**. Runtime limits in `.env` (`SPOOL_*`, `SHUTDOWN_*`, `ALLOW_WEBHOOK_LOOPS`, `HOOKDASH_METRICS_PUBLIC`) are **starting defaults only** and can be overridden live in **Settings → Limits**.
+
+---
+
+## Roles & Permissions Matrix
+
+| Action | Env Admin (`HOOKDASH_USERNAME`) | DB User (`admin`) | DB User (`view`) |
+| --- | :---: | :---: | :---: |
+| View Events, Analytics, Sources, Endpoints, Diagnostics, Settings | ✅ | ✅ | ✅ |
+| Manage own Saved Event Log Filters | ✅ | ✅ | ✅ |
+| Change own password | Via `.env` | Local users only | Local users only |
+| Create/edit/delete Sources, Endpoints, Tokens, Cron Jobs | ✅ | ✅ | ❌ (`403`) |
+| Bulk retry/cancel events, Playground, Drain/Resume, Spool cleanup | ✅ | ✅ | ❌ (`403`) |
+| Edit Settings (Retry, Worker, Limits, Retention) & Backup/Restore | ✅ | ✅ | ❌ (`403`) |
+| Secrets-bearing exports (`/sources/export`, `/endpoints/export`, `/backup/export`, `/metrics`) | ✅ | ✅ | ❌ (`403`) |
+| Create/edit/disable/delete **Local Users** (`/api/users*`) | **✅ (exclusive)** | ❌ (`403`) | ❌ (`403`) |
+| Create/edit/delete/test **SSO / OIDC Providers** (`/api/oidc-providers*`) | **✅ (exclusive)** | ❌ (`403`) | ❌ (`403`) |
+
+> **Zero-config local dev:** If `HOOKDASH_USERNAME`/`HOOKDASH_PASSWORD` are unset **and** there are no DB users and no enabled OIDC providers, authentication stays disabled. As soon as any of the three is configured, login is enforced automatically.
+
+---
+
+## Integrating with Zitadel (Step-by-Step)
+
+hookdash includes a built-in **Zitadel** preset supporting both **Public PKCE** (recommended, no secret to rotate) and **Confidential (Client Secret)** web apps, plus Zitadel's `urn:zitadel:iam:org:project:roles` object-map claim out of the box.
+
+### Step 1: Create the Project & Roles in Zitadel
+
+1. Open your **Zitadel Console** → **Projects** → **Create New Project** (e.g. `hookdash`).
+2. Inside the project, open **Roles** → **New** and add:
+   - Role key: `hookdash-admin` *(Display name: `Hookdash Admin`)*
+   - Role key: `hookdash-view` *(Display name: `Hookdash Viewer` — optional; unmatched users get `Default Role`)*
+3. In the project's **General / Settings**, enable **"Assert Roles on Authentication"** (so Zitadel includes `urn:zitadel:iam:org:project:roles` in the ID Token and UserInfo response).
+4. Grant your user(s) the `hookdash-admin` role under **Authorizations → New**.
+
+### Step 2: Create the Web Application in Zitadel
+
+1. Inside the `hookdash` project, click **Applications → New**.
+2. **Name:** `hookdash-dashboard`
+3. **Type:** **Web**
+4. **Authentication Method:**
+   - **PKCE** *(recommended — no client secret required)*, **or**
+   - **Basic** *(confidential client — copy the generated Client Secret)*
+5. **Redirect URIs:** Add the exact hookdash callback URL:
+   ```text
+   https://hookdash.example.com/api/auth/oidc/zitadel/callback
+   ```
+   *(For local/LAN testing without TLS, use e.g. `http://10.44.4.150:9090/api/auth/oidc/zitadel/callback` and enable **Dev Mode** in Zitadel.)*
+6. **Grant Types:** `Authorization Code` (keep `PKCE` enabled).
+7. **Token Settings:** Enable **"User roles inside ID Token"** (recommended — UserInfo is also queried as fallback).
+8. Copy the **Client ID** (and **Client Secret** if using `Basic` auth).
+
+### Step 3: Add Zitadel in Hookdash
+
+1. Sign in to Hookdash as your env-defined admin (`HOOKDASH_USERNAME`).
+2. Go to **Settings → SSO / OIDC** (`/settings/sso`) and click **+ Add Provider**.
+3. Select preset **Zitadel** and fill in:
+
+| Field | Example Value |
+| --- | --- |
+| **Button Display Name** | `Zitadel` |
+| **URL Slug** | `zitadel` *(must match your Redirect URI)* |
+| **Issuer URL** | `https://auth.example.com` *(your Zitadel instance root URL — no trailing `/oauth/v2/...`)* |
+| **Client ID** | `<your Zitadel Client ID>` |
+| **Client Secret** | *(leave blank for PKCE app, or paste secret for confidential `Basic` app)* |
+| **Scopes** | `openid profile email urn:zitadel:iam:org:project:roles` |
+| **Default Role** | `view` *(least-privilege default for anyone without the admin role)* |
+| **Admin Claim Name** | `urn:zitadel:iam:org:project:roles` |
+| **Admin Claim Value** | `hookdash-admin` |
+| **Auto-create local user accounts** | Checked *(provisions a linked `users` row automatically on first login)* |
+| **Enabled** | Checked |
+
+4. Click **Add Provider**, then click **Test** in the table to verify live OIDC Discovery (`/.well-known/openid-configuration`).
+5. Sign out — the Login page now displays **Sign in with Zitadel**.
+
+### Common Zitadel Troubleshooting
+
+- **`redirect_uri mismatch`:** Ensure the callback URI registered in Zitadel matches the exact scheme/host/port shown in **Settings → SSO / OIDC** (behind Caddy/Dokploy, verify your proxy forwards `X-Forwarded-Proto: https` and `X-Forwarded-Host`).
+- **Admin user signs in as `view` instead of `admin`:**
+  1. Confirm the Zitadel project has **"Assert Roles on Authentication"** enabled.
+  2. Confirm **Scopes** includes `urn:zitadel:iam:org:project:roles`.
+  3. Confirm **Admin Claim Value** matches the exact **Role Key** (`hookdash-admin`), not the display name.
+  4. Users are re-evaluated on every SSO login — sign out and back in after updating roles.
+- **Discovery fails over `http://` LAN/dev:** `hookdash` automatically allows `http://` discovery when the Issuer URL explicitly starts with `http://`, while enforcing HTTPS for `https://` issuers.
+
+---
+
+## Configuration Examples for Other Popular Providers
+
+All providers are added in **Settings → SSO / OIDC → + Add Provider**. Callback URI is always:
+
+```text
+https://<your-hookdash-host>/api/auth/oidc/<slug>/callback
+```
+
+| Provider | Issuer URL Example | Default Scopes | Admin Claim Name | Admin Claim Value Example |
+| --- | --- | --- | --- | --- |
+| **Authentik** | `https://authentik.example.com/application/o/hookdash/` | `openid profile email` | `groups` | `hookdash-admins` |
+| **Keycloak** | `https://keycloak.example.com/realms/main` | `openid profile email` | `realm_access.roles` | `hookdash-admin` |
+| **Google** | `https://accounts.google.com` | `openid profile email` | `hd` *(optional Workspace domain)* | `example.com` |
+| **Microsoft Entra ID** | `https://login.microsoftonline.com/<TENANT_ID>/v2.0` | `openid profile email` | `roles` | `hookdash.admin` |
+| **Okta** | `https://your-org.okta.com/oauth2/default` | `openid profile email` | `groups` | `hookdash-admin` |
+| **Auth0** | `https://your-tenant.us.auth0.com/` | `openid profile email` | `https://hookdash.example.com/roles` | `admin` |
+| **GitLab** | `https://gitlab.com` | `openid profile email` | `groups` | `your-org/admins` |
+| **Authelia / Pocket ID / Generic OIDC** | `https://auth.example.com` | `openid profile email` | `groups` | `admin` |
+
+> **How role claim matching works:** hookdash matches literal claim keys first (required for Zitadel URNs containing `:` and `.`), then nested dotted paths (`realm_access.roles`). Values may be a **plain string**, an **array of strings**, or a **Zitadel-style object map** (matching keys).
+
+---
+
+## Local Users & Password Reset CLI
+
+### Manage Users in the UI
+Sign in as `HOOKDASH_USERNAME` → **Settings → Users** (`/settings/users`):
+- Create `view` or `admin` accounts (min 8-character password, optionally require change on first login).
+- Toggle **Active / Disabled** (disabling immediately revokes all active sessions).
+- Click **Reset PW** to set a new password and revoke all active sessions.
+- Delete a user (cascades sessions and deletes that user's saved filters).
+
+### Self-Service Password Change
+Logged-in local users click their username in the bottom-left sidebar (or go to **Settings → Account** `/settings/account`) to change their password. Changing a password immediately revokes all other active sessions.
+
+*(SSO accounts cannot set a local password — manage passwords inside your IdP. The env admin password is changed via `HOOKDASH_PASSWORD` in `.env`.)*
+
+### Reset a Forgotten Password via CLI
+
+```bash
+# Inside Docker Compose (interactive masked prompt)
+docker compose exec hookdash node scripts/reset-password.mjs --username alice
+
+# Standalone / bare-metal
+npm run user:reset-password -- --username alice
+
+# Non-interactive with unlock + force change on next login
+NEW_PASSWORD="strong-new-password" node scripts/reset-password.mjs \
+  --username alice \
+  --unlock \
+  --must-change
+```
+
+---
+
+## Reverse Proxy & Multi-Replica Notes
+
+- **Caddy / Traefik / Dokploy:** hookdash reads `X-Forwarded-Proto` and `X-Forwarded-Host` to build the exact `https://` redirect URI and mark session cookies `Secure`.
+- **Optional `OIDC_STATE_SECRET`:** Short-lived (`10 min`) OIDC PKCE transaction cookies (`hd_oidc_tx`) are HMAC-signed using `HOOKDASH_PASSWORD` by default. If you run multiple API replicas *without* `HOOKDASH_PASSWORD` set, set a shared random `OIDC_STATE_SECRET` in `.env` across all replicas so callbacks hitting another replica validate cleanly.
+- **Session cookie invalidation:** Rotating `HOOKDASH_PASSWORD` and restarting immediately invalidates all existing env-admin sessions.
