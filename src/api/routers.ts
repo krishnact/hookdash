@@ -13,6 +13,8 @@ import { buildDeliveryContext } from '../delivery/templates.js';
 import { requireWorkspace } from '../workspaces.js';
 import { invalidateRouteCache } from '../routing.js';
 import { ensureDefaultRouter } from '../default-router.js';
+import { parseTransformFailurePolicy, reprocessTransformFailed } from '../delivery/transform-failure.js';
+import { deliveryEvents } from '../delivery/worker.js';
 
 const ROUTER_NAME_REGEX = /^[a-z0-9-]+$/;
 
@@ -26,6 +28,7 @@ const routerBodySchema = z.object({
   notes: z.string().max(4000).nullable().optional(),
   event_filter: z.array(z.string()).nullable().optional(),
   transform_script: z.string().max(10000).nullable().optional(),
+  transform_failure_policy: z.enum(['passthrough', 'park']).optional(),
   source_ids: z.array(z.string().min(1)).optional(),
   endpoint_ids: z.array(z.string().min(1)).optional(),
   active: z.boolean().optional(),
@@ -41,6 +44,7 @@ function serializeRouter(row: any, sourceIds: string[] = [], endpointIds: string
     notes: row.notes ?? null,
     event_filter: row.event_filter ? JSON.parse(row.event_filter) : null,
     transform_script: row.transform_script ?? null,
+    transform_failure_policy: parseTransformFailurePolicy(row.transform_failure_policy),
     is_default: Number(row.is_default) === 1,
     active: Number(row.active) === 1,
     source_ids: sourceIds,
@@ -131,7 +135,7 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
     if (!ws) return;
     await ensureDefaultRouter(db, ws.id);
     const res = await db.query(
-      `SELECT r.name, r.notes, r.event_filter, r.transform_script, r.is_default, r.active,
+      `SELECT r.name, r.notes, r.event_filter, r.transform_script, r.transform_failure_policy, r.is_default, r.active,
               COALESCE(
                 JSON_AGG(DISTINCT s.name) FILTER (WHERE s.name IS NOT NULL),
                 '[]'::json
@@ -155,6 +159,7 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
       notes: r.notes ?? null,
       event_filter: r.event_filter ? JSON.parse(r.event_filter) : null,
       transform_script: r.transform_script ?? null,
+      transform_failure_policy: parseTransformFailurePolicy(r.transform_failure_policy),
       is_default: Number(r.is_default) === 1,
       active: Number(r.active) === 1,
       source_names: Array.isArray(r.source_names) ? r.source_names : [],
@@ -220,6 +225,7 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
           continue;
         }
       }
+      const failurePolicy = parseTransformFailurePolicy(item.transform_failure_policy);
 
       const isDefault = Boolean(item.is_default) || name === 'default';
       const existing = isDefault
@@ -286,13 +292,14 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
       if (routerId) {
         await db.query(
           `UPDATE routers
-           SET name = $1, notes = $2, event_filter = $3, transform_script = $4, active = $5
-           WHERE id = $6 AND workspace_id = $7`,
+           SET name = $1, notes = $2, event_filter = $3, transform_script = $4, transform_failure_policy = $5, active = $6
+           WHERE id = $7 AND workspace_id = $8`,
           [
             isDefault ? 'default' : name,
             notes.value,
             item.event_filter ? JSON.stringify(item.event_filter) : null,
             transform,
+            failurePolicy,
             item.active === false ? 0 : 1,
             routerId,
             ws.id,
@@ -302,8 +309,8 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
       } else {
         routerId = `rtr_${nanoid(12)}`;
         await db.query(
-          `INSERT INTO routers (id, workspace_id, name, notes, event_filter, transform_script, is_default, active)
-           VALUES ($1, $2, $3, $4, $5, $6, 0, $7)`,
+          `INSERT INTO routers (id, workspace_id, name, notes, event_filter, transform_script, transform_failure_policy, is_default, active)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8)`,
           [
             routerId,
             ws.id,
@@ -311,6 +318,7 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
             notes.value,
             item.event_filter ? JSON.stringify(item.event_filter) : null,
             transform,
+            failurePolicy,
             item.active === false ? 0 : 1,
           ],
         );
@@ -359,8 +367,8 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
     const id = `rtr_${nanoid(12)}`;
     try {
       await db.query(
-        `INSERT INTO routers (id, workspace_id, name, notes, event_filter, transform_script, is_default, active)
-         VALUES ($1, $2, $3, $4, $5, $6, 0, $7)`,
+        `INSERT INTO routers (id, workspace_id, name, notes, event_filter, transform_script, transform_failure_policy, is_default, active)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8)`,
         [
           id,
           ws.id,
@@ -368,6 +376,7 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
           notes.value,
           parsed.data.event_filter ? JSON.stringify(parsed.data.event_filter) : null,
           transform,
+          parseTransformFailurePolicy(parsed.data.transform_failure_policy),
           parsed.data.active === false ? 0 : 1,
         ],
       );
@@ -430,12 +439,16 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
         if (syntaxError) return reply.status(400).send({ error: syntaxError });
       }
     }
+    const nextFailurePolicy =
+      parsed.data.transform_failure_policy !== undefined
+        ? parseTransformFailurePolicy(parsed.data.transform_failure_policy)
+        : parseTransformFailurePolicy(existing.transform_failure_policy);
 
     try {
       await db.query(
         `UPDATE routers
-         SET name = $1, notes = $2, event_filter = $3, transform_script = $4, active = $5
-         WHERE id = $6 AND workspace_id = $7`,
+         SET name = $1, notes = $2, event_filter = $3, transform_script = $4, transform_failure_policy = $5, active = $6
+         WHERE id = $7 AND workspace_id = $8`,
         [
           parsed.data.name ?? existing.name,
           nextNotes,
@@ -443,6 +456,7 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
             ? (parsed.data.event_filter ? JSON.stringify(parsed.data.event_filter) : null)
             : existing.event_filter,
           nextTransform,
+          nextFailurePolicy,
           parsed.data.active !== undefined ? (parsed.data.active ? 1 : 0) : existing.active,
           id,
           ws.id,
@@ -529,6 +543,21 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
     if (!res.rows[0]) return reply.status(404).send({ error: 'Router not found' });
     const membership = await loadMembership(db, id);
     return serializeRouter(res.rows[0], membership.sourceIds, membership.endpointIds);
+  });
+
+  fastify.post('/:id/reprocess-transform-failed', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
+    const { id } = request.params as { id: string };
+    const existing = await db.query('SELECT id FROM routers WHERE id = $1 AND workspace_id = $2', [id, ws.id]);
+    if (!existing.rows[0]) return reply.status(404).send({ error: 'Router not found' });
+    const result = await reprocessTransformFailed(db, { workspaceId: ws.id, routerId: id });
+    if (result.requeued > 0) {
+      await db.query("SELECT pg_notify('hookrelay_queue_wake', $1)", [id]);
+      deliveryEvents.emit('queue:wake');
+      await fastify.forceWakeWorker?.().catch(() => {});
+    }
+    return { success: true, ...result };
   });
 
   fastify.post('/transform/preview', async (request, reply) => {

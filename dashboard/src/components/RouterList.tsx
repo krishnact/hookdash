@@ -15,6 +15,7 @@ export interface RouterItem {
   notes?: string | null;
   event_filter?: string[] | null;
   transform_script?: string | null;
+  transform_failure_policy?: 'passthrough' | 'park';
   is_default: boolean;
   active: boolean;
   source_ids: string[];

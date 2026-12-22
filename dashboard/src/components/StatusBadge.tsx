@@ -1,5 +1,5 @@
 interface StatusBadgeProps {
-  status: 'pending' | 'success' | 'failed' | 'retrying' | 'dead';
+  status: 'pending' | 'success' | 'failed' | 'retrying' | 'dead' | 'transform_failed';
 }
 
 const STATUS_META: Record<StatusBadgeProps['status'], { label: string; className: string }> = {
@@ -8,6 +8,7 @@ const STATUS_META: Record<StatusBadgeProps['status'], { label: string; className
   retrying: { label: 'Retrying', className: 'badge badge-retrying' },
   failed: { label: 'Failed', className: 'badge badge-failed' },
   dead: { label: 'Dead Letter', className: 'badge badge-dead' },
+  transform_failed: { label: 'Transform Failed', className: 'badge badge-transform-failed' },
 };
 
 export function StatusBadge({ status }: StatusBadgeProps) {

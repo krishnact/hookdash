@@ -9,6 +9,7 @@ import { getNextRetryDelay, shouldRetry } from './retry.js';
 import { getDeliverySettings, settingsEvents } from './settings.js';
 import { EndpointRateLimiter } from './rate-limiter.js';
 import { applyTransform } from './transform.js';
+import { parseTransformFailurePolicy } from './transform-failure.js';
 import { deliveryExcludedByDecisions } from './router-dispatch.js';
 import { buildDeliveryContext, renderHeadersTemplate } from './templates.js';
 import { appendQueryParamsToUrl, flattenObjectToQueryParams } from './query-params.js';
@@ -19,6 +20,12 @@ import { firstEligibleDueSql } from './delay.js';
 export const deliveryEvents = new EventEmitter();
 
 const STALE_LOCK_MS = 5 * 60 * 1000; // Reclaim locks older than 5 minutes after a crashed worker
+
+function transformPolicyForStage(delivery: any, stage: string): 'passthrough' | 'park' {
+  return parseTransformFailurePolicy(
+    stage === 'router' ? delivery.router_transform_failure_policy : delivery.endpoint_transform_failure_policy,
+  );
+}
 
 function toMs(ts: Date | string | null | undefined): number {
   if (!ts) return Date.now();
@@ -633,9 +640,11 @@ export class DeliveryWorker {
                 e.batch_size AS endpoint_batch_size,
                 e.batch_window_ms AS endpoint_batch_window_ms,
                 e.transform_script AS endpoint_transform_script,
+                e.transform_failure_policy AS endpoint_transform_failure_policy,
                 r.id AS router_id,
                 r.name AS router_name,
                 r.transform_script AS router_transform_script,
+                r.transform_failure_policy AS router_transform_failure_policy,
                 ev.body AS event_body, ev.headers AS event_headers,
                 ev.event_type AS event_type,
                 ev.received_at AS event_received_at,
@@ -1020,16 +1029,30 @@ export class DeliveryWorker {
           eventHeaders = transformed.headers;
         } catch (err) {
           const errorMsg = `${stage.label} transform error: ${(err as Error).message}`;
-          const attempts = d.attempts + 1;
-          const completedAt = new Date().toISOString();
+          if (transformPolicyForStage(d, stage.label) === 'passthrough') {
+            continue;
+          }
           const res = await this.db.query(
-            `UPDATE deliveries SET status = 'dead', attempts = $1, next_retry_at = NULL, last_status_code = NULL,
-             last_response_body = '', last_error = $2, completed_at = $3, locked_by = NULL, locked_at = NULL, lock_token = NULL
-             WHERE id = $4 AND lock_token IS NOT DISTINCT FROM $5`,
-            [attempts, errorMsg, completedAt, d.id, d.lock_token ?? null],
+            `UPDATE deliveries SET status = 'transform_failed', next_retry_at = NULL, last_status_code = NULL,
+             last_response_body = '', last_error = $1, completed_at = NULL, transform_failed_stage = $2,
+             locked_by = NULL, locked_at = NULL, lock_token = NULL
+             WHERE id = $3 AND lock_token IS NOT DISTINCT FROM $4`,
+            [errorMsg, stage.label, d.id, d.lock_token ?? null],
           );
           if ((res.rowCount ?? 0) > 0) {
-            metrics.recordDelivery('dead');
+            metrics.recordDelivery('transform_failed');
+            deliveryEvents.emit('delivery:update', {
+              id: d.id,
+              event_id: d.event_id,
+              endpoint_id: d.endpoint_id,
+              endpoint_url: d.endpoint_url,
+              status: 'transform_failed',
+              attempts: d.attempts,
+              next_retry_at: null,
+              last_status_code: null,
+              last_error: errorMsg,
+              completed_at: null,
+            });
           } else {
             console.warn(`[hookrelay-worker:${this.workerId}] Ignored stale transform-error update for delivery ${d.id}`);
           }
@@ -1340,30 +1363,32 @@ export class DeliveryWorker {
         outgoingHeaders = transformed.headers;
       } catch (err) {
         errorMsg = `${stage.label} transform error: ${(err as Error).message}`;
-        const attempts = d.attempts + 1;
-        const completedAt = new Date().toISOString();
+        if (transformPolicyForStage(d, stage.label) === 'passthrough') {
+          continue;
+        }
         const res = await this.db.query(
-          `UPDATE deliveries SET status = 'dead', attempts = $1, next_retry_at = NULL, last_status_code = NULL,
-           last_response_body = '', last_error = $2, completed_at = $3, locked_by = NULL, locked_at = NULL, lock_token = NULL
-           WHERE id = $4 AND lock_token IS NOT DISTINCT FROM $5`,
-          [attempts, errorMsg, completedAt, d.id, d.lock_token ?? null],
+          `UPDATE deliveries SET status = 'transform_failed', next_retry_at = NULL, last_status_code = NULL,
+           last_response_body = '', last_error = $1, completed_at = NULL, transform_failed_stage = $2,
+           locked_by = NULL, locked_at = NULL, lock_token = NULL
+           WHERE id = $3 AND lock_token IS NOT DISTINCT FROM $4`,
+          [errorMsg, stage.label, d.id, d.lock_token ?? null],
         );
         if ((res.rowCount ?? 0) === 0) {
           console.warn(`[hookrelay-worker:${this.workerId}] Ignored stale transform-error update for delivery ${d.id}`);
           return;
         }
-        metrics.recordDelivery('dead');
+        metrics.recordDelivery('transform_failed');
         deliveryEvents.emit('delivery:update', {
           id: d.id,
           event_id: d.event_id,
           endpoint_id: d.endpoint_id,
           endpoint_url: d.endpoint_url,
-          status: 'dead',
-          attempts,
+          status: 'transform_failed',
+          attempts: d.attempts,
           next_retry_at: null,
           last_status_code: null,
           last_error: errorMsg,
-          completed_at: completedAt,
+          completed_at: null,
         });
         return;
       }

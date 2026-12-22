@@ -121,6 +121,13 @@ export const api = {
     all_matching?: boolean;
     filters?: Record<string, any>;
   }) => request('/api/events/bulk/retry', { method: 'POST', body: JSON.stringify(data) }),
+  reprocessTransformFailedEvents: (data: {
+    ids?: string[];
+    all_matching?: boolean;
+    filters?: Record<string, any>;
+  } = {}) => request('/api/events/bulk/reprocess-transform-failed', { method: 'POST', body: JSON.stringify(data) }),
+  reprocessEventTransformFailed: (id: string) =>
+    request(`/api/events/${encodeURIComponent(id)}/reprocess-transform-failed`, { method: 'POST' }),
 
   // Sources
   getSources: () => request('/api/sources'),
@@ -185,6 +192,7 @@ export const api = {
     notes?: string | null;
     event_filter?: string[] | null;
     transform_script?: string | null;
+    transform_failure_policy?: 'passthrough' | 'park';
     source_ids?: string[];
     endpoint_ids?: string[];
     active?: boolean;
@@ -196,6 +204,7 @@ export const api = {
       notes?: string | null;
       event_filter?: string[] | null;
       transform_script?: string | null;
+      transform_failure_policy?: 'passthrough' | 'park';
       source_ids?: string[];
       endpoint_ids?: string[];
       active?: boolean;
@@ -208,6 +217,8 @@ export const api = {
   exportRouters: () => request('/api/routers/export'),
   importRouters: (data: unknown) =>
     request('/api/routers/import', { method: 'POST', body: JSON.stringify(data) }),
+  reprocessRouterTransformFailed: (id: string) =>
+    request(`/api/routers/${id}/reprocess-transform-failed`, { method: 'POST' }),
 
   // Endpoints
   getEndpoints: () => request('/api/endpoints'),
@@ -221,6 +232,8 @@ export const api = {
   importEndpoints: (data: unknown) =>
     request('/api/endpoints/import', { method: 'POST', body: JSON.stringify(data) }),
   testEndpoint: (id: string) => request(`/api/endpoints/${id}/test`, { method: 'POST' }),
+  reprocessEndpointTransformFailed: (id: string) =>
+    request(`/api/endpoints/${id}/reprocess-transform-failed`, { method: 'POST' }),
   previewTransform: (data: {
     script: string;
     payload: unknown;

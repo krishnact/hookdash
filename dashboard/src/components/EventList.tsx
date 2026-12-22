@@ -177,6 +177,7 @@ const STATUS_OPTIONS = [
   { value: 'retrying', label: 'Retrying' },
   { value: 'failed', label: 'Failed' },
   { value: 'dead', label: 'Dead Letter' },
+  { value: 'transform_failed', label: 'Transform Failed' },
 ];
 
 export function EventList({
@@ -437,6 +438,34 @@ export function EventList({
       ? { all_matching: true, filters: currentFilters() }
       : { ids: [...selectedIds] };
 
+  const handleReprocessTransformFailed = async (scope: 'all' | 'selected' = 'all') => {
+    const payload =
+      scope === 'selected' && hasSelection
+        ? buildPayload()
+        : {};
+    const ok = window.confirm(
+      scope === 'selected' && hasSelection
+        ? `Reprocess Transform Failed deliveries for ${effectiveSelectedCount.toLocaleString()} selected event(s)? Original timestamps are kept.`
+        : 'Reprocess all payloads parked as Transform Failed? Original timestamps are kept.',
+    );
+    if (!ok) return;
+    try {
+      setBusy(true);
+      setFeedback(null);
+      const res = await api.reprocessTransformFailedEvents(payload);
+      setFeedback({
+        type: 'success',
+        message: `Requeued ${Number(res.requeued ?? 0).toLocaleString()} parked delivery(ies). ${Number(res.still_failed ?? 0).toLocaleString()} still failed, ${Number(res.dropped ?? 0).toLocaleString()} dropped.`,
+      });
+      if (scope === 'selected') clearSelection();
+      onEventsChanged?.();
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err.message || 'Failed to reprocess Transform Failed payloads.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleBulkRetry = async () => {
     if (!hasSelection) return;
     if (selectAllMatching || effectiveSelectedCount > 20) {
@@ -574,6 +603,14 @@ export function EventList({
             onLoad={loadSavedFilter}
             onFeedback={setFeedback}
           />
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => handleReprocessTransformFailed('all')}
+            disabled={busy}
+          >
+            Reprocess Transform Failed
+          </button>
           <span className="badge badge-neutral mono">{total.toLocaleString()} total</span>
         </div>
       </div>
@@ -1020,6 +1057,14 @@ export function EventList({
             <button
               type="button"
               className="btn btn-secondary btn-xs"
+              onClick={() => handleReprocessTransformFailed('selected')}
+              disabled={busy}
+            >
+              Reprocess Transform Failed
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
               style={{ borderColor: 'var(--error-border)', color: '#fca5a5' }}
               onClick={handleBulkStopProcessing}
               disabled={busy}
@@ -1121,10 +1166,21 @@ export function EventList({
               events.map((ev: any) => {
                 const isSelected = selectAllMatching || selectedIds.has(ev.id);
 
-                let overallStatus: 'pending' | 'success' | 'failed' | 'retrying' | 'dead' = 'pending';
-                if (ev.success_count > 0 && ev.failed_count === 0) {
+                let overallStatus: 'pending' | 'success' | 'failed' | 'retrying' | 'dead' | 'transform_failed' = 'pending';
+                if (
+                  ev.success_count > 0 &&
+                  ev.failed_count === 0 &&
+                  (ev.transform_failed_count ?? 0) === 0 &&
+                  (ev.pending_count ?? 0) === 0
+                ) {
                   overallStatus = 'success';
-                } else if (ev.dead_count > 0 && ev.dead_count === ev.failed_count && ev.success_count === 0 && (ev.pending_count ?? 0) === 0) {
+                } else if (
+                  (ev.transform_failed_count ?? 0) > 0 &&
+                  (ev.pending_count ?? 0) === 0 &&
+                  ev.failed_count === 0
+                ) {
+                  overallStatus = 'transform_failed';
+                } else if (ev.dead_count > 0 && ev.dead_count === ev.failed_count && ev.success_count === 0 && (ev.pending_count ?? 0) === 0 && (ev.transform_failed_count ?? 0) === 0) {
                   overallStatus = 'dead';
                 } else if (ev.failed_count > 0) {
                   overallStatus = 'failed';

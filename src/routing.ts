@@ -11,6 +11,7 @@ export interface RouteMatch {
   router_name: string;
   router_event_filter: string | null;
   router_transform_script: string | null;
+  router_transform_failure_policy?: string | null;
   endpoint_id: string;
   endpoint_name: string | null;
   endpoint_url: string;
@@ -58,6 +59,7 @@ async function loadRoutesFromDb(
             r.name AS router_name,
             r.event_filter AS router_event_filter,
             r.transform_script AS router_transform_script,
+            r.transform_failure_policy AS router_transform_failure_policy,
             e.id AS endpoint_id,
             e.name AS endpoint_name,
             e.url AS endpoint_url,
@@ -140,13 +142,14 @@ export async function insertRouteDeliveries(
     receivedAt?: string | Date | null;
     immediate?: boolean;
     idPrefix?: string;
-    status?: 'pending' | 'dead';
+    status?: 'pending' | 'dead' | 'transform_failed';
     lastError?: string | null;
     maxRetries?: number | null;
     delayMs?: number;
     deferUntil?: string | null;
     transformedBody?: string | null;
     transformedHeaders?: Record<string, string> | null;
+    transformFailedStage?: 'router' | 'endpoint' | null;
   },
 ): Promise<string[]> {
   const ids: string[] = [];
@@ -154,7 +157,7 @@ export async function insertRouteDeliveries(
   for (const route of opts.routes) {
     const deliveryId = opts.idPrefix ? `${opts.idPrefix}${nanoid(12)}` : nanoid();
     const firstEligibleAt =
-      opts.immediate || status !== 'pending'
+      opts.immediate || status === 'dead'
         ? null
         : computeDecisionEligibleAt(
             opts.receivedAt ?? new Date(),
@@ -165,9 +168,10 @@ export async function insertRouteDeliveries(
     await db.query(
       `INSERT INTO deliveries (
          id, event_id, router_id, endpoint_id, status, first_eligible_at, last_error,
-         completed_at, max_retries, router_transformed_body, router_transformed_headers
+         completed_at, max_retries, router_transformed_body, router_transformed_headers,
+         transform_failed_stage
        )
-       VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7, $8::timestamptz, $9, $10, $11)`,
+       VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7, $8::timestamptz, $9, $10, $11, $12)`,
       [
         deliveryId,
         opts.eventId,
@@ -180,6 +184,7 @@ export async function insertRouteDeliveries(
         opts.maxRetries ?? null,
         opts.transformedBody ?? null,
         opts.transformedHeaders ? JSON.stringify(opts.transformedHeaders) : null,
+        status === 'transform_failed' ? (opts.transformFailedStage ?? 'router') : null,
       ],
     );
     ids.push(deliveryId);

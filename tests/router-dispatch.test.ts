@@ -169,6 +169,60 @@ describe('Router transform decisions', () => {
     expect(String(dupInsert![1][6])).toContain('dedupe_key');
   });
 
+  it('parks router transform failures by default and preserves receipt-time eligibility', async () => {
+    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    await dispatchEventDeliveries(
+      { query } as any,
+      {
+        eventId: 'evt_park',
+        routes: [
+          route({
+            initial_delay_ms: 5000,
+            router_transform_script: 'throw new Error("boom");',
+          }),
+        ],
+        receivedAt: NOW,
+        workspace: { id: 'ws_default', slug: 'default' },
+        source: { id: 'src_1', name: 'orders', provider: 'generic' },
+        eventType: 'order.created',
+        headers: {},
+        body: '{}',
+      },
+    );
+    const insert = query.mock.calls.find(([sql]) => String(sql).includes('INSERT INTO deliveries'));
+    expect(insert![1][4]).toBe('transform_failed');
+    expect(insert![1][5]).toBe('2026-12-22T12:00:05.000Z');
+    expect(insert![1][7]).toBeNull();
+    expect(String(insert![1][6])).toContain('router transform error');
+    expect(insert![1][11]).toBe('router');
+  });
+
+  it('passes through a failed router transform when the policy is passthrough', async () => {
+    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    await dispatchEventDeliveries(
+      { query } as any,
+      {
+        eventId: 'evt_pass',
+        routes: [
+          route({
+            router_transform_script: 'throw new Error("boom");',
+            router_transform_failure_policy: 'passthrough',
+          }),
+        ],
+        receivedAt: NOW,
+        workspace: { id: 'ws_default', slug: 'default' },
+        source: { id: 'src_1', name: 'orders', provider: 'generic' },
+        eventType: 'order.created',
+        headers: { 'content-type': 'application/json' },
+        body: '{"id":"ord_1"}',
+      },
+    );
+    const insert = query.mock.calls.find(([sql]) => String(sql).includes('INSERT INTO deliveries'));
+    expect(insert![1][4]).toBe('pending');
+    expect(insert![1][9]).toBe('{"id":"ord_1"}');
+    expect(JSON.parse(insert![1][10])).toEqual({ 'content-type': 'application/json' });
+  });
+
   it('skips delay and dedupe on immediate replay', async () => {
     const query = vi.fn().mockResolvedValue({ rows: [{ dedupe_key: 'ord_1' }], rowCount: 1 });
     await dispatchEventDeliveries(

@@ -244,7 +244,7 @@ export class RetentionCleaner {
              WHERE e.received_at < $1::timestamptz
                AND NOT EXISTS (
                  SELECT 1 FROM deliveries d
-                 WHERE d.event_id = e.id AND d.status IN ('pending', 'retrying')
+                 WHERE d.event_id = e.id AND d.status IN ('pending', 'retrying', 'transform_failed')
                )
                AND ($2::boolean = FALSE OR NOT EXISTS (
                  SELECT 1 FROM deliveries d

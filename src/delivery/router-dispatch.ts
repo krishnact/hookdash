@@ -156,17 +156,35 @@ export async function dispatchEventDeliveries(
     }
 
     if (transformError) {
-      ids.push(
-        ...(await insertRouteDeliveries(db, {
-          eventId: input.eventId,
-          routes: routerRoutes,
-          receivedAt: input.receivedAt,
-          immediate: input.immediate,
-          idPrefix: input.idPrefix,
-          status: 'dead',
-          lastError: transformError,
-        })),
-      );
+      const policy = first.router_transform_failure_policy === 'passthrough' ? 'passthrough' : 'park';
+      if (policy === 'passthrough') {
+        ids.push(
+          ...(await insertRouteDeliveries(db, {
+            eventId: input.eventId,
+            routes: routerRoutes,
+            receivedAt: input.receivedAt,
+            immediate: input.immediate,
+            idPrefix: input.idPrefix,
+            status: 'pending',
+            lastError: transformError,
+            transformedBody: input.body,
+            transformedHeaders: input.headers,
+          })),
+        );
+      } else {
+        ids.push(
+          ...(await insertRouteDeliveries(db, {
+            eventId: input.eventId,
+            routes: routerRoutes,
+            receivedAt: input.receivedAt,
+            immediate: input.immediate,
+            idPrefix: input.idPrefix,
+            status: 'transform_failed',
+            lastError: transformError,
+            transformFailedStage: 'router',
+          })),
+        );
+      }
       continue;
     }
 

@@ -6,6 +6,7 @@ import { validateTransformScript } from '../delivery/transform.js';
 import { parseEndpointHttpSettings } from '../delivery/http-client.js';
 import { parseArtifactName, parseArtifactNotes } from '../artifact-meta.js';
 import { attachEndpointToDefaultRouter, attachSourceToDefaultRouter, ensureDefaultRouter } from '../default-router.js';
+import { parseTransformFailurePolicy } from '../delivery/transform-failure.js';
 
 let pool: Pool | null = null;
 let lastConnectionUrl: string | null = null;
@@ -104,6 +105,9 @@ async function applySchema(pgPool: Pool): Promise<void> {
   await pgPool.query(`ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS max_retries INTEGER`);
   await pgPool.query(`ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS router_transformed_body TEXT`);
   await pgPool.query(`ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS router_transformed_headers TEXT`);
+  await pgPool.query(`ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS transform_failed_stage TEXT`);
+  await pgPool.query(`ALTER TABLE routers ADD COLUMN IF NOT EXISTS transform_failure_policy TEXT NOT NULL DEFAULT 'park'`);
+  await pgPool.query(`ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS transform_failure_policy TEXT NOT NULL DEFAULT 'park'`);
   await pgPool.query(
     `INSERT INTO workspaces (id, slug, name, description, is_default)
      VALUES ('ws_default', 'default', 'Default', 'Default workspace for unqualified webhooks.', 1)
@@ -157,9 +161,9 @@ async function seedEndpoint(
     `INSERT INTO endpoints (
        id, workspace_id, url, name, notes, http_method, event_filter, headers, timeout_ms, max_retries,
        rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms,
-       drain_policy, batch_size, batch_window_ms, transform_script,
+       drain_policy, batch_size, batch_window_ms, transform_script, transform_failure_policy,
        connect_timeout_ms, allow_insecure_tls
-     ) VALUES ($1, 'ws_default', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
+     ) VALUES ($1, 'ws_default', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
     [
       endpointId,
       endpoint.url,
@@ -178,6 +182,7 @@ async function seedEndpoint(
       endpoint.batch?.size ?? null,
       endpoint.batch?.window_ms ?? null,
       endpoint.transform ?? null,
+      parseTransformFailurePolicy(endpoint.transform_failure_policy),
       http.value.connectTimeoutMs,
       http.value.allowInsecureTls ? 1 : 0,
     ],
@@ -263,13 +268,14 @@ export async function seedFromConfig(config: HookRelayConfig): Promise<void> {
       if (routerId) {
         await client.query(
           `UPDATE routers
-           SET name = $1, notes = $2, event_filter = $3, transform_script = $4, active = $5
-           WHERE id = $6 AND workspace_id = $7`,
+           SET name = $1, notes = $2, event_filter = $3, transform_script = $4, transform_failure_policy = $5, active = $6
+           WHERE id = $7 AND workspace_id = $8`,
           [
             isDefault ? 'default' : router.name,
             notes.value,
             router.events ? JSON.stringify(router.events) : null,
             transform,
+            parseTransformFailurePolicy(router.transform_failure_policy),
             router.active === false ? 0 : 1,
             routerId,
             'ws_default',
@@ -278,14 +284,15 @@ export async function seedFromConfig(config: HookRelayConfig): Promise<void> {
       } else {
         routerId = generateId('rtr_');
         await client.query(
-          `INSERT INTO routers (id, workspace_id, name, notes, event_filter, transform_script, is_default, active)
-           VALUES ($1, 'ws_default', $2, $3, $4, $5, 0, $6)`,
+          `INSERT INTO routers (id, workspace_id, name, notes, event_filter, transform_script, transform_failure_policy, is_default, active)
+           VALUES ($1, 'ws_default', $2, $3, $4, $5, $6, 0, $7)`,
           [
             routerId,
             router.name,
             notes.value,
             router.events ? JSON.stringify(router.events) : null,
             transform,
+            parseTransformFailurePolicy(router.transform_failure_policy),
             router.active === false ? 0 : 1,
           ],
         );

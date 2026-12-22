@@ -530,6 +530,13 @@ body {
 }
 .badge-dead .badge-dot { background: var(--dead-color); }
 
+.badge-transform-failed {
+  background: rgba(251, 146, 60, 0.12);
+  border-color: rgba(251, 146, 60, 0.28);
+  color: #fdba74;
+}
+.badge-transform-failed .badge-dot { background: #fb923c; }
+
 .badge-neutral {
   background: rgba(255, 255, 255, 0.04);
   border-color: var(--border-color);

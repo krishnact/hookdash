@@ -1,5 +1,6 @@
 // ─── Event Status ───────────────────────────────────────────────
-export type DeliveryStatus = 'pending' | 'success' | 'failed' | 'retrying' | 'dead';
+export type DeliveryStatus = 'pending' | 'success' | 'failed' | 'retrying' | 'dead' | 'transform_failed';
+export type TransformFailurePolicy = 'passthrough' | 'park';
 export type CircuitState = 'closed' | 'open' | 'half-open';
 export type DrainPolicy = 'fifo' | 'lifo' | 'random';
 
@@ -49,6 +50,7 @@ export interface Endpoint {
   batch_size: number | null;
   batch_window_ms: number | null;
   transform_script: string | null;
+  transform_failure_policy?: TransformFailurePolicy;
   active: number;
   circuit_state: CircuitState;
   circuit_failure_count: number;
@@ -150,6 +152,7 @@ export interface EndpointConfig {
   drain_policy?: DrainPolicy;
   batch?: BatchConfig;
   transform?: string;
+  transform_failure_policy?: TransformFailurePolicy;
   http_method?: 'POST' | 'GET';
 }
 
@@ -158,6 +161,7 @@ export interface RouterConfig {
   notes?: string;
   events?: string[];
   transform?: string;
+  transform_failure_policy?: TransformFailurePolicy;
   sources: string[];
   endpoints: string[];
   active?: boolean;

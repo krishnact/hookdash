@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api/client.ts';
 import { CodeEditor } from './CodeEditor.tsx';
 import { TransformEditor } from './TransformEditor.tsx';
+import { TransformFailurePolicyFields, type TransformFailurePolicy } from './TransformFailurePolicyFields.tsx';
 import { ArrowLeftIcon, XIcon } from './Icons.tsx';
 
 interface EndpointFormProps {
@@ -36,6 +37,8 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
   const [batchSizeStr, setBatchSizeStr] = useState('');
   const [batchWindowMsStr, setBatchWindowMsStr] = useState('');
   const [transformScript, setTransformScript] = useState('');
+  const [transformFailurePolicy, setTransformFailurePolicy] = useState<TransformFailurePolicy>('park');
+  const [reprocessing, setReprocessing] = useState(false);
   const [active, setActive] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -99,6 +102,7 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
         setBatchSizeStr(ep.batch_size ? String(ep.batch_size) : '');
         setBatchWindowMsStr(ep.batch_window_ms ? String(ep.batch_window_ms) : '');
         setTransformScript(ep.transform_script || '');
+        setTransformFailurePolicy(ep.transform_failure_policy === 'passthrough' ? 'passthrough' : 'park');
         setActive(ep.active === true || Number(ep.active) === 1);
       } catch (err: any) {
         if (!cancelled) setLoadError(err.message || 'Failed to load endpoint');
@@ -231,6 +235,7 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
       batch_size,
       batch_window_ms,
       transform_script: transformScript.trim() ? transformScript : null,
+      transform_failure_policy: transformFailurePolicy,
       active,
     };
 
@@ -599,6 +604,31 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
           </span>
         </div>
       </section>
+
+      <TransformFailurePolicyFields
+        value={transformFailurePolicy}
+        onChange={setTransformFailurePolicy}
+        disabled={locked}
+        canReprocess={Boolean(endpointId)}
+        reprocessing={reprocessing}
+        onReprocess={async () => {
+          if (!endpointId) return;
+          if (!window.confirm('Reprocess payloads parked as Transform Failed for this endpoint? Original timestamps are kept.')) return;
+          try {
+            setReprocessing(true);
+            setFeedback(null);
+            const res = await api.reprocessEndpointTransformFailed(endpointId);
+            setFeedback({
+              type: 'success',
+              message: `Requeued ${res.requeued ?? 0} parked delivery(ies). ${res.still_failed ?? 0} still failed, ${res.dropped ?? 0} dropped.`,
+            });
+          } catch (err: any) {
+            setFeedback({ type: 'error', message: err.message || 'Failed to reprocess parked payloads.' });
+          } finally {
+            setReprocessing(false);
+          }
+        }}
+      />
 
       <TransformEditor
         value={transformScript}

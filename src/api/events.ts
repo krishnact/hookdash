@@ -14,6 +14,7 @@ import {
 import { requireWorkspace } from '../workspaces.js';
 import { resolveEventRoutes } from '../routing.js';
 import { dispatchEventDeliveries } from '../delivery/router-dispatch.js';
+import { reprocessTransformFailed } from '../delivery/transform-failure.js';
 
 export interface EventFilterInput {
   source?: string | string[];
@@ -255,7 +256,8 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
               COUNT(CASE WHEN d.status = 'success' THEN 1 END)::int AS success_count,
               COUNT(CASE WHEN d.status IN ('failed', 'retrying', 'dead') THEN 1 END)::int AS failed_count,
               COUNT(CASE WHEN d.status = 'pending' THEN 1 END)::int AS pending_count,
-              COUNT(CASE WHEN d.status = 'dead' THEN 1 END)::int AS dead_count
+              COUNT(CASE WHEN d.status = 'dead' THEN 1 END)::int AS dead_count,
+              COUNT(CASE WHEN d.status = 'transform_failed' THEN 1 END)::int AS transform_failed_count
        FROM events e
        JOIN sources s ON e.source_id = s.id
        LEFT JOIN deliveries d ON d.event_id = e.id
@@ -322,7 +324,7 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
            (SELECT COUNT(*)::int
             FROM deliveries d
             JOIN target t ON d.event_id = t.id
-            WHERE d.status IN ('pending', 'retrying')
+            WHERE d.status IN ('pending', 'retrying', 'transform_failed')
               AND d.locked_at IS NOT NULL
               AND d.locked_at >= NOW() - INTERVAL '5 minutes') AS skipped_in_flight`,
         target.params,
@@ -336,7 +338,7 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
            DELETE FROM deliveries d
            USING target t
            WHERE d.event_id = t.id
-             AND d.status IN ('pending', 'retrying')
+             AND d.status IN ('pending', 'retrying', 'transform_failed')
              AND (d.locked_at IS NULL OR d.locked_at < NOW() - INTERVAL '5 minutes')
            RETURNING d.event_id`,
           target.params,
@@ -363,7 +365,7 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
              completed_at = NOW()
          FROM target t
          WHERE d.event_id = t.id
-           AND d.status IN ('pending', 'retrying')
+           AND d.status IN ('pending', 'retrying', 'transform_failed')
            AND (d.locked_at IS NULL OR d.locked_at < NOW() - INTERVAL '5 minutes')
          RETURNING d.event_id`,
         target.params,
@@ -450,7 +452,7 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
          WHERE NOT EXISTS (
            SELECT 1 FROM deliveries d
            WHERE d.event_id = e.id
-             AND d.status IN ('pending', 'retrying')
+             AND d.status IN ('pending', 'retrying', 'transform_failed')
          )`,
         target.params,
       );
@@ -507,6 +509,39 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
       success: true,
       ...result,
     };
+  });
+
+  // POST /api/events/bulk/reprocess-transform-failed
+  fastify.post('/bulk/reprocess-transform-failed', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
+    const parsed = bulkRetrySchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply.status(400).send({ error: parsed.error.errors.map((e) => e.message).join('; ') });
+    }
+
+    let eventIds: string[] | undefined;
+    if (parsed.data.all_matching) {
+      const target = buildTargetEventsSql(parsed.data, ws.id);
+      if (!target) {
+        return reply.status(400).send({ error: 'Provide either non-empty ids or all_matching=true.' });
+      }
+      const matched = await db.query<{ id: string }>(target.sql, target.params);
+      eventIds = matched.rows.map((row) => row.id);
+    } else if (parsed.data.ids?.length) {
+      eventIds = parsed.data.ids;
+    }
+
+    const result = await reprocessTransformFailed(db, {
+      workspaceId: ws.id,
+      eventIds,
+    });
+    if (result.requeued > 0) {
+      await db.query("SELECT pg_notify('hookrelay_queue_wake', 'reprocess-transform-failed')");
+      deliveryEvents.emit('queue:wake');
+      await fastify.forceWakeWorker?.().catch(() => {});
+    }
+    return { success: true, ...result };
   });
 
   // GET /api/events/:id
@@ -612,6 +647,24 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
       message: `Requeued ${newDeliveryIds.length} deliveries`,
       delivery_ids: newDeliveryIds,
     };
+  });
+
+  // POST /api/events/:id/reprocess-transform-failed
+  fastify.post('/:id/reprocess-transform-failed', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
+    const { id } = request.params as { id: string };
+    const eventRes = await db.query('SELECT id FROM events WHERE id = $1 AND workspace_id = $2', [id, ws.id]);
+    if (!eventRes.rows[0]) {
+      return reply.status(404).send({ error: 'Event not found' });
+    }
+    const result = await reprocessTransformFailed(db, { workspaceId: ws.id, eventIds: [id] });
+    if (result.requeued > 0) {
+      await db.query("SELECT pg_notify('hookrelay_queue_wake', $1)", [id]);
+      deliveryEvents.emit('queue:wake');
+      await fastify.forceWakeWorker?.().catch(() => {});
+    }
+    return { success: true, ...result };
   });
 
   // DELETE /api/events/:id

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client.ts';
 import { TransformEditor } from './TransformEditor.tsx';
+import { TransformFailurePolicyFields, type TransformFailurePolicy } from './TransformFailurePolicyFields.tsx';
 import { ArrowLeftIcon, XIcon } from './Icons.tsx';
 import { endpointLabel } from '../utils/artifact-label.ts';
 import type { RouterItem } from './RouterList.tsx';
@@ -34,6 +35,8 @@ export function RouterForm({ routerId, onBack }: RouterFormProps) {
   const [notes, setNotes] = useState('');
   const [eventFilterStr, setEventFilterStr] = useState('');
   const [transformScript, setTransformScript] = useState('');
+  const [transformFailurePolicy, setTransformFailurePolicy] = useState<TransformFailurePolicy>('park');
+  const [reprocessing, setReprocessing] = useState(false);
   const [sourceIds, setSourceIds] = useState<string[]>([]);
   const [endpointIds, setEndpointIds] = useState<string[]>([]);
   const [active, setActive] = useState(true);
@@ -65,6 +68,7 @@ export function RouterForm({ routerId, onBack }: RouterFormProps) {
         setNotes(router.notes || '');
         setEventFilterStr(Array.isArray(router.event_filter) ? router.event_filter.join(', ') : '');
         setTransformScript(router.transform_script || '');
+        setTransformFailurePolicy(router.transform_failure_policy === 'passthrough' ? 'passthrough' : 'park');
         setSourceIds(Array.isArray(router.source_ids) ? router.source_ids : []);
         setEndpointIds(Array.isArray(router.endpoint_ids) ? router.endpoint_ids : []);
         setActive(Boolean(router.active));
@@ -102,6 +106,7 @@ export function RouterForm({ routerId, onBack }: RouterFormProps) {
       notes: notes.trim() || null,
       event_filter,
       transform_script: transformScript.trim() ? transformScript : null,
+      transform_failure_policy: transformFailurePolicy,
       source_ids: sourceIds,
       endpoint_ids: endpointIds,
       active,
@@ -120,6 +125,24 @@ export function RouterForm({ routerId, onBack }: RouterFormProps) {
       setFeedback({ type: 'error', message: `Failed to save router: ${err.message}` });
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleReprocess = async () => {
+    if (!routerId) return;
+    if (!window.confirm('Reprocess payloads parked as Transform Failed for this router? Original timestamps are kept.')) return;
+    try {
+      setReprocessing(true);
+      setFeedback(null);
+      const res = await api.reprocessRouterTransformFailed(routerId);
+      setFeedback({
+        type: 'success',
+        message: `Requeued ${res.requeued ?? 0} parked delivery(ies). ${res.still_failed ?? 0} still failed, ${res.dropped ?? 0} dropped.`,
+      });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err.message || 'Failed to reprocess parked payloads.' });
+    } finally {
+      setReprocessing(false);
     }
   };
 
@@ -309,6 +332,14 @@ export function RouterForm({ routerId, onBack }: RouterFormProps) {
             </div>
           </div>
           <div className="card-body">
+            <TransformFailurePolicyFields
+              value={transformFailurePolicy}
+              onChange={setTransformFailurePolicy}
+              disabled={locked}
+              canReprocess={Boolean(routerId)}
+              reprocessing={reprocessing}
+              onReprocess={handleReprocess}
+            />
             <TransformEditor
               value={transformScript}
               onChange={setTransformScript}

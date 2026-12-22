@@ -87,6 +87,8 @@ import {
   serializeLockFields,
 } from '../artifact-lock.js';
 import { requireWorkspace } from '../workspaces.js';
+import { parseTransformFailurePolicy, reprocessTransformFailed } from '../delivery/transform-failure.js';
+import { deliveryEvents } from '../delivery/worker.js';
 
 function parseDrainPolicy(
   raw: unknown,
@@ -128,6 +130,7 @@ function serializeEndpoint(ep: any) {
     batch_size: ep.batch_size ?? null,
     batch_window_ms: ep.batch_window_ms ?? null,
     transform_script: ep.transform_script ?? null,
+    transform_failure_policy: parseTransformFailurePolicy(ep.transform_failure_policy),
     ...serializeLockFields(ep),
     created_at: ep.created_at instanceof Date ? ep.created_at.toISOString() : ep.created_at,
     circuit_last_failure_at:
@@ -184,6 +187,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       batch_size: ep.batch_size ?? null,
       batch_window_ms: ep.batch_window_ms ?? null,
       transform_script: ep.transform_script ?? null,
+      transform_failure_policy: parseTransformFailurePolicy(ep.transform_failure_policy),
       active: Number(ep.active) === 1,
     }));
 
@@ -329,10 +333,10 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
            SET http_method = $1, event_filter = $2, headers = $3, timeout_ms = $4, max_retries = $5,
                rate_limit_count = $6, rate_limit_window_sec = $7, max_in_flight = $8,
                initial_delay_ms = $9, drain_policy = $10, batch_size = $11, batch_window_ms = $12,
-               transform_script = $13, active = $14,
-               connect_timeout_ms = $15, allow_insecure_tls = $16,
-               name = $17, notes = $18
-           WHERE id = $19`,
+               transform_script = $13, transform_failure_policy = $14, active = $15,
+               connect_timeout_ms = $16, allow_insecure_tls = $17,
+               name = $18, notes = $19
+           WHERE id = $20`,
           [
             httpMethod.value,
             eventFilter,
@@ -347,6 +351,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
             batch.size,
             batch.windowMs,
             transformScript,
+            parseTransformFailurePolicy(item.transform_failure_policy),
             activeInt,
             http.value.connectTimeoutMs,
             allowInsecure,
@@ -362,8 +367,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
           `INSERT INTO endpoints (
              id, workspace_id, url, name, notes, http_method, event_filter, headers, timeout_ms, max_retries,
              rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy,
-             batch_size, batch_window_ms, transform_script, active, connect_timeout_ms, allow_insecure_tls
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
+             batch_size, batch_window_ms, transform_script, transform_failure_policy, active, connect_timeout_ms, allow_insecure_tls
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)`,
           [
             endpointId,
             ws.id,
@@ -383,6 +388,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
             batch.size,
             batch.windowMs,
             transformScript,
+            parseTransformFailurePolicy(item.transform_failure_policy),
             activeInt,
             http.value.connectTimeoutMs,
             allowInsecure,
@@ -525,9 +531,9 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       await db.query(
         `INSERT INTO endpoints (
            id, workspace_id, url, name, notes, http_method, event_filter, headers, timeout_ms, max_retries,
-           rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy, batch_size, batch_window_ms, transform_script, active,
+           rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy, batch_size, batch_window_ms, transform_script, transform_failure_policy, active,
            connect_timeout_ms, allow_insecure_tls
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)`,
         [
           id,
           ws.id,
@@ -547,6 +553,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
           batch.size,
           batch.windowMs,
           transformScript,
+          parseTransformFailurePolicy(body.transform_failure_policy),
           body.active !== undefined ? (body.active ? 1 : 0) : 1,
           http.value.connectTimeoutMs,
           http.value.allowInsecureTls ? 1 : 0,
@@ -627,6 +634,10 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         nextTransformScript = null;
       }
     }
+    const nextFailurePolicy =
+      'transform_failure_policy' in body
+        ? parseTransformFailurePolicy(body.transform_failure_policy)
+        : parseTransformFailurePolicy(existing.transform_failure_policy);
 
     const nextUrl = body.url !== undefined ? body.url : existing.url;
     let nextHttpMethod: 'POST' | 'GET' = existing.http_method === 'GET' ? 'GET' : 'POST';
@@ -677,14 +688,14 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
        SET url = $1, http_method = $2, event_filter = $3, headers = $4,
            timeout_ms = $5, max_retries = $6, rate_limit_count = $7,
            rate_limit_window_sec = $8, max_in_flight = $9, initial_delay_ms = $10, drain_policy = $11, batch_size = $12, batch_window_ms = $13,
-           transform_script = $14, active = $15, connect_timeout_ms = $16, allow_insecure_tls = $17,
-           name = $18, notes = $19
-       WHERE id = $20`,
+           transform_script = $14, transform_failure_policy = $15, active = $16, connect_timeout_ms = $17, allow_insecure_tls = $18,
+           name = $19, notes = $20
+       WHERE id = $21`,
       [
         nextUrl, nextHttpMethod, nextEventFilter, nextHeaders,
         http.value.timeoutMs, nextMaxRetries, nextRateLimitCount,
         nextRateLimitWindow, nextMaxInFlight, nextInitialDelayMs, nextDrainPolicy, nextBatchSize, nextBatchWindowMs,
-        nextTransformScript, nextActive, http.value.connectTimeoutMs, http.value.allowInsecureTls ? 1 : 0,
+        nextTransformScript, nextFailurePolicy, nextActive, http.value.connectTimeoutMs, http.value.allowInsecureTls ? 1 : 0,
         nextName, nextNotes, id,
       ],
     );
@@ -715,6 +726,21 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     await db.query('DELETE FROM endpoints WHERE id = $1', [id]);
     await invalidateRouteCache(ws.id);
     return { success: true };
+  });
+
+  fastify.post('/:id/reprocess-transform-failed', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
+    const { id } = request.params as { id: string };
+    const existing = await db.query('SELECT id FROM endpoints WHERE id = $1 AND workspace_id = $2', [id, ws.id]);
+    if (!existing.rows[0]) return reply.status(404).send({ error: 'Endpoint not found' });
+    const result = await reprocessTransformFailed(db, { workspaceId: ws.id, endpointId: id });
+    if (result.requeued > 0) {
+      await db.query("SELECT pg_notify('hookrelay_queue_wake', $1)", [id]);
+      deliveryEvents.emit('queue:wake');
+      await fastify.forceWakeWorker?.().catch(() => {});
+    }
+    return { success: true, ...result };
   });
 
   // POST /api/endpoints/:id/lock (admin only)

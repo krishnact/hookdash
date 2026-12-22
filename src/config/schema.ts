@@ -30,6 +30,7 @@ const endpointConfigSchema = z.object({
   drain_policy: z.enum(DRAIN_POLICIES).default('fifo').optional(),
   batch: batchConfigSchema.optional(),
   transform: z.string().max(10000).optional(),
+  transform_failure_policy: z.enum(['passthrough', 'park']).optional(),
   http_method: z.enum(['POST', 'GET']).optional(),
 });
 
@@ -52,6 +53,7 @@ const routerConfigSchema = z.object({
   notes: z.string().max(4000).optional(),
   events: z.array(z.string()).optional(),
   transform: z.string().max(10000).optional(),
+  transform_failure_policy: z.enum(['passthrough', 'park']).optional(),
   sources: z.array(z.string().min(1)).default([]),
   endpoints: z.array(z.string().url()).default([]),
   active: z.boolean().optional(),

@@ -24,6 +24,7 @@ export function EventDetail({ eventId, onBack }: EventDetailProps) {
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [replaying, setReplaying] = useState(false);
+  const [reprocessing, setReprocessing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -66,6 +67,24 @@ export function EventDetail({ eventId, onBack }: EventDetailProps) {
       setFeedback({ type: 'error', message: `Replay failed: ${err.message}` });
     } finally {
       setReplaying(false);
+    }
+  };
+
+  const handleReprocessTransformFailed = async () => {
+    if (!window.confirm('Reprocess Transform Failed deliveries for this event? Original timestamps are kept.')) return;
+    try {
+      setReprocessing(true);
+      setFeedback(null);
+      const res = await api.reprocessEventTransformFailed(eventId);
+      setFeedback({
+        type: 'success',
+        message: `Requeued ${res.requeued ?? 0} parked delivery(ies). ${res.still_failed ?? 0} still failed, ${res.dropped ?? 0} dropped.`,
+      });
+      fetchDetail();
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: `Reprocess failed: ${err.message}` });
+    } finally {
+      setReprocessing(false);
     }
   };
 
@@ -173,6 +192,16 @@ export function EventDetail({ eventId, onBack }: EventDetailProps) {
         </div>
 
         <div style={{ display: 'flex', gap: '8px' }}>
+          {Array.isArray(event.deliveries) && event.deliveries.some((del: any) => del.status === 'transform_failed') && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={handleReprocessTransformFailed}
+              disabled={reprocessing}
+            >
+              {reprocessing ? 'Reprocessing...' : 'Reprocess Transform Failed'}
+            </button>
+          )}
           <button type="button" className="btn btn-primary btn-sm" onClick={handleReplay} disabled={replaying}>
             <RefreshIcon size={13} />
             {replaying ? 'Replaying...' : 'Replay'}

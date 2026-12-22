@@ -11,6 +11,7 @@ import { MAX_INITIAL_DELAY_MS } from '../delivery/delay.js';
 import { parseArtifactName, parseArtifactNotes } from '../artifact-meta.js';
 import { attachEndpointToDefaultRouter, attachSourceToDefaultRouter, ensureDefaultRouter } from '../default-router.js';
 import { invalidateRouteCache } from '../routing.js';
+import { parseTransformFailurePolicy } from '../delivery/transform-failure.js';
 
 function toIso(val: Date | string | null | undefined): string | null {
   if (!val) return null;
@@ -44,7 +45,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
                 e.connect_timeout_ms, e.allow_insecure_tls,
                 e.max_retries, e.rate_limit_count, e.rate_limit_window_sec,
                 e.max_in_flight, e.initial_delay_ms, e.drain_policy, e.batch_size, e.batch_window_ms,
-                e.transform_script, e.active
+                e.transform_script, e.transform_failure_policy, e.active
          FROM endpoints e
          WHERE e.workspace_id = $1
          ORDER BY e.url ASC`,
@@ -72,7 +73,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
         [ws.id],
       ),
       db.query(
-        `SELECT r.name, r.notes, r.event_filter, r.transform_script, r.is_default, r.active,
+        `SELECT r.name, r.notes, r.event_filter, r.transform_script, r.transform_failure_policy, r.is_default, r.active,
                 COALESCE(
                   JSON_AGG(DISTINCT s.name) FILTER (WHERE s.name IS NOT NULL),
                   '[]'::json
@@ -196,6 +197,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           batch_size: ep.batch_size ?? null,
           batch_window_ms: ep.batch_window_ms ?? null,
           transform_script: ep.transform_script ?? null,
+          transform_failure_policy: parseTransformFailurePolicy(ep.transform_failure_policy),
           active: Number(ep.active) === 1,
         })),
         auth_tokens: tokensRes.rows.map((t: any) => ({
@@ -212,6 +214,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           notes: r.notes ?? null,
           event_filter: r.event_filter ? JSON.parse(r.event_filter) : null,
           transform_script: r.transform_script ?? null,
+          transform_failure_policy: parseTransformFailurePolicy(r.transform_failure_policy),
           is_default: Number(r.is_default) === 1,
           active: Number(r.active) === 1,
           source_names: Array.isArray(r.source_names) ? r.source_names : [],
@@ -399,10 +402,10 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
              SET http_method = $1, event_filter = $2, headers = $3, timeout_ms = $4, max_retries = $5,
                  rate_limit_count = $6, rate_limit_window_sec = $7, max_in_flight = $8,
                  initial_delay_ms = $9, drain_policy = $10, batch_size = $11, batch_window_ms = $12,
-                 transform_script = $13, active = $14,
-                 connect_timeout_ms = $15, allow_insecure_tls = $16,
-                 name = $17, notes = $18
-             WHERE id = $19`,
+                 transform_script = $13, transform_failure_policy = $14, active = $15,
+                 connect_timeout_ms = $16, allow_insecure_tls = $17,
+                 name = $18, notes = $19
+             WHERE id = $20`,
             [
               httpMethod,
               ep.event_filter ? JSON.stringify(ep.event_filter) : null,
@@ -417,6 +420,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
               ep.batch_size ?? null,
               ep.batch_window_ms ?? null,
               ep.transform_script ?? null,
+              parseTransformFailurePolicy(ep.transform_failure_policy),
               ep.active === false ? 0 : 1,
               http.value.connectTimeoutMs,
               allowInsecure,
@@ -431,8 +435,8 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
             `INSERT INTO endpoints (
                id, workspace_id, url, name, notes, http_method, event_filter, headers, timeout_ms, max_retries,
                rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy,
-               batch_size, batch_window_ms, transform_script, active, connect_timeout_ms, allow_insecure_tls
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
+               batch_size, batch_window_ms, transform_script, transform_failure_policy, active, connect_timeout_ms, allow_insecure_tls
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)`,
             [
               newId,
               ws.id,
@@ -452,6 +456,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
               ep.batch_size ?? null,
               ep.batch_window_ms ?? null,
               ep.transform_script ?? null,
+              parseTransformFailurePolicy(ep.transform_failure_policy),
               ep.active === false ? 0 : 1,
               http.value.connectTimeoutMs,
               allowInsecure,
@@ -484,13 +489,14 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           if (routerId) {
             await client.query(
               `UPDATE routers
-               SET name = $1, notes = $2, event_filter = $3, transform_script = $4, active = $5
-               WHERE id = $6 AND workspace_id = $7`,
+               SET name = $1, notes = $2, event_filter = $3, transform_script = $4, transform_failure_policy = $5, active = $6
+               WHERE id = $7 AND workspace_id = $8`,
               [
                 r.name,
                 notes.value,
                 r.event_filter ? JSON.stringify(r.event_filter) : null,
                 r.transform_script ?? null,
+                parseTransformFailurePolicy(r.transform_failure_policy),
                 r.active === false ? 0 : 1,
                 routerId,
                 ws.id,
@@ -499,8 +505,8 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           } else {
             routerId = `rtr_${nanoid(12)}`;
             await client.query(
-              `INSERT INTO routers (id, workspace_id, name, notes, event_filter, transform_script, is_default, active)
-               VALUES ($1, $2, $3, $4, $5, $6, 0, $7)`,
+              `INSERT INTO routers (id, workspace_id, name, notes, event_filter, transform_script, transform_failure_policy, is_default, active)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8)`,
               [
                 routerId,
                 ws.id,
@@ -508,6 +514,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
                 notes.value,
                 r.event_filter ? JSON.stringify(r.event_filter) : null,
                 r.transform_script ?? null,
+                parseTransformFailurePolicy(r.transform_failure_policy),
                 r.active === false ? 0 : 1,
               ],
             );

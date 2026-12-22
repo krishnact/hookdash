@@ -113,6 +113,7 @@ hookrelay uses **exponential backoff with jitter** (all parameters configurable 
 After exceeding `default_max_retries` (default `8`), deliveries move to the **dead letter queue** and can be replayed from the dashboard.
 
 - **Rate-limited deliveries** and **transform-dropped events** do **not** count as failures, do **not** consume retry attempts, and do **not** open the circuit breaker.
+- **Transform Failed** deliveries are parked until the transform is fixed and **Reprocess Transform Failed** is clicked. Original timestamps are kept.
 - **Circuit Breaker:** After `5` consecutive delivery failures (default), the endpoint circuit opens for `60s`, then probes half-open with a single request.
 - **Per-Receiver In-Flight Cap:** `default_max_in_flight` (default `5`, override per endpoint) prevents a slow receiver from saturating all worker slots.
 
@@ -127,6 +128,7 @@ After exceeding `default_max_retries` (default `8`), deliveries move to the **de
 | `Both HOOKRELAY_USERNAME and HOOKRELAY_PASSWORD must be set` | Set both env vars, or leave both blank to disable Basic Auth. |
 | `401 Unauthorized` on `POST /webhook/:source` | Source has 1+ assigned tokens in **Auth Tokens**. Pass an enabled, non-expired token via `Authorization: Bearer`, `X-API-Key`, or `X-HookRelay-Token`. |
 | Events stuck in `pending` with 0 deliveries | Open **Operations → Diagnostics**: check `Active Worker Pods`, disabled endpoint (`active = 0`), circuit-open, `In-flight cap`, or deferred timer. Click **Wake Worker** or **Release Deferred**. |
+| Deliveries show **Transform Failed** | The router or endpoint transform threw. Fix the script, then click **Reprocess Transform Failed**. Original timestamps are kept. To skip a broken transform instead, set the failure policy to passthrough. |
 | One slow receiver delays healthy receivers | Lower **Max In-Flight Requests** on the slow endpoint (or lower `default_max_in_flight` in **Settings → Worker**). |
 | `spool.pending_files` growing | PostgreSQL is unreachable or in maintenance. Events are **safe on disk**; check **Diagnostics → Workers & Spool** `last_drain_error` and restore PG connectivity. |
 | Rate limiter shows `Redis offline` or `/readyz` returns `503` | Redis is required. Verify `REDIS_URL` / `redis.url` and Redis health. Rate limiting and the routing cache stop until Redis recovers. |

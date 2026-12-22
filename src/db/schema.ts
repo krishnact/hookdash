@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS endpoints (
   batch_size INTEGER,
   batch_window_ms INTEGER,
   transform_script TEXT,
+  transform_failure_policy TEXT NOT NULL DEFAULT 'park',
   active SMALLINT NOT NULL DEFAULT 1,
   locked SMALLINT NOT NULL DEFAULT 0,
   unlocked_until TIMESTAMPTZ,
@@ -83,6 +84,7 @@ CREATE TABLE IF NOT EXISTS routers (
   notes TEXT,
   event_filter TEXT,
   transform_script TEXT,
+  transform_failure_policy TEXT NOT NULL DEFAULT 'park',
   is_default SMALLINT NOT NULL DEFAULT 0,
   active SMALLINT NOT NULL DEFAULT 1,
   locked SMALLINT NOT NULL DEFAULT 0,
@@ -155,6 +157,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
   max_retries INTEGER,
   router_transformed_body TEXT,
   router_transformed_headers TEXT,
+  transform_failed_stage TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   completed_at TIMESTAMPTZ
 );

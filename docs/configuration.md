@@ -81,6 +81,7 @@ endpoints:
     batch:
       size: 10                   # 2-500 events per batched POST
       window_ms: 2000            # 100-300000 ms max wait before flushing partial batch
+    transform_failure_policy: park  # park (default) | passthrough
     transform: |
       if (matchField('data.object.currency', 'neq', 'usd')) {
         return { payload, decisions: { drop: true, reason: 'non-USD event skipped' } };
@@ -95,6 +96,7 @@ routers:
     sources: [stripe]
     endpoints: [https://api.example.com/webhooks/stripe]
     events: ["payment_intent.*", "charge.*"]
+    transform_failure_policy: park  # park (default) | passthrough
     transform: |
       return {
         payload: { ...payload, routed_by: router.name },
@@ -123,6 +125,8 @@ routers:
 Router scripts return `{ payload, decisions }`. The router transform runs once per matched router when the event is ingested. `decisions` can drop the event, include or exclude endpoints by id/name/URL, add `delay_ms`, wait until `defer_until`, override `max_retries`, or set a `dedupe_key`. Endpoint transforms still reshape payload and headers, and may drop a single delivery.
 
 Replay and bulk retry skip delay, defer, and dedupe. They still honor drop and include/exclude.
+
+If a transform throws, `transform_failure_policy` chooses the outcome. `park` (default) stores the delivery as Transform Failed. `passthrough` continues as if that transform was not configured. After the script is fixed, **Reprocess Transform Failed** re-runs the current transform and keeps the original receipt and delivery timestamps.
 
 Future decision fields: `hold`, `skip_batch`, `priority`, `batch_key`, `rate_limit_key`, `timeout_ms`, `tags` / `note`, `split`, and `dead_letter_endpoint`.
 

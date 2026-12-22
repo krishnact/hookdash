@@ -65,6 +65,8 @@ See [Users, Roles & SSO / OIDC](./auth-and-sso.md) for the full RBAC matrix and 
 | `DELETE` | `/api/events/:id` | Permanently delete an event (`admin` only; cascades to deliveries) |
 | `POST` | `/api/events/bulk/cancel` | Stop processing (`mode`: `mark_dead` \| `delete_deliveries` \| `delete_events`) for `ids` or `all_matching: true` + `filters` (`operator` + `admin`) |
 | `POST` | `/api/events/bulk/retry` | Immediately retry (clears `next_retry_at` and `first_eligible_at`, then wakes workers) for `ids` or `all_matching: true` + `filters` (`operator` + `admin`) |
+| `POST` | `/api/events/:id/reprocess-transform-failed` | Reprocess Transform Failed deliveries for one event and keep original timestamps |
+| `POST` | `/api/events/bulk/reprocess-transform-failed` | Reprocess Transform Failed deliveries for `ids`, `all_matching` + `filters`, or the whole workspace when the body is empty |
 
 ### Event Filter Parameters (`GET /api/events` and `filters` in bulk endpoints)
 
@@ -73,7 +75,7 @@ See [Users, Roles & SSO / OIDC](./auth-and-sso.md) for the full RBAC matrix and 
 | `page` / `per_page` | number | Pagination (`per_page` default `20`, max `100`) |
 | `source` | string / array | One or more source names (comma-separated in query string or array in bulk body) |
 | `endpoint_id` | string / array | One or more endpoint IDs (combined with `status` inside the same delivery `EXISTS` check) |
-| `status` | string / array | One or more of: `success`, `pending`, `retrying`, `failed`, `dead` |
+| `status` | string / array | One or more of: `success`, `pending`, `retrying`, `failed`, `dead`, `transform_failed` |
 | `event_type` | string | Exact event type |
 | `from` / `to` | ISO timestamp | Filter by `received_at` range (`TIMESTAMPTZ`) |
 | `search` | string | Case-insensitive match across `body`, `event_type`, and `id` |
@@ -106,7 +108,8 @@ Supported payload field operators (`op`): `eq`, `neq`, `contains`, `exists`, `no
 |---|---|---|
 | `GET` | `/api/routers` | List routers with `source_ids`, `endpoint_ids`, `is_default`, and lock state |
 | `GET` | `/api/routers/:id` | Get router detail |
-| `POST` | `/api/routers` | Create router (`admin` only). Body: `{ name, notes?, event_filter?, transform_script?, source_ids?, endpoint_ids?, active? }` |
+| `POST` | `/api/routers` | Create router (`admin` only). Body: `{ name, notes?, event_filter?, transform_script?, transform_failure_policy?, source_ids?, endpoint_ids?, active? }` |
+| `POST` | `/api/routers/:id/reprocess-transform-failed` | Re-run the current router transform for deliveries parked as Transform Failed. Original `received_at`, `created_at`, and `first_eligible_at` are kept |
 | `PUT` | `/api/routers/:id` | Update router (`admin` only; returns `423 Locked` if locked). The default router can be edited but not deleted |
 | `DELETE` | `/api/routers/:id` | Delete router (`admin` only; `409` for the default router, `423` if locked) |
 | `POST` | `/api/routers/:id/lock` | Lock router so nobody can edit/delete it (`admin` only) |
@@ -132,6 +135,17 @@ Return `{ payload, headers?, decisions? }`. `payload` is the body forwarded to e
 | `dedupe_key` | First event with this key on the router is delivered. Later events in the window become dead deliveries. Default window is 24h; `dedupe_window_ms` may be `1000–604800000`. |
 
 Replay and bulk retry deliver immediately and skip `delay_ms`, `defer_until`, and `dedupe_key`. They still apply `drop` and include/exclude.
+
+### Transform failure policy
+
+Each router and endpoint has `transform_failure_policy`:
+
+| Value | Effect |
+|---|---|
+| `park` (default) | Park the delivery as `transform_failed`. The worker does not claim it. |
+| `passthrough` | Continue as if that transform was not configured, using the payload and headers from before the failed script. |
+
+After the transform script is fixed, use **Reprocess Transform Failed** (or `POST /api/events/:id/reprocess-transform-failed`, `/api/events/bulk/reprocess-transform-failed`, `/api/routers/:id/reprocess-transform-failed`, `/api/endpoints/:id/reprocess-transform-failed`). Reprocess re-runs the current script and keeps the original event receipt time, delivery `created_at`, and `first_eligible_at`.
 
 ### Future transform decisions
 
@@ -164,6 +178,7 @@ These are not implemented yet: `hold`, `skip_batch`, `priority`, `batch_key`, `r
 | `GET` | `/api/endpoints/export` | Download `hookrelay-endpoints-YYYY-MM-DD.json` (`admin` only). Endpoints are identified by URL |
 | `POST` | `/api/endpoints/import` | Idempotently upsert unlocked endpoints by `(workspace_id, url)` (skips locked; `admin` only). New endpoints join the default router |
 | `POST` | `/api/endpoints/:id/test` | Send test ping (returns response body + copyable `curl` on failure; `operator` + `admin`) |
+| `POST` | `/api/endpoints/:id/reprocess-transform-failed` | Reprocess Transform Failed deliveries for this endpoint and keep original timestamps |
 | `POST` | `/api/endpoints/transform/preview` | Preview a JS transform/filter (`operator` + `admin`) |
 | `POST` | `/api/playground/send` | Send auto-signed test webhook through live ingestion (`admin` only) |
 
@@ -182,6 +197,7 @@ These are not implemented yet: `hold`, `skip_batch`, `priority`, `batch_key`, `r
 | `batch_size` | `number \| null` | `2–500` events per POST (paired with `batch_window_ms`) |
 | `batch_window_ms` | `number \| null` | `100–300000` ms max flush wait |
 | `transform_script` | `string \| null` | Sandboxed JS body (50ms VM timeout) |
+| `transform_failure_policy` | `'park' \| 'passthrough'` | What to do when the transform throws. Default `park`. |
 
 ### Transform Script Sandbox Helpers
 
