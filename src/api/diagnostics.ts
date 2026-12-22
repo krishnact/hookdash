@@ -97,7 +97,7 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
       ),
       db.query(
         `SELECT
-           e.id, e.url, e.active, e.circuit_state, e.circuit_failure_count,
+           e.id, e.url, e.name, e.notes, e.active, e.circuit_state, e.circuit_failure_count,
            e.circuit_last_failure_at, e.rate_limit_count, e.rate_limit_window_sec,
            e.max_in_flight, e.initial_delay_ms, e.drain_policy, e.batch_size, e.batch_window_ms,
            COUNT(CASE WHEN d.status = 'pending' THEN 1 END)::int AS pending_count,
@@ -170,6 +170,8 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
       return {
         id: ep.id,
         url: ep.url,
+        name: ep.name ?? null,
+        notes: ep.notes ?? null,
         active: Number(ep.active) === 1,
         circuit_state: ep.circuit_state,
         circuit_failure_count: ep.circuit_failure_count,
@@ -191,8 +193,6 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
         in_flight_requests: inFlightRequests,
         waiting_batch: waitingBatch,
         next_eligible_at:
-          ep.next_eligible_at instanceof Date ? ep.next_eligible_at.toISOString() : ep.next_eligible_at ?? null,
-        next_retry_at:
           ep.next_eligible_at instanceof Date ? ep.next_eligible_at.toISOString() : ep.next_eligible_at ?? null,
         last_error: ep.last_error ?? null,
         blocker,

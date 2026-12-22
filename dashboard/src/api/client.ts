@@ -126,6 +126,7 @@ export const api = {
   getSources: () => request('/api/sources'),
   createSource: (data: {
     name: string;
+    notes?: string | null;
     provider: string;
     signing_secret?: string | null;
     rate_limit_count?: number | null;
@@ -137,6 +138,7 @@ export const api = {
     id: string,
     data: {
       name?: string;
+      notes?: string | null;
       provider?: string;
       signing_secret?: string | null;
       rate_limit_count?: number | null;

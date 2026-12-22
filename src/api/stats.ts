@@ -181,7 +181,7 @@ export const statsRoutes: FastifyPluginAsync = async (fastify) => {
       ),
       db.query(
         `SELECT
-           ep.id, ep.url, ep.source_id, s.name AS source_name, ep.active,
+           ep.id, ep.url, ep.name, ep.notes, ep.source_id, s.name AS source_name, ep.active,
            ep.circuit_state, ep.drain_policy, ep.max_in_flight,
            ep.rate_limit_count, ep.rate_limit_window_sec,
            ep.batch_size, ep.batch_window_ms,
@@ -293,6 +293,8 @@ export const statsRoutes: FastifyPluginAsync = async (fastify) => {
         return {
           id: ep.id,
           url: ep.url,
+          name: ep.name ?? null,
+          notes: ep.notes ?? null,
           source_id: ep.source_id ?? null,
           source_name: ep.source_name ?? null,
           active: Number(ep.active) === 1,
@@ -324,6 +326,8 @@ export const statsRoutes: FastifyPluginAsync = async (fastify) => {
         if (!search) return true;
         return (
           ep.url.toLowerCase().includes(search) ||
+          (ep.name ?? '').toLowerCase().includes(search) ||
+          (ep.notes ?? '').toLowerCase().includes(search) ||
           (ep.source_name ?? '').toLowerCase().includes(search) ||
           (ep.drain_policy ?? '').toLowerCase().includes(search)
         );
@@ -384,7 +388,7 @@ export const statsRoutes: FastifyPluginAsync = async (fastify) => {
         [id],
       ),
       db.query(
-        `SELECT ep.id, ep.url, ep.active, ep.circuit_state,
+        `SELECT ep.id, ep.url, ep.name, ep.active, ep.circuit_state,
                 COUNT(d.id)::int AS total_deliveries,
                 COUNT(CASE WHEN d.status = 'success' THEN 1 END)::int AS success_count,
                 COUNT(CASE WHEN d.status IN ('pending', 'retrying') THEN 1 END)::int AS queued_count,
@@ -530,6 +534,8 @@ export const statsRoutes: FastifyPluginAsync = async (fastify) => {
       endpoint: {
         id: ep.id,
         url: ep.url,
+        name: ep.name ?? null,
+        notes: ep.notes ?? null,
         source_id: ep.source_id ?? null,
         source_name: ep.source_name ?? null,
         active: Number(ep.active) === 1,

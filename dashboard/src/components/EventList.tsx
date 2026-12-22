@@ -638,14 +638,16 @@ export function EventList({
             ariaLabel="Filter by endpoints"
             options={endpoints.map((ep: any) => ({
               value: ep.id,
-              label: (() => {
-                try {
-                  const u = new URL(ep.url);
-                  return `${u.host}${u.pathname === '/' ? '' : u.pathname}`;
-                } catch {
-                  return ep.url;
-                }
-              })(),
+              label: ep.name?.trim()
+                ? ep.name.trim()
+                : (() => {
+                    try {
+                      const u = new URL(ep.url);
+                      return `${u.host}${u.pathname === '/' ? '' : u.pathname}`;
+                    } catch {
+                      return ep.url;
+                    }
+                  })(),
               sublabel: ep.source_name ? `${ep.source_name} · ${ep.url}` : ep.url,
             }))}
             selected={selectedEndpoints}

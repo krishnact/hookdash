@@ -6,6 +6,7 @@ import { buildDeliveryContext, renderHeadersTemplate } from '../delivery/templat
 import { appendQueryParamsToUrl, flattenObjectToQueryParams } from '../delivery/query-params.js';
 import { MAX_INITIAL_DELAY_MS } from '../delivery/delay.js';
 import { deliverHttp, parseEndpointHttpSettings } from '../delivery/http-client.js';
+import { parseArtifactName, parseArtifactNotes } from '../artifact-meta.js';
 
 function parseInitialDelayMs(
   raw: unknown,
@@ -110,6 +111,8 @@ function parseMaxInFlight(
 function serializeEndpoint(ep: any) {
   return {
     ...ep,
+    name: ep.name ?? null,
+    notes: ep.notes ?? null,
     http_method: String(ep.http_method || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST',
     event_filter: ep.event_filter ? JSON.parse(ep.event_filter) : null,
     headers: ep.headers ? JSON.parse(ep.headers) : null,
@@ -164,6 +167,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     );
     const endpoints = res.rows.map((ep: any) => ({
       url: ep.url,
+      name: ep.name ?? null,
+      notes: ep.notes ?? null,
       http_method: String(ep.http_method || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST',
       source_name: ep.source_name ?? null,
       event_filter: ep.event_filter ? JSON.parse(ep.event_filter) : null,
@@ -325,6 +330,18 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         continue;
       }
       const allowInsecure = http.value.allowInsecureTls ? 1 : 0;
+      const endpointName = parseArtifactName(item.name);
+      if (!endpointName.ok) {
+        skipped++;
+        errors.push(`Item #${i + 1}: ${endpointName.error}`);
+        continue;
+      }
+      const endpointNotes = parseArtifactNotes(item.notes);
+      if (!endpointNotes.ok) {
+        skipped++;
+        errors.push(`Item #${i + 1}: ${endpointNotes.error}`);
+        continue;
+      }
 
       if (existing.rows[0]) {
         await db.query(
@@ -333,8 +350,10 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
                rate_limit_count = $6, rate_limit_window_sec = $7, max_in_flight = $8,
                initial_delay_ms = $9, drain_policy = $10, batch_size = $11, batch_window_ms = $12,
                transform_script = $13, active = $14,
-               connect_timeout_ms = $15, allow_insecure_tls = $16
-           WHERE id = $17`,
+               connect_timeout_ms = $15, allow_insecure_tls = $16,
+               name = CASE WHEN $17 THEN $18 ELSE name END,
+               notes = CASE WHEN $19 THEN $20 ELSE notes END
+           WHERE id = $21`,
           [
             httpMethod.value,
             eventFilter,
@@ -352,6 +371,10 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
             activeInt,
             http.value.connectTimeoutMs,
             allowInsecure,
+            item.name !== undefined,
+            endpointName.value,
+            item.notes !== undefined,
+            endpointNotes.value,
             existing.rows[0].id,
           ],
         );
@@ -359,14 +382,16 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       } else {
         await db.query(
           `INSERT INTO endpoints (
-             id, workspace_id, url, http_method, source_id, event_filter, headers, timeout_ms, max_retries,
+             id, workspace_id, url, name, notes, http_method, source_id, event_filter, headers, timeout_ms, max_retries,
              rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy,
              batch_size, batch_window_ms, transform_script, active, connect_timeout_ms, allow_insecure_tls
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)`,
           [
             `ep_${nanoid(12)}`,
             ws.id,
             item.url.trim(),
+            endpointName.value,
+            endpointNotes.value,
             httpMethod.value,
             resolvedSourceId,
             eventFilter,
@@ -516,16 +541,23 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     );
     if (!http.ok) return reply.status(400).send({ error: http.error });
 
+    const endpointName = parseArtifactName(body.name);
+    if (!endpointName.ok) return reply.status(400).send({ error: endpointName.error });
+    const endpointNotes = parseArtifactNotes(body.notes);
+    if (!endpointNotes.ok) return reply.status(400).send({ error: endpointNotes.error });
+
     await db.query(
       `INSERT INTO endpoints (
-         id, workspace_id, url, http_method, source_id, event_filter, headers, timeout_ms, max_retries,
+         id, workspace_id, url, name, notes, http_method, source_id, event_filter, headers, timeout_ms, max_retries,
          rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy, batch_size, batch_window_ms, transform_script, active,
          connect_timeout_ms, allow_insecure_tls
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)`,
       [
         id,
         ws.id,
         body.url,
+        endpointName.value,
+        endpointNotes.value,
         httpMethod.value,
         body.source_id || null,
         eventFilter,
@@ -643,6 +675,19 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     const nextMaxRetries = body.max_retries !== undefined ? body.max_retries : existing.max_retries;
     const nextActive = body.active !== undefined ? (body.active ? 1 : 0) : existing.active;
 
+    let nextName: string | null = existing.name ?? null;
+    if ('name' in body) {
+      const parsedName = parseArtifactName(body.name);
+      if (!parsedName.ok) return reply.status(400).send({ error: parsedName.error });
+      nextName = parsedName.value;
+    }
+    let nextNotes: string | null = existing.notes ?? null;
+    if ('notes' in body) {
+      const parsedNotes = parseArtifactNotes(body.notes);
+      if (!parsedNotes.ok) return reply.status(400).send({ error: parsedNotes.error });
+      nextNotes = parsedNotes.value;
+    }
+
     // Snapshotted onto new deliveries as first_eligible_at. Does not rewrite queued rows.
     let nextInitialDelayMs = Number(existing.initial_delay_ms ?? 0);
     if ('initial_delay_ms' in body) {
@@ -656,13 +701,15 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
        SET url = $1, http_method = $2, source_id = $3, event_filter = $4, headers = $5,
            timeout_ms = $6, max_retries = $7, rate_limit_count = $8,
            rate_limit_window_sec = $9, max_in_flight = $10, initial_delay_ms = $11, drain_policy = $12, batch_size = $13, batch_window_ms = $14,
-           transform_script = $15, active = $16, connect_timeout_ms = $17, allow_insecure_tls = $18
-       WHERE id = $19`,
+           transform_script = $15, active = $16, connect_timeout_ms = $17, allow_insecure_tls = $18,
+           name = $19, notes = $20
+       WHERE id = $21`,
       [
         nextUrl, nextHttpMethod, nextSourceId, nextEventFilter, nextHeaders,
         http.value.timeoutMs, nextMaxRetries, nextRateLimitCount,
         nextRateLimitWindow, nextMaxInFlight, nextInitialDelayMs, nextDrainPolicy, nextBatchSize, nextBatchWindowMs,
-        nextTransformScript, nextActive, http.value.connectTimeoutMs, http.value.allowInsecureTls ? 1 : 0, id,
+        nextTransformScript, nextActive, http.value.connectTimeoutMs, http.value.allowInsecureTls ? 1 : 0,
+        nextName, nextNotes, id,
       ],
     );
 

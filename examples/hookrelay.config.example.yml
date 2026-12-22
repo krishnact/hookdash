@@ -52,12 +52,15 @@ retention:
 sources:
   # Example 1: Generic orders webhook with payload transform & filter
   - name: example-orders
+    # notes: Orders from the storefront
     provider: generic
     rate_limit:
       count: 60
       window_sec: 60
     endpoints:
       - url: http://localhost:3001/webhooks/orders
+        # name: Orders receiver
+        # notes: Local example receiver
         events: ["order.*"]
         headers:
           X-Example-Route: orders

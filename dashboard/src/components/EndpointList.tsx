@@ -12,6 +12,7 @@ import {
   UnlockIcon,
   XIcon,
 } from './Icons.tsx';
+import { endpointLabel } from '../utils/artifact-label.ts';
 
 interface EndpointListProps {
   onCreate: () => void;
@@ -145,8 +146,8 @@ export function EndpointList({ onCreate, onEdit, isAdmin = true }: EndpointListP
       setFeedback({
         type: 'success',
         message: nextActive
-          ? `Endpoint enabled (${ep.url}).`
-          : `Endpoint disabled (${ep.url}) — deliveries paused until re-enabled.`,
+          ? `Endpoint enabled (${endpointLabel(ep)}).`
+          : `Endpoint disabled (${endpointLabel(ep)}) — deliveries paused until re-enabled.`,
       });
     } catch (err: any) {
       setFeedback({ type: 'error', message: `Failed to toggle status: ${err.message}` });
@@ -158,14 +159,14 @@ export function EndpointList({ onCreate, onEdit, isAdmin = true }: EndpointListP
       setFeedback(null);
       await api.lockEndpoint(ep.id);
       await fetchEndpoints();
-      setFeedback({ type: 'success', message: `Locked endpoint "${ep.url}". Nobody can modify or delete it until unlocked.` });
+      setFeedback({ type: 'success', message: `Locked endpoint "${endpointLabel(ep)}". Nobody can modify or delete it until unlocked.` });
     } catch (err: any) {
       setFeedback({ type: 'error', message: err.message || 'Failed to lock endpoint.' });
     }
   };
 
   const handleTempUnlockEndpoint = async (ep: any) => {
-    const raw = window.prompt(`Temporarily unlock "${ep.url}" for how many hours? (0.25 – 168)`, '4');
+    const raw = window.prompt(`Temporarily unlock "${endpointLabel(ep)}" for how many hours? (0.25 – 168)`, '4');
     if (raw === null) return;
     const hours = Number(raw);
     if (!Number.isFinite(hours) || hours < 0.25 || hours > 168) {
@@ -177,7 +178,7 @@ export function EndpointList({ onCreate, onEdit, isAdmin = true }: EndpointListP
       const updated = await api.unlockEndpoint(ep.id, { duration_hours: hours });
       await fetchEndpoints();
       const untilStr = updated.unlocked_until ? new Date(updated.unlocked_until).toLocaleString() : `${hours}h`;
-      setFeedback({ type: 'success', message: `Temporarily unlocked "${ep.url}" until ${untilStr}.` });
+      setFeedback({ type: 'success', message: `Temporarily unlocked "${endpointLabel(ep)}" until ${untilStr}.` });
     } catch (err: any) {
       setFeedback({ type: 'error', message: err.message || 'Failed to unlock endpoint.' });
     }
@@ -315,7 +316,7 @@ export function EndpointList({ onCreate, onEdit, isAdmin = true }: EndpointListP
             <table className="data-table" style={{ minWidth: '640px' }}>
               <thead>
                 <tr>
-                  <th>Target URL</th>
+                  <th>Endpoint</th>
                   <th>Source</th>
                   <th>Rate Limit</th>
                   <th>Circuit</th>
@@ -340,8 +341,28 @@ export function EndpointList({ onCreate, onEdit, isAdmin = true }: EndpointListP
                         style={ep.active ? undefined : { opacity: 0.65 }}
                       >
                         <td>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                            <span style={{ fontWeight: 500, wordBreak: 'break-all' }}>{ep.url}</span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                            <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{endpointLabel(ep)}</span>
+                            {ep.is_locked && (
+                              <span
+                                className="badge badge-pending"
+                                style={{ fontSize: '10px', padding: '0 6px', gap: '3px' }}
+                                title={ep.locked_by ? `Locked by ${ep.locked_by}` : 'Locked — nobody can edit or delete'}
+                              >
+                                <LockIcon size={9} /> Locked
+                              </span>
+                            )}
+                          </div>
+                          {ep.notes && (
+                            <div
+                              style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '3px', maxWidth: '460px' }}
+                              title={ep.notes}
+                            >
+                              {ep.notes.length > 140 ? `${ep.notes.slice(0, 140)}…` : ep.notes}
+                            </div>
+                          )}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '3px' }}>
+                            <span className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)', wordBreak: 'break-all' }}>{ep.url}</span>
                             <button
                               type="button"
                               className="btn btn-ghost btn-xs"
@@ -400,15 +421,6 @@ export function EndpointList({ onCreate, onEdit, isAdmin = true }: EndpointListP
                                 title="Initial delivery delay derived from webhook receipt time"
                               >
                                 Delay {ep.initial_delay_ms >= 1000 ? `${ep.initial_delay_ms / 1000}s` : `${ep.initial_delay_ms}ms`}
-                              </span>
-                            )}
-                            {ep.is_locked && (
-                              <span
-                                className="badge badge-pending"
-                                style={{ fontSize: '10px', padding: '0px 6px', gap: '3px' }}
-                                title={ep.locked_by ? `Locked by ${ep.locked_by}` : 'Locked — nobody can edit or delete'}
-                              >
-                                <LockIcon size={9} /> Locked
                               </span>
                             )}
                             {ep.temporarily_unlocked && ep.unlocked_until && (
@@ -475,7 +487,7 @@ export function EndpointList({ onCreate, onEdit, isAdmin = true }: EndpointListP
                                   ? 'Click to disable endpoint'
                                   : 'Click to enable endpoint'
                             }
-                            aria-label={ep.active ? `Disable endpoint ${ep.url}` : `Enable endpoint ${ep.url}`}
+                            aria-label={ep.active ? `Disable endpoint ${endpointLabel(ep)}` : `Enable endpoint ${endpointLabel(ep)}`}
                           >
                             <span className="badge-dot" style={{ background: ep.active ? 'var(--success-color)' : '#71717a' }} />
                             {ep.active ? 'Enabled' : 'Disabled'}

@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS sources (
   id TEXT PRIMARY KEY,
   workspace_id TEXT NOT NULL DEFAULT 'ws_default' REFERENCES workspaces(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
+  notes TEXT,
   provider TEXT NOT NULL DEFAULT 'generic',
   signing_secret TEXT,
   rate_limit_count INTEGER,
@@ -40,6 +41,8 @@ CREATE TABLE IF NOT EXISTS endpoints (
   id TEXT PRIMARY KEY,
   workspace_id TEXT NOT NULL DEFAULT 'ws_default' REFERENCES workspaces(id) ON DELETE CASCADE,
   url TEXT NOT NULL,
+  name TEXT,
+  notes TEXT,
   http_method TEXT NOT NULL DEFAULT 'POST',
   source_id TEXT REFERENCES sources(id) ON DELETE SET NULL,
   event_filter TEXT,
@@ -113,6 +116,7 @@ CREATE INDEX IF NOT EXISTS idx_deliveries_due ON deliveries(status, next_retry_a
 CREATE INDEX IF NOT EXISTS idx_deliveries_event ON deliveries(event_id);
 CREATE INDEX IF NOT EXISTS idx_deliveries_endpoint ON deliveries(endpoint_id);
 CREATE INDEX IF NOT EXISTS idx_deliveries_locked ON deliveries(locked_at) WHERE locked_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_deliveries_first_eligible ON deliveries(first_eligible_at) WHERE first_eligible_at IS NOT NULL;
 
 -- Runtime settings (key-value JSON)
 CREATE TABLE IF NOT EXISTS settings (
@@ -283,18 +287,4 @@ CREATE TABLE IF NOT EXISTS user_identities (
 );
 
 CREATE INDEX IF NOT EXISTS idx_user_identities_user ON user_identities(user_id);
-
--- Existing databases skip CREATE TABLE, so add the column before indexing it.
-ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS first_eligible_at TIMESTAMPTZ;
-CREATE INDEX IF NOT EXISTS idx_deliveries_first_eligible ON deliveries(first_eligible_at) WHERE first_eligible_at IS NOT NULL;
-ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS connect_timeout_ms INTEGER NOT NULL DEFAULT 10000;
-ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS allow_insecure_tls SMALLINT NOT NULL DEFAULT 0;
-
--- Schema version tracking
-CREATE TABLE IF NOT EXISTS schema_version (
-  version INTEGER PRIMARY KEY,
-  applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
 `;
-
-export const CURRENT_SCHEMA_VERSION = 1;

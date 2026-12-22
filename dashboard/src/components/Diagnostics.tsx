@@ -282,7 +282,7 @@ export function Diagnostics({
       case 'due_ready':
         return <span className="badge badge-pending"><span className="badge-dot" />Ready (should drain)</span>;
       case 'deferred': {
-        const gate = ep.next_eligible_at || ep.next_retry_at;
+        const gate = ep.next_eligible_at;
         const waitMs = gate ? Math.max(0, Date.parse(gate) - Date.now()) : 0;
         return (
           <span className="badge badge-pending mono">
@@ -643,7 +643,15 @@ export function Diagnostics({
                 endpoints.map((ep: any) => (
                   <tr key={ep.id}>
                     <td>
-                      <div style={{ fontWeight: 500, wordBreak: 'break-all' }}>{ep.url}</div>
+                      <div style={{ fontWeight: 500 }}>{ep.name?.trim() || ep.url}</div>
+                      {ep.name?.trim() && (
+                        <div className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)', wordBreak: 'break-all', marginTop: '2px' }}>{ep.url}</div>
+                      )}
+                      {ep.notes && (
+                        <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '2px' }} title={ep.notes}>
+                          {ep.notes.length > 120 ? `${ep.notes.slice(0, 120)}…` : ep.notes}
+                        </div>
+                      )}
                       <div className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
                         {ep.rate_limit_count ? `RL ${ep.rate_limit_count}/${ep.rate_limit_window_sec}s` : 'Unlimited'}
                         {ep.batch_size ? ` · Batch ${ep.batch_size}/${ep.batch_window_ms}ms` : ''}

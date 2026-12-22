@@ -18,6 +18,7 @@ export interface Source {
   id: string;
   workspace_id?: string;
   name: string;
+  notes?: string | null;
   provider: string;
   signing_secret: string | null;
   rate_limit_count: number | null;
@@ -31,6 +32,8 @@ export interface Endpoint {
   id: string;
   workspace_id?: string;
   url: string;
+  name?: string | null;
+  notes?: string | null;
   http_method?: 'POST' | 'GET';
   source_id: string | null;
   event_filter: string | null;   // JSON array of glob patterns
@@ -114,6 +117,7 @@ export interface Stats {
 // ─── Config Types ───────────────────────────────────────────────
 export interface SourceConfig {
   name: string;
+  notes?: string;
   provider: string;
   signing_secret?: string;
   rate_limit?: RateLimitConfig;
@@ -132,6 +136,8 @@ export interface BatchConfig {
 
 export interface EndpointConfig {
   url: string;
+  name?: string;
+  notes?: string;
   events?: string[];
   headers?: Record<string, string>;
   timeout_ms?: number;

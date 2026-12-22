@@ -17,6 +17,7 @@ import {
 export interface SourceItem {
   id: string;
   name: string;
+  notes?: string | null;
   provider: string;
   has_signing_secret: boolean;
   rate_limit_count: number | null;
@@ -125,6 +126,7 @@ export function SourceList({ onSourcesChange, isAdmin = true }: SourceListProps)
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingSource, setEditingSource] = useState<SourceItem | null>(null);
   const [name, setName] = useState('');
+  const [notes, setNotes] = useState('');
   const [provider, setProvider] = useState('generic');
   const [signingSecret, setSigningSecret] = useState('');
   const [showSecret, setShowSecret] = useState(false);
@@ -158,6 +160,7 @@ export function SourceList({ onSourcesChange, isAdmin = true }: SourceListProps)
   const resetForm = () => {
     setEditingSource(null);
     setName('');
+    setNotes('');
     setProvider('generic');
     setSigningSecret('');
     setShowSecret(false);
@@ -178,6 +181,7 @@ export function SourceList({ onSourcesChange, isAdmin = true }: SourceListProps)
   const startEdit = (source: SourceItem) => {
     setEditingSource(source);
     setName(source.name);
+    setNotes(source.notes || '');
     setProvider(source.provider);
     setSigningSecret('');
     setShowSecret(false);
@@ -249,6 +253,7 @@ export function SourceList({ onSourcesChange, isAdmin = true }: SourceListProps)
       if (editingSource) {
         const payload: {
           name: string;
+          notes: string | null;
           provider: string;
           signing_secret?: string | null;
           rate_limit_count: number | null;
@@ -257,6 +262,7 @@ export function SourceList({ onSourcesChange, isAdmin = true }: SourceListProps)
           active: boolean;
         } = {
           name: trimmedName,
+          notes: notes.trim() || null,
           provider,
           rate_limit_count,
           rate_limit_window_sec,
@@ -282,6 +288,7 @@ export function SourceList({ onSourcesChange, isAdmin = true }: SourceListProps)
       } else {
         const created = await api.createSource({
           name: trimmedName,
+          notes: notes.trim() || null,
           provider,
           signing_secret: signingSecret.length > 0 ? signingSecret : null,
           rate_limit_count,
@@ -569,6 +576,14 @@ export function SourceList({ onSourcesChange, isAdmin = true }: SourceListProps)
                               </span>
                             )}
                           </div>
+                          {src.notes && (
+                            <div
+                              style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '3px', maxWidth: '420px' }}
+                              title={src.notes}
+                            >
+                              {src.notes.length > 140 ? `${src.notes.slice(0, 140)}…` : src.notes}
+                            </div>
+                          )}
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '3px' }}>
                             <code className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
                               {src.webhook_path}
@@ -718,6 +733,21 @@ export function SourceList({ onSourcesChange, isAdmin = true }: SourceListProps)
                   POST {webhookBaseUrl}/webhook/{name.trim() || 'my-source'}
                 </code>
               </span>
+            </div>
+
+            <div className="field">
+              <label htmlFor="source-notes" className="field-label">
+                Notes <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(optional)</span>
+              </label>
+              <textarea
+                id="source-notes"
+                className="input"
+                rows={3}
+                maxLength={4000}
+                placeholder="What this source is for, who owns it, or anything the team should know."
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+              />
             </div>
 
             <div className="field">

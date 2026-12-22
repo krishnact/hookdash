@@ -7,6 +7,7 @@ import { deliveryEvents } from '../delivery/worker.js';
 import { computeNextRun, validateCronExpression } from '../cron/scheduler.js';
 import { requireWorkspace } from '../workspaces.js';
 import { parseEndpointHttpSettings } from '../delivery/http-client.js';
+import { parseArtifactName, parseArtifactNotes } from '../artifact-meta.js';
 
 function toIso(val: Date | string | null | undefined): string | null {
   if (!val) return null;
@@ -31,12 +32,12 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
 
     const [sourcesRes, endpointsRes, tokensRes, settingsRes, cronRes] = await Promise.all([
       db.query(
-        `SELECT name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active
+        `SELECT name, notes, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active
          FROM sources WHERE workspace_id = $1 ORDER BY name ASC`,
         [ws.id],
       ),
       db.query(
-        `SELECT e.url, s.name AS source_name, e.event_filter, e.headers, e.timeout_ms,
+        `SELECT e.url, e.name, e.notes, s.name AS source_name, e.event_filter, e.headers, e.timeout_ms,
                 e.connect_timeout_ms, e.allow_insecure_tls,
                 e.max_retries, e.rate_limit_count, e.rate_limit_window_sec,
                 e.max_in_flight, e.initial_delay_ms, e.drain_policy, e.batch_size, e.batch_window_ms,
@@ -146,6 +147,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
         includes_secrets: includeSecrets,
         sources: sourcesRes.rows.map((r: any) => ({
           name: r.name,
+          notes: r.notes ?? null,
           provider: r.provider,
           ...(includeSecrets && r.signing_secret ? { signing_secret: r.signing_secret } : {}),
           rate_limit_count: r.rate_limit_count ?? null,
@@ -154,6 +156,8 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
         })),
         endpoints: endpointsRes.rows.map((ep: any) => ({
           url: ep.url,
+          name: ep.name ?? null,
+          notes: ep.notes ?? null,
           source_name: ep.source_name ?? null,
           event_filter: ep.event_filter ? JSON.parse(ep.event_filter) : null,
           headers: ep.headers ? JSON.parse(ep.headers) : null,
@@ -240,6 +244,11 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
       // 1. Sources
       for (const s of Array.isArray(backup.sources) ? backup.sources : []) {
         if (!s?.name) continue;
+        const sourceNotes = parseArtifactNotes(s.notes);
+        if (!sourceNotes.ok) {
+          summary.warnings.push(`Source ${s.name}: ${sourceNotes.error}`);
+          continue;
+        }
         const existingId = sourceByName.get(s.name);
         if (existingId) {
           await client.query(
@@ -248,14 +257,17 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
                  signing_secret = COALESCE($2, signing_secret),
                  rate_limit_count = $3,
                  rate_limit_window_sec = $4,
-                 active = $5
-             WHERE id = $6 AND workspace_id = $7`,
+                 active = $5,
+                 notes = CASE WHEN $6 THEN $7 ELSE notes END
+             WHERE id = $8 AND workspace_id = $9`,
             [
               s.provider || 'generic',
               s.signing_secret ?? null,
               s.rate_limit_count ?? null,
               s.rate_limit_window_sec ?? null,
               s.active === false ? 0 : 1,
+              s.notes !== undefined,
+              sourceNotes.value,
               existingId,
               ws.id,
             ],
@@ -263,12 +275,13 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
         } else {
           const newId = `src_${nanoid(12)}`;
           await client.query(
-            `INSERT INTO sources (id, workspace_id, name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+            `INSERT INTO sources (id, workspace_id, name, notes, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
             [
               newId,
               ws.id,
               s.name,
+              sourceNotes.value,
               s.provider || 'generic',
               s.signing_secret ?? null,
               s.rate_limit_count ?? null,
@@ -315,6 +328,16 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           continue;
         }
         const allowInsecure = http.value.allowInsecureTls ? 1 : 0;
+        const endpointName = parseArtifactName(ep.name);
+        if (!endpointName.ok) {
+          summary.warnings.push(`Endpoint ${ep.url}: ${endpointName.error}`);
+          continue;
+        }
+        const endpointNotes = parseArtifactNotes(ep.notes);
+        if (!endpointNotes.ok) {
+          summary.warnings.push(`Endpoint ${ep.url}: ${endpointNotes.error}`);
+          continue;
+        }
 
         if (existingId) {
           await client.query(
@@ -323,8 +346,10 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
                  rate_limit_count = $5, rate_limit_window_sec = $6, max_in_flight = $7,
                  initial_delay_ms = $8, drain_policy = $9, batch_size = $10, batch_window_ms = $11,
                  transform_script = $12, active = $13,
-                 connect_timeout_ms = $14, allow_insecure_tls = $15
-             WHERE id = $16`,
+                 connect_timeout_ms = $14, allow_insecure_tls = $15,
+                 name = CASE WHEN $16 THEN $17 ELSE name END,
+                 notes = CASE WHEN $18 THEN $19 ELSE notes END
+             WHERE id = $20`,
             [
               ep.event_filter ? JSON.stringify(ep.event_filter) : null,
               ep.headers ? JSON.stringify(ep.headers) : null,
@@ -341,6 +366,10 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
               ep.active === false ? 0 : 1,
               http.value.connectTimeoutMs,
               allowInsecure,
+              ep.name !== undefined,
+              endpointName.value,
+              ep.notes !== undefined,
+              endpointNotes.value,
               existingId,
             ],
           );
@@ -348,14 +377,16 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           const newId = `ep_${nanoid(12)}`;
           await client.query(
             `INSERT INTO endpoints (
-               id, workspace_id, url, source_id, event_filter, headers, timeout_ms, max_retries,
+               id, workspace_id, url, name, notes, source_id, event_filter, headers, timeout_ms, max_retries,
                rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy,
                batch_size, batch_window_ms, transform_script, active, connect_timeout_ms, allow_insecure_tls
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
             [
               newId,
               ws.id,
               ep.url,
+              endpointName.value,
+              endpointNotes.value,
               resolvedSourceId,
               ep.event_filter ? JSON.stringify(ep.event_filter) : null,
               ep.headers ? JSON.stringify(ep.headers) : null,

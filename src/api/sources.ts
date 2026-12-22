@@ -9,6 +9,7 @@ import {
   serializeLockFields,
 } from '../artifact-lock.js';
 import { requireWorkspace } from '../workspaces.js';
+import { parseArtifactNotes } from '../artifact-meta.js';
 
 const createSourceSchema = z.object({
   name: z
@@ -16,6 +17,7 @@ const createSourceSchema = z.object({
     .trim()
     .min(1, 'Source name is required')
     .regex(SOURCE_NAME_REGEX, 'Source name must be lowercase alphanumeric with hyphens'),
+  notes: z.string().max(4000).nullable().optional(),
   provider: z.enum(SUPPORTED_PROVIDERS).default('generic'),
   signing_secret: z.string().nullable().optional(),
   rate_limit_count: z.number().int().min(1).max(100000).nullable().optional(),
@@ -36,6 +38,7 @@ const updateSourceSchema = z.object({
     .min(1, 'Source name cannot be empty')
     .regex(SOURCE_NAME_REGEX, 'Source name must be lowercase alphanumeric with hyphens')
     .optional(),
+  notes: z.string().max(4000).nullable().optional(),
   provider: z.enum(SUPPORTED_PROVIDERS).optional(),
   signing_secret: z.string().nullable().optional(),
   rate_limit_count: z.number().int().min(1).max(100000).nullable().optional(),
@@ -49,6 +52,7 @@ interface SourceRow {
   workspace_id: string;
   workspace_slug: string;
   name: string;
+  notes: string | null;
   provider: string;
   has_signing_secret: number;
   rate_limit_count: number | null;
@@ -71,6 +75,7 @@ const SOURCE_SELECT_SQL = `
     s.workspace_id,
     COALESCE(w.slug, 'default') AS workspace_slug,
     s.name,
+    s.notes,
     s.provider,
     CASE WHEN s.signing_secret IS NOT NULL AND s.signing_secret != '' THEN 1 ELSE 0 END AS has_signing_secret,
     s.rate_limit_count,
@@ -96,6 +101,7 @@ function serializeSource(row: SourceRow) {
     workspace_id: row.workspace_id,
     workspace_slug: wsSlug,
     name: row.name,
+    notes: row.notes ?? null,
     provider: row.provider,
     has_signing_secret: Number(row.has_signing_secret) === 1,
     rate_limit_count: row.rate_limit_count ?? null,
@@ -138,7 +144,7 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
     const query = (request.query ?? {}) as { include_secrets?: string };
     const includeSecrets = query.include_secrets === 'true';
     const res = await db.query(
-      `SELECT name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, allow_get, active
+      `SELECT name, notes, provider, signing_secret, rate_limit_count, rate_limit_window_sec, allow_get, active
        FROM sources
        WHERE workspace_id = $1
        ORDER BY name ASC`,
@@ -146,6 +152,7 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
     );
     const sources = res.rows.map((r: any) => ({
       name: r.name,
+      notes: r.notes ?? null,
       provider: r.provider,
       ...(includeSecrets && r.signing_secret ? { signing_secret: r.signing_secret } : {}),
       rate_limit_count: r.rate_limit_count ?? null,
@@ -195,6 +202,12 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
         continue;
       }
       const s = parsed.data;
+      const notes = parseArtifactNotes(s.notes);
+      if (!notes.ok) {
+        skipped++;
+        errors.push(`Item #${i + 1}: ${notes.error}`);
+        continue;
+      }
       const existing = await db.query<{
         id: string;
         signing_secret: string | null;
@@ -214,9 +227,12 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
           s.signing_secret !== undefined ? (s.signing_secret || null) : existing.rows[0].signing_secret;
         await db.query(
           `UPDATE sources
-           SET provider = $1, signing_secret = $2, rate_limit_count = $3, rate_limit_window_sec = $4, allow_get = $5, active = $6
-           WHERE id = $7 AND workspace_id = $8`,
+           SET notes = CASE WHEN $1 THEN $2 ELSE notes END,
+               provider = $3, signing_secret = $4, rate_limit_count = $5, rate_limit_window_sec = $6, allow_get = $7, active = $8
+           WHERE id = $9 AND workspace_id = $10`,
           [
+            s.notes !== undefined,
+            notes.value,
             s.provider,
             nextSecret,
             s.rate_limit_count ?? null,
@@ -230,12 +246,13 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
         updated++;
       } else {
         await db.query(
-          `INSERT INTO sources (id, workspace_id, name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, allow_get, active)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          `INSERT INTO sources (id, workspace_id, name, notes, provider, signing_secret, rate_limit_count, rate_limit_window_sec, allow_get, active)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
           [
             `src_${nanoid(12)}`,
             ws.id,
             s.name,
+            notes.value,
             s.provider,
             s.signing_secret || null,
             s.rate_limit_count ?? null,
@@ -273,19 +290,24 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(400).send({ error: message });
     }
 
-    const { name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, allow_get, active } = parsed.data;
+    const { name, notes, provider, signing_secret, rate_limit_count, rate_limit_window_sec, allow_get, active } = parsed.data;
+    const parsedNotes = parseArtifactNotes(notes);
+    if (!parsedNotes.ok) {
+      return reply.status(400).send({ error: parsedNotes.error });
+    }
     const id = `src_${nanoid(12)}`;
     const normalizedSecret = signing_secret && signing_secret.length > 0 ? signing_secret : null;
     const activeInt = active !== undefined ? (active ? 1 : 0) : 1;
 
     try {
       await db.query(
-        `INSERT INTO sources (id, workspace_id, name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, allow_get, active)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        `INSERT INTO sources (id, workspace_id, name, notes, provider, signing_secret, rate_limit_count, rate_limit_window_sec, allow_get, active)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
         [
           id,
           ws.id,
           name,
+          parsedNotes.value,
           provider,
           normalizedSecret,
           rate_limit_count ?? null,
@@ -312,7 +334,7 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
     const { id } = request.params as { id: string };
 
     const existingRes = await db.query(
-      'SELECT id, name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, allow_get, active, locked, unlocked_until FROM sources WHERE id = $1 AND workspace_id = $2',
+      'SELECT id, name, notes, provider, signing_secret, rate_limit_count, rate_limit_window_sec, allow_get, active, locked, unlocked_until FROM sources WHERE id = $1 AND workspace_id = $2',
       [id, ws.id],
     );
     const existing = existingRes.rows[0];
@@ -331,9 +353,17 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(400).send({ error: message });
     }
 
-    const { name, provider, signing_secret, rate_limit_count, rate_limit_window_sec, allow_get, active } = parsed.data;
+    const { name, notes, provider, signing_secret, rate_limit_count, rate_limit_window_sec, allow_get, active } = parsed.data;
 
     const nextName = name ?? existing.name;
+    let nextNotes = existing.notes ?? null;
+    if (notes !== undefined) {
+      const parsedNotes = parseArtifactNotes(notes);
+      if (!parsedNotes.ok) {
+        return reply.status(400).send({ error: parsedNotes.error });
+      }
+      nextNotes = parsedNotes.value;
+    }
     const nextProvider = provider ?? existing.provider;
     const nextAllowGet = allow_get !== undefined ? (allow_get ? 1 : 0) : Number(existing.allow_get ?? 0);
     const nextActive = active !== undefined ? (active ? 1 : 0) : existing.active;
@@ -359,9 +389,9 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
     try {
       await db.query(
         `UPDATE sources
-         SET name = $1, provider = $2, signing_secret = $3, rate_limit_count = $4, rate_limit_window_sec = $5, allow_get = $6, active = $7
-         WHERE id = $8`,
-        [nextName, nextProvider, nextSecret, nextRateLimitCount, nextRateLimitWindow, nextAllowGet, nextActive, id],
+         SET name = $1, notes = $2, provider = $3, signing_secret = $4, rate_limit_count = $5, rate_limit_window_sec = $6, allow_get = $7, active = $8
+         WHERE id = $9`,
+        [nextName, nextNotes, nextProvider, nextSecret, nextRateLimitCount, nextRateLimitWindow, nextAllowGet, nextActive, id],
       );
     } catch (err) {
       if (isUniqueConstraintError(err)) {

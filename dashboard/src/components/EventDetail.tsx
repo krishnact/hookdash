@@ -317,8 +317,13 @@ export function EventDetail({ eventId, onBack }: EventDetailProps) {
                       }}
                     />
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px', marginBottom: '6px' }}>
-                      <span className="mono" style={{ fontSize: '12px', fontWeight: 500, wordBreak: 'break-all' }}>
-                        {del.endpoint_url}
+                      <span style={{ fontSize: '12px', fontWeight: 500, wordBreak: 'break-all' }}>
+                        {del.endpoint_name?.trim() ? del.endpoint_name : del.endpoint_url}
+                        {del.endpoint_name?.trim() && (
+                          <span className="mono" style={{ display: 'block', fontWeight: 400, color: 'var(--text-muted)', marginTop: '2px' }}>
+                            {del.endpoint_url}
+                          </span>
+                        )}
                       </span>
                       <StatusBadge status={del.status} />
                     </div>

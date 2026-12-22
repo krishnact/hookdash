@@ -21,6 +21,8 @@ export function EndpointForm({ endpointId, sources, onBack, onNavigateToSources 
   const [defaultMaxInFlight, setDefaultMaxInFlight] = useState(5);
 
   const [url, setUrl] = useState('');
+  const [name, setName] = useState('');
+  const [notes, setNotes] = useState('');
   const [httpMethod, setHttpMethod] = useState<'POST' | 'GET'>('POST');
   const [sourceId, setSourceId] = useState('');
   const [eventFilterStr, setEventFilterStr] = useState('');
@@ -82,6 +84,8 @@ export function EndpointForm({ endpointId, sources, onBack, onNavigateToSources 
         }
         setLocked(Boolean(ep.is_locked));
         setUrl(ep.url || '');
+        setName(ep.name || '');
+        setNotes(ep.notes || '');
         setHttpMethod(String(ep.http_method || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST');
         setSourceId(ep.source_id || '');
         setEventFilterStr(Array.isArray(ep.event_filter) ? ep.event_filter.join(', ') : '');
@@ -212,6 +216,8 @@ export function EndpointForm({ endpointId, sources, onBack, onNavigateToSources 
 
     const payload = {
       url,
+      name: name.trim() || null,
+      notes: notes.trim() || null,
       http_method: httpMethod,
       source_id: sourceId || null,
       event_filter,
@@ -293,6 +299,35 @@ export function EndpointForm({ endpointId, sources, onBack, onNavigateToSources 
             </div>
           </div>
           <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div className="field">
+              <label className="field-label">
+                Name <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(optional)</span>
+              </label>
+              <input
+                type="text"
+                className="input"
+                placeholder="Orders API"
+                maxLength={120}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                disabled={locked}
+              />
+              <span className="field-hint">Shown in lists so this endpoint is easier to recognize than the URL alone.</span>
+            </div>
+            <div className="field">
+              <label className="field-label">
+                Notes <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(optional)</span>
+              </label>
+              <textarea
+                className="input"
+                rows={3}
+                maxLength={4000}
+                placeholder="Owner, environment, or anything the team should know."
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                disabled={locked}
+              />
+            </div>
             <div className="field">
               <label className="field-label">Target URL</label>
               <input

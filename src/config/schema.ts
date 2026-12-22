@@ -16,6 +16,8 @@ export const batchConfigSchema = z.object({
 
 const endpointConfigSchema = z.object({
   url: z.string().url(),
+  name: z.string().max(120).optional(),
+  notes: z.string().max(4000).optional(),
   events: z.array(z.string()).optional(),
   headers: z.record(z.string()).optional(),
   timeout_ms: z.number().int().min(1000).max(120000).optional(),
@@ -32,6 +34,7 @@ const endpointConfigSchema = z.object({
 
 const sourceConfigSchema = z.object({
   name: z.string().min(1).regex(SOURCE_NAME_REGEX, 'Source name must be lowercase alphanumeric with hyphens'),
+  notes: z.string().max(4000).optional(),
   provider: z.enum(SUPPORTED_PROVIDERS).default('generic'),
   signing_secret: z.string().optional(),
   rate_limit: rateLimitSchema.optional(),

@@ -4,6 +4,7 @@ import { StatsCards } from './StatsCards.tsx';
 import { SideDrawer } from './SideDrawer.tsx';
 import { StatusBadge } from './StatusBadge.tsx';
 import { PlugIcon, RefreshIcon, SearchIcon, SendIcon, XIcon } from './Icons.tsx';
+import { endpointLabel } from '../utils/artifact-label.ts';
 
 interface AnalyticsProps {
   stats: any;
@@ -214,6 +215,8 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
       (ep) =>
         !q ||
         ep.url.toLowerCase().includes(q) ||
+        (ep.name ?? '').toLowerCase().includes(q) ||
+        (ep.notes ?? '').toLowerCase().includes(q) ||
         (ep.source_name ?? '').toLowerCase().includes(q) ||
         (ep.drain_policy ?? '').toLowerCase().includes(q),
     );
@@ -221,7 +224,7 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
       if (sortBy === 'success_rate') return b.success_rate - a.success_rate;
       if (sortBy === 'pending') return (b.pending_count + b.retrying_count) - (a.pending_count + a.retrying_count);
       if (sortBy === 'errors') return (b.failed_count + b.dead_count) - (a.failed_count + a.dead_count);
-      if (sortBy === 'name') return a.url.localeCompare(b.url);
+      if (sortBy === 'name') return endpointLabel(a).localeCompare(endpointLabel(b));
       return b.total_deliveries - a.total_deliveries;
     });
   }, [breakdown.endpoints, search, typeFilter, sortBy]);
@@ -439,7 +442,7 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
                 <button
                   key={ep.id}
                   type="button"
-                  onClick={() => openDetail('endpoint', ep.id, ep.url)}
+                  onClick={() => openDetail('endpoint', ep.id, endpointLabel(ep))}
                   className="stat-card"
                   style={{
                     textAlign: 'left',
@@ -452,12 +455,17 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px', width: '100%' }}>
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div
-                        className="mono"
+                        className={ep.name?.trim() ? undefined : 'mono'}
                         style={{ fontWeight: 600, fontSize: '12.5px', color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                        title={ep.url}
+                        title={ep.name?.trim() ? `${ep.name} · ${ep.url}` : ep.url}
                       >
-                        {ep.url}
+                        {endpointLabel(ep)}
                       </div>
+                      {ep.name?.trim() && (
+                        <div className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={ep.url}>
+                          {ep.url}
+                        </div>
+                      )}
                       <div style={{ display: 'flex', gap: '5px', marginTop: '4px', flexWrap: 'wrap' }}>
                         {ep.source_name && (
                           <span className="badge badge-neutral" style={{ fontSize: '10px', padding: '0 6px' }}>{ep.source_name}</span>
@@ -637,8 +645,13 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
                       </thead>
                       <tbody>
                         {detail.endpoints.map((ep: any) => (
-                          <tr key={ep.id} className="clickable" onClick={() => openDetail('endpoint', ep.id, ep.url)}>
-                            <td className="mono" style={{ fontSize: '11.5px', wordBreak: 'break-all' }}>{ep.url}</td>
+                          <tr key={ep.id} className="clickable" onClick={() => openDetail('endpoint', ep.id, endpointLabel(ep))}>
+                            <td style={{ fontSize: '12px' }}>
+                              <div style={{ fontWeight: 500 }}>{endpointLabel(ep)}</div>
+                              {ep.name?.trim() && (
+                                <div className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)', wordBreak: 'break-all' }}>{ep.url}</div>
+                              )}
+                            </td>
                             <td className="mono">{ep.total_deliveries}</td>
                             <td className="mono">{ep.queued_count}</td>
                             <td className="mono" style={{ color: ep.error_count > 0 ? '#f87171' : 'var(--text-muted)' }}>{ep.error_count}</td>
