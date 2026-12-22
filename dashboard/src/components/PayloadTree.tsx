@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { HOOKRELAY_DRAG_MIME, type FieldSuggestion } from './CodeEditor.tsx';
 import { GripVerticalIcon } from './Icons.tsx';
 
-export type InsertMode = 'getField' | 'matchField' | 'payload';
+export type InsertMode = 'getField' | 'matchField' | 'payload' | 'path';
 
 export function flattenPayloadFields(data: unknown, prefix = '', maxDepth = 6): FieldSuggestion[] {
   if (maxDepth <= 0 || data === null || data === undefined || typeof data !== 'object') {
@@ -34,12 +34,22 @@ export function flattenPayloadFields(data: unknown, prefix = '', maxDepth = 6): 
   return out;
 }
 
-export function buildFieldSnippet(path: string, value: unknown, mode: InsertMode): string {
+export function jsAccess(root: string, path: string): string {
+  if (!path) return root;
+  const parts = path.split('.');
+  const expr = parts
+    .map((p) => (/^\d+$/.test(p) ? `[${p}]` : /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(p) ? `.${p}` : `['${p.replace(/'/g, "\\'")}']`))
+    .join('');
+  return `${root}${expr}`;
+}
+
+export function buildFieldSnippet(path: string, value: unknown, mode: InsertMode, rootExpr = 'payload'): string {
+  const payloadField = rootExpr === 'payload' && mode !== 'path';
   const escapedPath = path.replace(/'/g, "\\'");
-  if (mode === 'getField') {
+  if (payloadField && mode === 'getField') {
     return `getField('${escapedPath}')`;
   }
-  if (mode === 'matchField') {
+  if (payloadField && mode === 'matchField') {
     if (typeof value === 'number') {
       return `matchField('${escapedPath}', 'gte', ${value})`;
     }
@@ -55,18 +65,14 @@ export function buildFieldSnippet(path: string, value: unknown, mode: InsertMode
     }
     return `matchField('${escapedPath}', 'exists')`;
   }
-  // Safe JS property access expression for payload.<path>
-  const parts = path.split('.');
-  const expr = parts
-    .map((p) => (/^\d+$/.test(p) ? `[${p}]` : /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(p) ? `.${p}` : `['${p.replace(/'/g, "\\'")}']`))
-    .join('');
-  return `payload${expr}`;
+  return jsAccess(rootExpr, path);
 }
 
 interface PayloadTreeProps {
   data: unknown;
   insertMode: InsertMode;
   onInsertSnippet: (snippet: string) => void;
+  rootExpr?: string;
 }
 
 function typeBadgeColor(val: unknown): string {
@@ -94,13 +100,14 @@ interface NodeProps {
   depth: number;
   insertMode: InsertMode;
   onInsertSnippet: (snippet: string) => void;
+  rootExpr?: string;
 }
 
-function TreeNode({ label, path, value, depth, insertMode, onInsertSnippet }: NodeProps) {
+function TreeNode({ label, path, value, depth, insertMode, onInsertSnippet, rootExpr = 'payload' }: NodeProps) {
   const isContainer = value !== null && typeof value === 'object';
   const [expanded, setExpanded] = useState(depth < 2);
 
-  const snippet = buildFieldSnippet(path, value, insertMode);
+  const snippet = buildFieldSnippet(path, value, insertMode, rootExpr);
 
   const handleDragStart = (e: React.DragEvent) => {
     e.dataTransfer.setData(HOOKRELAY_DRAG_MIME, snippet);
@@ -189,11 +196,12 @@ function TreeNode({ label, path, value, depth, insertMode, onInsertSnippet }: No
             <TreeNode
               key={`${path}.${child.key}`}
               label={child.key}
-              path={`${path}.${child.key}`}
+              path={path ? `${path}.${child.key}` : child.key}
               value={child.val}
               depth={depth + 1}
               insertMode={insertMode}
               onInsertSnippet={onInsertSnippet}
+              rootExpr={rootExpr}
             />
           ))}
         </div>
@@ -202,7 +210,7 @@ function TreeNode({ label, path, value, depth, insertMode, onInsertSnippet }: No
   );
 }
 
-export function PayloadTree({ data, insertMode, onInsertSnippet }: PayloadTreeProps) {
+export function PayloadTree({ data, insertMode, onInsertSnippet, rootExpr = 'payload' }: PayloadTreeProps) {
   if (data === null || data === undefined || typeof data !== 'object') {
     return (
       <div style={{ padding: '12px', fontSize: '12px', color: 'var(--text-muted)' }}>
@@ -234,6 +242,35 @@ export function PayloadTree({ data, insertMode, onInsertSnippet }: PayloadTreePr
           depth={0}
           insertMode={insertMode}
           onInsertSnippet={onInsertSnippet}
+          rootExpr={rootExpr}
+        />
+      ))}
+    </div>
+  );
+}
+
+export function ContextTree({
+  data,
+  insertMode,
+  onInsertSnippet,
+}: {
+  data: Record<string, unknown>;
+  insertMode: InsertMode;
+  onInsertSnippet: (snippet: string) => void;
+}) {
+  const entries = Object.entries(data);
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1px', padding: '6px 4px' }}>
+      {entries.map(([key, value]) => (
+        <TreeNode
+          key={key}
+          label={key}
+          path=""
+          value={value}
+          depth={0}
+          insertMode={key === 'payload' ? insertMode : 'path'}
+          onInsertSnippet={onInsertSnippet}
+          rootExpr={key}
         />
       ))}
     </div>

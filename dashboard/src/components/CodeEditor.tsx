@@ -32,6 +32,7 @@ export interface FieldSuggestion {
   path: string;
   type: string;
   preview: string;
+  root?: string;
 }
 
 export interface CodeEditorHandle {
@@ -48,6 +49,8 @@ interface CodeEditorProps {
   minHeight?: string;
   placeholder?: string;
   fieldSuggestions?: FieldSuggestion[];
+  contextSuggestions?: FieldSuggestion[];
+  extraCompletions?: Array<{ label: string; type: string; apply?: string; detail?: string }>;
   onRunShortcut?: () => void;
   ariaLabel?: string;
 }
@@ -107,10 +110,22 @@ const BUILTIN_JS_COMPLETIONS = [
   { label: 'headers', type: 'variable', detail: 'Incoming/outgoing headers map' },
   { label: 'event_type', type: 'variable', detail: 'Detected event type string | null' },
   { label: 'source_name', type: 'variable', detail: 'Source name string' },
+  { label: 'source', type: 'variable', detail: 'Source id, name, and provider' },
+  { label: 'endpoint', type: 'variable', detail: 'Current endpoint id, url, drain, and batch settings' },
+  { label: 'router', type: 'variable', detail: 'Router id, name, and endpoints' },
+  { label: 'workspace', type: 'variable', detail: 'Workspace id and slug' },
+  { label: 'request', type: 'variable', detail: 'Incoming request headers, body, and signature' },
+  { label: 'event', type: 'variable', detail: 'Event id, type, and receipt metadata' },
+  { label: 'delivery', type: 'variable', detail: 'Delivery id, attempt, and batch flags' },
+  { label: 'context', type: 'variable', detail: 'Full transform context object' },
   { label: 'getField', type: 'function', apply: "getField('path', null)", detail: 'Read nested payload field' },
   { label: 'matchField', type: 'function', apply: "matchField('path', 'eq', 'value')", detail: 'Filter by payload field' },
-  { label: 'drop', type: 'snippet', apply: "return { drop: true, reason: '' };", detail: 'Skip forwarding this event' },
+  { label: 'renderTemplate', type: 'function', apply: "renderTemplate('{{source.name}}')", detail: 'Render a {{path}} template against context' },
+  { label: 'drop', type: 'snippet', apply: "return { payload, decisions: { drop: true, reason: '' } };", detail: 'Skip forwarding this event' },
+  { label: 'decisions', type: 'snippet', apply: "return { payload, decisions: { include_endpoints: [], exclude_endpoints: [], delay_ms: 0, max_retries: 8, defer_until: '', dedupe_key: '' } };", detail: 'Router delivery decisions' },
 ];
+
+const CONTEXT_ROOTS = ['payload', 'headers', 'source', 'endpoint', 'router', 'workspace', 'request', 'event', 'delivery', 'context'];
 
 export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEditor(
   {
@@ -122,6 +137,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     minHeight = '140px',
     placeholder,
     fieldSuggestions = [],
+    contextSuggestions = [],
+    extraCompletions = [],
     onRunShortcut,
     ariaLabel,
   },
@@ -132,12 +149,16 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   const onChangeRef = useRef(onChange);
   const onRunRef = useRef(onRunShortcut);
   const suggestionsRef = useRef<FieldSuggestion[]>(fieldSuggestions);
+  const contextSuggestionsRef = useRef<FieldSuggestion[]>(contextSuggestions);
+  const extraCompletionsRef = useRef(extraCompletions);
   const readOnlyCompartment = useRef(new Compartment());
   const [dragOver, setDragOver] = useState(false);
 
   onChangeRef.current = onChange;
   onRunRef.current = onRunShortcut;
   suggestionsRef.current = fieldSuggestions;
+  contextSuggestionsRef.current = contextSuggestions;
+  extraCompletionsRef.current = extraCompletions;
 
   useImperativeHandle(ref, () => ({
     insertAtCursor(text: string) {
@@ -176,17 +197,26 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
         return { from, options: opts };
       }
 
-      // Complete payload.<path>
-      const member = context.matchBefore(/payload\.[a-zA-Z0-9_.]*/);
+      // Complete payload.<path> and other context roots such as source.name or router.endpoints
+      const member = context.matchBefore(new RegExp(`(?:${CONTEXT_ROOTS.join('|')})\\.[a-zA-Z0-9_.'"\\[\\]-]*`));
       if (member) {
-        const typed = member.text.slice('payload.'.length);
-        const from = member.from + 'payload.'.length;
-        const opts = suggestionsRef.current
-          .filter((f) => f.path.toLowerCase().startsWith(typed.toLowerCase()))
-          .map((f) => ({
-            label: f.path,
+        const dot = member.text.indexOf('.');
+        const root = member.text.slice(0, dot);
+        const typed = member.text.slice(dot + 1);
+        const from = member.from + dot + 1;
+        const pool = root === 'payload' && contextSuggestionsRef.current.length === 0
+          ? suggestionsRef.current
+          : contextSuggestionsRef.current.filter((f) => (f.root ?? 'payload') === root || f.path === root || f.path.startsWith(`${root}.`));
+        const opts = pool
+          .map((f) => {
+            const relative = f.path === root ? '' : f.path.startsWith(`${root}.`) ? f.path.slice(root.length + 1) : f.path;
+            return { field: f, relative };
+          })
+          .filter(({ relative }) => relative && relative.toLowerCase().startsWith(typed.toLowerCase()))
+          .map(({ field, relative }) => ({
+            label: relative,
             type: 'property',
-            detail: `${f.type} · ${f.preview}`,
+            detail: `${field.type} · ${field.preview}`,
           }));
         if (opts.length === 0) return null;
         return { from, options: opts };
@@ -196,7 +226,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       if (!word || (word.from === word.to && !context.explicit)) return null;
       return {
         from: word.from,
-        options: BUILTIN_JS_COMPLETIONS,
+        options: [...BUILTIN_JS_COMPLETIONS, ...extraCompletionsRef.current],
       };
     };
 

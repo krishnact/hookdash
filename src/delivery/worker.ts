@@ -9,6 +9,7 @@ import { getNextRetryDelay, shouldRetry } from './retry.js';
 import { getDeliverySettings, settingsEvents } from './settings.js';
 import { EndpointRateLimiter } from './rate-limiter.js';
 import { applyTransform } from './transform.js';
+import { deliveryExcludedByDecisions } from './router-dispatch.js';
 import { buildDeliveryContext, renderHeadersTemplate } from './templates.js';
 import { appendQueryParamsToUrl, flattenObjectToQueryParams } from './query-params.js';
 import { deliverHttp } from './http-client.js';
@@ -622,7 +623,7 @@ export class DeliveryWorker {
            WHERE d.id = c.id
            RETURNING d.*, c.rn
          )
-         SELECT c.*, e.url AS endpoint_url, e.http_method AS endpoint_http_method, e.headers AS endpoint_headers, e.timeout_ms AS endpoint_timeout,
+         SELECT c.*, e.name AS endpoint_name, e.url AS endpoint_url, e.http_method AS endpoint_http_method, e.headers AS endpoint_headers, e.timeout_ms AS endpoint_timeout,
                 e.connect_timeout_ms AS endpoint_connect_timeout, e.allow_insecure_tls AS endpoint_allow_insecure_tls,
                 e.max_retries AS endpoint_max_retries,
                 e.rate_limit_count AS endpoint_rate_limit_count,
@@ -925,14 +926,23 @@ export class DeliveryWorker {
     const deliverableBatch: any[] = [];
 
     for (const d of batch) {
-      let bodyStr: string = d.event_body;
+      let bodyStr: string = d.router_transformed_body ?? d.event_body;
       let eventHeaders: Record<string, string> = d.event_headers ? JSON.parse(d.event_headers) : {};
+      if (d.router_transformed_headers) {
+        try {
+          eventHeaders = { ...eventHeaders, ...JSON.parse(d.router_transformed_headers) };
+        } catch {
+          // Keep original event headers when stored router headers are invalid.
+        }
+      }
       delete eventHeaders['connection'];
       delete eventHeaders['host'];
       delete eventHeaders['content-length'];
 
       const scripts = [
-        { script: d.router_transform_script, label: 'router' },
+        ...(d.router_transformed_body == null
+          ? [{ script: d.router_transform_script, label: 'router' }]
+          : []),
         { script: d.endpoint_transform_script, label: 'endpoint' },
       ];
       let transformFailed = false;
@@ -969,10 +979,14 @@ export class DeliveryWorker {
             sourceName: d.source_name ?? '',
             context: eventCtx,
           });
-          if (transformed.dropped) {
-            const skipMsg = transformed.dropReason
-              ? `Filtered by ${stage.label} transform: ${transformed.dropReason}`
-              : `Filtered by ${stage.label} transform`;
+          const excludedByRouter =
+            stage.label === 'router' && deliveryExcludedByDecisions(d, transformed.decisions);
+          if (transformed.dropped || excludedByRouter) {
+            const skipMsg = transformed.dropped
+              ? transformed.dropReason
+                ? `Filtered by ${stage.label} transform: ${transformed.dropReason}`
+                : `Filtered by ${stage.label} transform`
+              : 'Filtered by router transform: endpoint excluded';
             const completedAt = new Date().toISOString();
             const res = await this.db.query(
               `UPDATE deliveries SET status = 'dead', next_retry_at = NULL, last_status_code = NULL,
@@ -998,6 +1012,9 @@ export class DeliveryWorker {
             }
             transformFailed = true;
             break;
+          }
+          if (stage.label === 'router' && d.max_retries == null && transformed.decisions.max_retries != null) {
+            d.max_retries = transformed.decisions.max_retries;
           }
           bodyStr = transformed.body;
           eventHeaders = transformed.headers;
@@ -1114,7 +1131,7 @@ export class DeliveryWorker {
       let nextRetryAt: string | null = null;
 
       if (status === 'failed') {
-        const maxRetries = d.endpoint_max_retries ?? settings.default_max_retries;
+        const maxRetries = d.max_retries ?? d.endpoint_max_retries ?? settings.default_max_retries;
         if (attempts < maxRetries && shouldRetry(statusCode ?? -1)) {
           nextStatus = 'retrying';
           const delay = getNextRetryDelay(attempts, {
@@ -1209,7 +1226,14 @@ export class DeliveryWorker {
 
   private async deliver(d: any, settings: DeliveryConfig): Promise<void> {
     const rawEndpointHeaders = d.endpoint_headers ? JSON.parse(d.endpoint_headers) : {};
-    const eventHeaders = d.event_headers ? JSON.parse(d.event_headers) : {};
+    let eventHeaders = d.event_headers ? JSON.parse(d.event_headers) : {};
+    if (d.router_transformed_headers) {
+      try {
+        eventHeaders = { ...eventHeaders, ...JSON.parse(d.router_transformed_headers) };
+      } catch {
+        // Keep original event headers when stored router headers are invalid.
+      }
+    }
     const deliveryCtx = buildDeliveryContext({
       source: { id: d.source_id ?? null, name: d.source_name ?? '', provider: d.source_provider ?? 'generic' },
       endpoint: {
@@ -1252,7 +1276,7 @@ export class DeliveryWorker {
     const connectTimeout = Number(d.endpoint_connect_timeout);
     const allowInsecureTls = Number(d.endpoint_allow_insecure_tls) === 1;
 
-    let outgoingBody: string = d.event_body;
+    let outgoingBody: string = d.router_transformed_body ?? d.event_body;
     let outgoingHeaders: Record<string, string> = headers;
     let status: Delivery['status'] = 'failed';
     let statusCode: number | null = null;
@@ -1261,7 +1285,9 @@ export class DeliveryWorker {
     const deliveryStart = performance.now();
 
     const singleScripts = [
-      { script: d.router_transform_script, label: 'router' },
+      ...(d.router_transformed_body == null
+        ? [{ script: d.router_transform_script, label: 'router' }]
+        : []),
       { script: d.endpoint_transform_script, label: 'endpoint' },
     ];
     for (const stage of singleScripts) {
@@ -1274,10 +1300,14 @@ export class DeliveryWorker {
           sourceName: d.source_name ?? '',
           context: { ...deliveryCtx, headers: outgoingHeaders, payload: undefined },
         });
-        if (transformed.dropped) {
-          const skipMsg = transformed.dropReason
-            ? `Filtered by ${stage.label} transform: ${transformed.dropReason}`
-            : `Filtered by ${stage.label} transform`;
+        const excludedByRouter =
+          stage.label === 'router' && deliveryExcludedByDecisions(d, transformed.decisions);
+        if (transformed.dropped || excludedByRouter) {
+          const skipMsg = transformed.dropped
+            ? transformed.dropReason
+              ? `Filtered by ${stage.label} transform: ${transformed.dropReason}`
+              : `Filtered by ${stage.label} transform`
+            : 'Filtered by router transform: endpoint excluded';
           const completedAt = new Date().toISOString();
           const res = await this.db.query(
             `UPDATE deliveries SET status = 'dead', next_retry_at = NULL, last_status_code = NULL,
@@ -1302,6 +1332,9 @@ export class DeliveryWorker {
             completed_at: completedAt,
           });
           return;
+        }
+        if (stage.label === 'router' && d.max_retries == null && transformed.decisions.max_retries != null) {
+          d.max_retries = transformed.decisions.max_retries;
         }
         outgoingBody = transformed.body;
         outgoingHeaders = transformed.headers;
@@ -1381,7 +1414,7 @@ export class DeliveryWorker {
     let nextRetryAt: string | null = null;
 
     if (status === 'failed') {
-      const maxRetries = d.endpoint_max_retries ?? settings.default_max_retries;
+      const maxRetries = d.max_retries ?? d.endpoint_max_retries ?? settings.default_max_retries;
       if (attempts < maxRetries && shouldRetry(statusCode ?? -1)) {
         status = 'retrying';
         const delay = getNextRetryDelay(attempts, {

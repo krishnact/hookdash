@@ -8,7 +8,8 @@ import {
   serializeLockFields,
 } from '../artifact-lock.js';
 import { parseArtifactNotes } from '../artifact-meta.js';
-import { validateTransformScript } from '../delivery/transform.js';
+import { applyTransform, validateTransformScript } from '../delivery/transform.js';
+import { buildDeliveryContext } from '../delivery/templates.js';
 import { requireWorkspace } from '../workspaces.js';
 import { invalidateRouteCache } from '../routing.js';
 import { ensureDefaultRouter } from '../default-router.js';
@@ -531,12 +532,55 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   fastify.post('/transform/preview', async (request, reply) => {
-    const body = (request.body ?? {}) as any;
+    const body = (request.body ?? {}) as {
+      script?: string;
+      payload?: unknown;
+      headers?: Record<string, string>;
+      event_type?: string | null;
+      source_name?: string;
+      router?: { id?: string | null; name?: string; endpoints?: Array<{ id: string; name: string | null; url: string }> };
+    };
     if (!body.script || typeof body.script !== 'string' || !body.script.trim()) {
       return reply.status(400).send({ error: 'script is required' });
     }
     const validationError = validateTransformScript(body.script);
     if (validationError) return reply.status(400).send({ error: validationError });
-    return { success: true };
+
+    const rawBody =
+      typeof body.payload === 'string'
+        ? body.payload
+        : JSON.stringify(body.payload ?? { event: 'test.event', data: { amount: 4200 } });
+    const incomingHeaders =
+      body.headers && typeof body.headers === 'object' ? body.headers : { 'content-type': 'application/json' };
+    const ctx = buildDeliveryContext({
+      source: { name: body.source_name ?? 'sample', provider: 'generic', id: null },
+      router: body.router ?? { id: null, name: 'default' },
+      requestHeaders: incomingHeaders,
+      rawBody,
+      eventType: body.event_type ?? 'test.event',
+      eventId: 'evt_preview',
+      receivedAt: new Date().toISOString(),
+    });
+
+    try {
+      const result = applyTransform(body.script, {
+        body: rawBody,
+        headers: incomingHeaders,
+        eventType: body.event_type ?? 'test.event',
+        sourceName: body.source_name ?? 'sample',
+        context: ctx,
+      });
+      return {
+        success: true,
+        body: result.body,
+        headers: result.headers,
+        dropped: result.dropped,
+        drop_reason: result.dropReason ?? null,
+        decisions: result.decisions,
+        duration_ms: result.durationMs,
+      };
+    } catch (err) {
+      return reply.status(400).send({ success: false, error: (err as Error).message });
+    }
   });
 };

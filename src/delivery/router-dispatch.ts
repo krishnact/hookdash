@@ -1,0 +1,206 @@
+import type { Pool, PoolClient } from 'pg';
+import { applyTransform, type TransformDecisions } from './transform.js';
+import { buildDeliveryContext } from './templates.js';
+import {
+  insertRouteDeliveries,
+  type RouteMatch,
+} from '../routing.js';
+
+type Queryable = Pool | PoolClient;
+
+export interface DispatchEventInput {
+  eventId: string;
+  routes: RouteMatch[];
+  receivedAt?: string | Date | null;
+  immediate?: boolean;
+  idPrefix?: string;
+  skipDedupe?: boolean;
+  workspace: { id: string; slug: string };
+  source: { id: string; name: string; provider: string };
+  eventType: string | null;
+  headers: Record<string, string>;
+  body: string;
+  signatureValid?: boolean | number | null;
+  contentType?: string | null;
+}
+
+function normalizeKey(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+export function endpointMatchesSelector(route: RouteMatch, selector: string): boolean {
+  const needle = normalizeKey(selector);
+  if (!needle) return false;
+  if (normalizeKey(route.endpoint_id) === needle) return true;
+  if (route.endpoint_name && normalizeKey(route.endpoint_name) === needle) return true;
+  if (route.endpoint_url && normalizeKey(route.endpoint_url) === needle) return true;
+  return false;
+}
+
+export function deliveryExcludedByDecisions(
+  delivery: { endpoint_id: string; endpoint_name?: string | null; endpoint_url?: string | null },
+  decisions: TransformDecisions,
+): boolean {
+  const route = {
+    endpoint_id: delivery.endpoint_id,
+    endpoint_name: delivery.endpoint_name ?? null,
+    endpoint_url: delivery.endpoint_url ?? '',
+  } as RouteMatch;
+  if (decisions.include_endpoints?.length) {
+    const included = decisions.include_endpoints.some((selector) => endpointMatchesSelector(route, selector));
+    if (!included) return true;
+  }
+  if (decisions.exclude_endpoints?.length) {
+    return decisions.exclude_endpoints.some((selector) => endpointMatchesSelector(route, selector));
+  }
+  return false;
+}
+
+export function filterRoutesByDecisions(routes: RouteMatch[], decisions: TransformDecisions): RouteMatch[] {
+  let next = routes;
+  if (decisions.include_endpoints?.length) {
+    next = next.filter((route) =>
+      decisions.include_endpoints!.some((selector) => endpointMatchesSelector(route, selector)),
+    );
+  }
+  if (decisions.exclude_endpoints?.length) {
+    next = next.filter(
+      (route) => !decisions.exclude_endpoints!.some((selector) => endpointMatchesSelector(route, selector)),
+    );
+  }
+  return next;
+}
+
+function groupRoutesByRouter(routes: RouteMatch[]): RouteMatch[][] {
+  const groups = new Map<string, RouteMatch[]>();
+  for (const route of routes) {
+    const list = groups.get(route.router_id) ?? [];
+    list.push(route);
+    groups.set(route.router_id, list);
+  }
+  return [...groups.values()];
+}
+
+async function claimDedupeKey(
+  db: Queryable,
+  routerId: string,
+  eventId: string,
+  decisions: TransformDecisions,
+): Promise<boolean> {
+  if (!decisions.dedupe_key) return true;
+  const windowMs = decisions.dedupe_window_ms ?? 86_400_000;
+  const expiresAt = new Date(Date.now() + windowMs).toISOString();
+  await db.query(
+    `DELETE FROM router_dedupe_keys
+     WHERE router_id = $1 AND dedupe_key = $2 AND expires_at <= NOW()`,
+    [routerId, decisions.dedupe_key],
+  );
+  const inserted = await db.query(
+    `INSERT INTO router_dedupe_keys (router_id, dedupe_key, event_id, expires_at)
+     VALUES ($1, $2, $3, $4::timestamptz)
+     ON CONFLICT (router_id, dedupe_key) DO NOTHING
+     RETURNING dedupe_key`,
+    [routerId, decisions.dedupe_key, eventId, expiresAt],
+  );
+  return (inserted.rowCount ?? 0) > 0;
+}
+
+export async function dispatchEventDeliveries(
+  db: Queryable,
+  input: DispatchEventInput,
+): Promise<string[]> {
+  const ids: string[] = [];
+  for (const routerRoutes of groupRoutesByRouter(input.routes)) {
+    const first = routerRoutes[0];
+    const endpoints = routerRoutes.map((route) => ({
+      id: route.endpoint_id,
+      name: route.endpoint_name,
+      url: route.endpoint_url,
+    }));
+
+    let transformedBody: string | null = null;
+    let transformedHeaders: Record<string, string> | null = null;
+    let decisions: TransformDecisions = { drop: false };
+    let transformError: string | null = null;
+
+    if (first.router_transform_script && first.router_transform_script.trim()) {
+      try {
+        const ctx = buildDeliveryContext({
+          source: input.source,
+          router: { id: first.router_id, name: first.router_name, endpoints },
+          workspace: input.workspace,
+          requestHeaders: input.headers,
+          rawBody: input.body,
+          contentType: input.contentType ?? input.headers['content-type'] ?? null,
+          receivedAt: input.receivedAt ?? null,
+          signatureValid: input.signatureValid ?? null,
+          eventId: input.eventId,
+          eventType: input.eventType,
+        });
+        const transformed = applyTransform(first.router_transform_script, {
+          body: input.body,
+          headers: input.headers,
+          eventType: input.eventType,
+          sourceName: input.source.name,
+          context: ctx,
+        });
+        decisions = transformed.decisions;
+        transformedBody = transformed.body;
+        transformedHeaders = transformed.headers;
+        if (transformed.dropped) {
+          decisions = { ...decisions, drop: true, reason: transformed.dropReason ?? decisions.reason };
+        }
+      } catch (err) {
+        transformError = `router transform error: ${(err as Error).message}`;
+      }
+    }
+
+    if (transformError) {
+      ids.push(
+        ...(await insertRouteDeliveries(db, {
+          eventId: input.eventId,
+          routes: routerRoutes,
+          receivedAt: input.receivedAt,
+          immediate: input.immediate,
+          idPrefix: input.idPrefix,
+          status: 'dead',
+          lastError: transformError,
+        })),
+      );
+      continue;
+    }
+
+    const selected = filterRoutesByDecisions(routerRoutes, decisions);
+    if (selected.length === 0) continue;
+
+    let dropReason: string | null = null;
+    if (decisions.drop) {
+      dropReason = decisions.reason
+        ? `Filtered by router transform: ${decisions.reason}`
+        : 'Filtered by router transform';
+    } else if (!input.skipDedupe && decisions.dedupe_key) {
+      const claimed = await claimDedupeKey(db, first.router_id, input.eventId, decisions);
+      if (!claimed) {
+        dropReason = `Duplicate router dedupe_key "${decisions.dedupe_key}"`;
+      }
+    }
+
+    ids.push(
+      ...(await insertRouteDeliveries(db, {
+        eventId: input.eventId,
+        routes: selected,
+        receivedAt: input.receivedAt,
+        immediate: input.immediate,
+        idPrefix: input.idPrefix,
+        status: dropReason ? 'dead' : 'pending',
+        lastError: dropReason,
+        maxRetries: decisions.max_retries ?? null,
+        delayMs: decisions.delay_ms,
+        deferUntil: decisions.defer_until ?? null,
+        transformedBody,
+        transformedHeaders,
+      })),
+    );
+  }
+  return ids;
+}

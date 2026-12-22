@@ -603,6 +603,16 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
       <TransformEditor
         value={transformScript}
         onChange={setTransformScript}
+        scope="endpoint"
+        previewContext={{
+          endpoint: {
+            id: endpointId ?? '',
+            url,
+            drain_policy: drainPolicy,
+            batch_size: batchSizeStr.trim() ? Number(batchSizeStr) : null,
+            batch_window_ms: batchWindowMsStr.trim() ? Number(batchWindowMsStr) : null,
+          },
+        }}
       />
 
       <div style={{ display: 'flex', gap: '8px' }}>

@@ -107,9 +107,9 @@ export const api = {
     return request(`/api/events?${searchParams.toString()}`);
   },
   
-  getEvent: (id: string) => request(`/api/events/${id}`),
-  replayEvent: (id: string) => request(`/api/events/${id}/replay`, { method: 'POST' }),
-  deleteEvent: (id: string) => request(`/api/events/${id}`, { method: 'DELETE' }),
+  getEvent: (id: string) => request(`/api/events/${encodeURIComponent(id)}`),
+  replayEvent: (id: string) => request(`/api/events/${encodeURIComponent(id)}/replay`, { method: 'POST' }),
+  deleteEvent: (id: string) => request(`/api/events/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   bulkCancelEvents: (data: {
     ids?: string[];
     all_matching?: boolean;
@@ -227,6 +227,13 @@ export const api = {
     headers?: Record<string, string>;
     event_type?: string | null;
     source_name?: string;
+    source?: { id?: string | null; name?: string; provider?: string };
+    endpoint?: { id?: string; url?: string; drain_policy?: string; batch_size?: number | null; batch_window_ms?: number | null };
+    router?: { id?: string | null; name?: string; endpoints?: Array<{ id: string; name: string | null; url: string }> };
+    workspace?: { id?: string; slug?: string };
+    event_id?: string;
+    received_at?: string | null;
+    signature_valid?: boolean | number | null;
   }) => request('/api/endpoints/transform/preview', { method: 'POST', body: JSON.stringify(data) }),
 
   // Retry & Delivery Settings

@@ -192,7 +192,7 @@ export function SourceList({ onSourcesChange, onCreate, onEdit, isAdmin = true }
         event_filter: ['order.*'],
         headers: { 'X-Example-Route': 'orders' },
         transform_script:
-          "if (matchField('status', 'cancelled')) {\n  return { drop: true, reason: 'Cancelled order skipped' };\n}\nreturn {\n  ...payload,\n  forwarded_from: source_name,\n  order_total: getField('total', 0),\n};",
+          "if (matchField('status', 'cancelled')) {\n  return { payload, decisions: { drop: true, reason: 'Cancelled order skipped' } };\n}\nreturn {\n  payload: {\n    ...payload,\n    forwarded_from: source_name,\n    order_total: getField('total', 0),\n  },\n};",
         active: true,
       });
 

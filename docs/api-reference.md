@@ -113,9 +113,29 @@ Supported payload field operators (`op`): `eq`, `neq`, `contains`, `exists`, `no
 | `POST` | `/api/routers/:id/unlock` | Temporarily unlock (`{ duration_hours?: 4 }`, `0.25–168`, or `{ permanent: true }`; `admin` only) |
 | `GET` | `/api/routers/export` | Download `hookrelay-routers-YYYY-MM-DD.json` (`admin` only). Membership is exported as `source_names` and `endpoint_urls` |
 | `POST` | `/api/routers/import` | Idempotently upsert unlocked routers by `name` (skips locked; `admin` only). Import sources and endpoints first. See [`examples/import`](../examples/import/README.md) for complete sets |
-| `POST` | `/api/routers/transform/preview` | Validate a router transform script (`admin` only) |
+| `POST` | `/api/routers/transform/preview` | Run a router transform script and return `{ payload, headers, decisions }` (`admin` only) |
 
-A workspace always has a default router named `default`. New sources and endpoints join it automatically. One delivery is created per matching `(event, router, endpoint)`. Router transform runs before the endpoint transform. Transform and header context include `router.id` and `router.name`.
+A workspace always has a default router named `default`. New sources and endpoints join it automatically. One delivery is created per matching `(event, router, endpoint)`. Router transform runs once per matched router at ingest, before deliveries are created. Endpoint transforms run later and only reshape payload/headers or drop that delivery. Transform and header context include `router.id`, `router.name`, and `router.endpoints`.
+
+### Router transform return shape
+
+Return `{ payload, headers?, decisions? }`. `payload` is the body forwarded to endpoint transforms. `decisions` may include:
+
+| Field | Effect |
+|---|---|
+| `drop` / `reason` | Skip every endpoint on this router. Creates dead deliveries so Event Detail still shows the skip. |
+| `include_endpoints` | Deliver only to matching endpoint id, name, or URL. |
+| `exclude_endpoints` | Skip matching endpoint id, name, or URL. Applied after include. |
+| `delay_ms` | Extra wait after the endpoint `initial_delay_ms` (`0–86400000`). |
+| `defer_until` | ISO timestamp. Delivery waits until the later of delay and this time. |
+| `max_retries` | Per-delivery retry cap (`0–50`). `0` means no retries. |
+| `dedupe_key` | First event with this key on the router is delivered. Later events in the window become dead deliveries. Default window is 24h; `dedupe_window_ms` may be `1000–604800000`. |
+
+Replay and bulk retry deliver immediately and skip `delay_ms`, `defer_until`, and `dedupe_key`. They still apply `drop` and include/exclude.
+
+### Future transform decisions
+
+These are not implemented yet: `hold`, `skip_batch`, `priority`, `batch_key`, `rate_limit_key`, `timeout_ms`, `tags` / `note`, `split`, and `dead_letter_endpoint`. Destination URL rewrite is out of scope.
 
 ---
 
@@ -165,10 +185,11 @@ A workspace always has a default router named `default`. New sources and endpoin
 
 ### Transform Script Sandbox Helpers
 
-Available inside `transform_script`: `payload`, `headers`, `event_type`, `source_name`, `router_name`, `router`, plus:
+Available inside `transform_script`: `payload`, `headers`, `event_type`, `source_name`, `source`, `endpoint`, `router` (including `router.endpoints` on router transforms), `workspace`, `request`, `event`, `delivery`, `context`, plus:
 - `getField(path, fallback?)` — safely read nested JSON fields (`'data.object.currency'`, `'items.0.sku'`)
 - `matchField(path, opOrValue, value?)` — match using `eq` (default), `neq`, `contains`, `exists`, `not_exists`, `gt`, `gte`, `lt`, `lte`
-- Return `{ drop: true, reason?: string }` (or `{ skip: true }`) to skip forwarding cleanly without consuming retries or opening the circuit breaker.
+- `renderTemplate(tpl)` — render `{{source.name}}`-style templates against the same context
+- Return `{ payload, headers?, decisions? }`. Endpoint transforms honor `decisions.drop` / `reason` (legacy `{ drop: true }` / `{ skip: true }` still works). Router transforms also honor include/exclude, delay, defer, max retries, and dedupe. Dropping skips forwarding without consuming retries or opening the circuit breaker.
 
 ---
 

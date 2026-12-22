@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../api/client.ts';
 import { CodeEditor, type CodeEditorHandle } from './CodeEditor.tsx';
-import { PayloadTree, flattenPayloadFields, type InsertMode } from './PayloadTree.tsx';
+import { ContextTree, flattenPayloadFields, type InsertMode } from './PayloadTree.tsx';
+import type { FieldSuggestion } from './CodeEditor.tsx';
 import {
   CodeIcon,
   MaximizeIcon,
@@ -11,98 +12,27 @@ import {
   XIcon,
 } from './Icons.tsx';
 
-interface SamplePreset {
-  id: string;
-  label: string;
-  eventType: string;
-  sourceName: string;
-  payload: Record<string, unknown>;
-}
-
-const SAMPLE_PRESETS: SamplePreset[] = [
-  {
-    id: 'preset-order',
-    label: 'Order Created',
-    eventType: 'order.created',
-    sourceName: 'example-orders',
-    payload: {
-      event: 'order.created',
-      status: 'paid',
-      total: 4999,
-      currency: 'usd',
-      customer: { id: 'cus_92a1', email: 'buyer@example.com' },
-      items: [{ sku: 'PRO-YEAR', qty: 1, price: 4999 }],
-    },
-  },
-  {
-    id: 'preset-stripe',
-    label: 'Stripe Payment',
-    eventType: 'payment_intent.succeeded',
-    sourceName: 'stripe',
-    payload: {
-      id: 'evt_3QaBc123',
-      type: 'payment_intent.succeeded',
-      data: {
-        object: {
-          id: 'pi_991122',
-          amount: 12500,
-          currency: 'usd',
-          status: 'succeeded',
-          receipt_email: 'alice@acme.io',
-        },
-      },
-    },
-  },
-  {
-    id: 'preset-github',
-    label: 'GitHub Push',
-    eventType: 'push',
-    sourceName: 'github',
-    payload: {
-      ref: 'refs/heads/main',
-      repository: { full_name: 'acme/hookrelay', private: false },
-      pusher: { name: 'krishna', email: 'krishna@example.com' },
-      commits: [{ id: 'a1b2c3d', message: 'feat: add transform IDE' }],
-    },
-  },
-  {
-    id: 'preset-loadtest',
-    label: 'Loadtest Lead',
-    eventType: 'lead_created',
-    sourceName: 'test',
-    payload: {
-      event: 'lead_created',
-      event_id: 'f4a9e123-0000-4000-8000-000000000001',
-      sequence: 42,
-      partner_id: 6352,
-      payload: {
-        first_name: 'Alex',
-        last_name: 'Patel',
-        email: 'alex@example.invalid',
-        zip: '30097',
-        score: 88,
-        price: 29.95,
-      },
-    },
-  },
-];
-
-const SCRIPT_TEMPLATES: { label: string; code: string }[] = [
+const SCRIPT_TEMPLATES: { label: string; code: string; routerOnly?: boolean }[] = [
   {
     label: 'Filter & Drop',
-    code: `if (!matchField('status', 'eq', 'paid')) {\n  return { drop: true, reason: 'Only paid orders are forwarded' };\n}\nreturn payload;`,
+    code: `if (!matchField('status', 'eq', 'paid')) {\n  return { payload, decisions: { drop: true, reason: 'Only paid orders are forwarded' } };\n}\nreturn { payload };`,
   },
   {
     label: 'Enrich Payload',
-    code: `return {\n  ...payload,\n  forwarded_by: 'hookrelay',\n  source: source_name,\n  received_event_type: event_type,\n};`,
+    code: `return {\n  payload: {\n    ...payload,\n    forwarded_by: 'hookrelay',\n    source: source_name,\n    received_event_type: event_type,\n  },\n};`,
   },
   {
     label: 'Reshape Fields',
-    code: `return {\n  event: event_type,\n  email: getField('customer.email', null),\n  total: getField('total', 0),\n  first_sku: getField('items.0.sku', null),\n};`,
+    code: `return {\n  payload: {\n    event: event_type,\n    email: getField('customer.email', null),\n    total: getField('total', 0),\n    first_sku: getField('items.0.sku', null),\n  },\n};`,
   },
   {
     label: 'Modify Headers',
     code: `return {\n  payload,\n  headers: {\n    ...headers,\n    'x-hookrelay-source': source_name,\n    'x-hookrelay-event': event_type || 'unknown',\n  },\n};`,
+  },
+  {
+    label: 'Route Decisions',
+    routerOnly: true,
+    code: `return {\n  payload,\n  decisions: {\n    include_endpoints: ['orders-receiver'],\n    delay_ms: 5000,\n    max_retries: 3,\n    dedupe_key: getField('id', event.id),\n  },\n};`,
   },
 ];
 
@@ -117,10 +47,28 @@ interface PreviewOutput {
   ok: boolean;
   dropped?: boolean;
   dropReason?: string | null;
+  decisions?: Record<string, unknown> | null;
   body?: string;
   headers?: Record<string, string>;
   durationMs?: number;
   error?: string;
+}
+
+export interface TransformPreviewContext {
+  source?: { id?: string | null; name?: string; provider?: string };
+  endpoint?: {
+    id?: string;
+    url?: string;
+    drain_policy?: string;
+    batch_size?: number | null;
+    batch_window_ms?: number | null;
+  };
+  router?: {
+    id?: string | null;
+    name?: string;
+    endpoints?: Array<{ id: string; name: string | null; url: string }>;
+  };
+  workspace?: { id?: string; slug?: string };
 }
 
 interface TransformEditorProps {
@@ -129,18 +77,89 @@ interface TransformEditorProps {
   sourceName?: string;
   flush?: boolean;
   fill?: boolean;
+  scope?: 'router' | 'endpoint';
+  previewContext?: TransformPreviewContext;
 }
 
-export function TransformEditor({ value, onChange, sourceName, flush = false, fill = false }: TransformEditorProps) {
+const DEFAULT_SAMPLE_HEADERS: Record<string, string> = {
+  'content-type': 'application/json',
+  'user-agent': 'hookrelay-preview',
+};
+
+function parseHeaderMap(raw: unknown): Record<string, string> {
+  if (!raw) return { ...DEFAULT_SAMPLE_HEADERS };
+  if (typeof raw === 'string') {
+    try {
+      return parseHeaderMap(JSON.parse(raw));
+    } catch {
+      return { ...DEFAULT_SAMPLE_HEADERS };
+    }
+  }
+  if (typeof raw !== 'object' || Array.isArray(raw)) return { ...DEFAULT_SAMPLE_HEADERS };
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (value !== undefined && value !== null) out[key.toLowerCase()] = String(value);
+  }
+  return Object.keys(out).length > 0 ? out : { ...DEFAULT_SAMPLE_HEADERS };
+}
+
+function flattenContextSuggestions(context: Record<string, unknown>): FieldSuggestion[] {
+  const out: FieldSuggestion[] = [];
+  for (const [root, value] of Object.entries(context)) {
+    if (value === null || value === undefined || typeof value !== 'object') {
+      out.push({
+        path: root,
+        root,
+        type: value === null ? 'null' : typeof value,
+        preview: value === null || value === undefined ? 'null' : String(value),
+      });
+      continue;
+    }
+    out.push({
+      path: root,
+      root,
+      type: Array.isArray(value) ? 'arr' : 'obj',
+      preview: Array.isArray(value) ? `[${value.length}]` : `{${Object.keys(value).length}}`,
+    });
+    for (const field of flattenPayloadFields(value)) {
+      out.push({ ...field, path: `${root}.${field.path}`, root });
+    }
+  }
+  return out;
+}
+
+export function TransformEditor({
+  value,
+  onChange,
+  sourceName,
+  flush = false,
+  fill = false,
+  scope = 'endpoint',
+  previewContext,
+}: TransformEditorProps) {
+  const templates = SCRIPT_TEMPLATES.filter((tpl) => scope === 'router' || !tpl.routerOnly);
   const [maximized, setMaximized] = useState(false);
-  const [sampleJson, setSampleJson] = useState(() =>
-    JSON.stringify(SAMPLE_PRESETS[0].payload, null, 2),
-  );
-  const [sampleSource, setSampleSource] = useState<string>(sourceName || SAMPLE_PRESETS[0].sourceName);
-  const [sampleEventType, setSampleEventType] = useState<string>(SAMPLE_PRESETS[0].eventType);
+  const [sampleJson, setSampleJson] = useState('{}');
+  const [sampleSource, setSampleSource] = useState<string>(sourceName || 'sample');
+  const [sampleEventType, setSampleEventType] = useState<string>('');
+  const [sampleHeaders, setSampleHeaders] = useState<Record<string, string>>({ ...DEFAULT_SAMPLE_HEADERS });
+  const [sampleEventId, setSampleEventId] = useState('evt_preview');
+  const [sampleReceivedAt, setSampleReceivedAt] = useState(() => new Date().toISOString());
+  const [sampleSourceId, setSampleSourceId] = useState<string | null>(null);
+  const [sampleSourceProvider, setSampleSourceProvider] = useState('generic');
+  const [sampleSignatureValid, setSampleSignatureValid] = useState<boolean | null>(true);
+  const [sampleContentType, setSampleContentType] = useState<string | null>('application/json');
+  const [eventIdInput, setEventIdInput] = useState('');
+  const [eventLoadError, setEventLoadError] = useState<string | null>(null);
+  const [catalog, setCatalog] = useState<{
+    sources: any[];
+    endpoints: any[];
+    routers: any[];
+    workspace: { id: string; slug: string };
+  }>({ sources: [], endpoints: [], routers: [], workspace: { id: 'ws_default', slug: 'default' } });
   const [sampleView, setSampleView] = useState<'tree' | 'json'>('tree');
   const [insertMode, setInsertMode] = useState<InsertMode>('getField');
-  const [selectedSampleId, setSelectedSampleId] = useState<string>('preset-order');
+  const [selectedSampleId, setSelectedSampleId] = useState<string>('');
 
   const [recentEvents, setRecentEvents] = useState<RecentEventItem[]>([]);
   const [loadingSample, setLoadingSample] = useState(false);
@@ -149,11 +168,38 @@ export function TransformEditor({ value, onChange, sourceName, flush = false, fi
 
   const inlineEditorRef = useRef<CodeEditorHandle | null>(null);
   const modalEditorRef = useRef<CodeEditorHandle | null>(null);
+  const userPickedEventRef = useRef(false);
 
   // Sync source name hint when endpoint's source changes
   useEffect(() => {
     if (sourceName) setSampleSource(sourceName);
   }, [sourceName]);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      api.getSources().catch(() => []),
+      api.getEndpoints().catch(() => []),
+      api.getRouters().catch(() => []),
+      api.getWorkspaces().catch(() => []),
+    ]).then(([sources, endpoints, routers, workspaces]) => {
+      if (!active) return;
+      const workspaceRows = Array.isArray(workspaces) ? workspaces : [];
+      const current = workspaceRows.find((row: any) => row.is_default) ?? workspaceRows[0];
+      setCatalog({
+        sources: Array.isArray(sources) ? sources : [],
+        endpoints: Array.isArray(endpoints) ? endpoints : [],
+        routers: Array.isArray(routers) ? routers : [],
+        workspace: {
+          id: current?.id ?? 'ws_default',
+          slug: current?.slug ?? 'default',
+        },
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Fetch recent real events for the sample picker when opened / maximized
   useEffect(() => {
@@ -165,16 +211,24 @@ export function TransformEditor({ value, onChange, sourceName, flush = false, fi
       .then((res) => {
         if (!active) return;
         const rows = Array.isArray(res?.data) ? res.data : [];
+        const applyRows = (nextRows: RecentEventItem[]) => {
+          if (!active) return;
+          setRecentEvents(nextRows);
+          if (!userPickedEventRef.current && nextRows[0]?.id) {
+            userPickedEventRef.current = true;
+            void loadEventById(nextRows[0].id);
+          }
+        };
         if (rows.length === 0 && sourceName) {
           // Fallback to any recent event if selected source has none yet
           api
             .getEvents({ per_page: 20 })
             .then((allRes) => {
-              if (active && Array.isArray(allRes?.data)) setRecentEvents(allRes.data);
+              applyRows(Array.isArray(allRes?.data) ? allRes.data : []);
             })
             .catch(() => {});
         } else {
-          setRecentEvents(rows);
+          applyRows(rows);
         }
       })
       .catch(() => {});
@@ -210,37 +264,168 @@ export function TransformEditor({ value, onChange, sourceName, flush = false, fi
     [parsedSample],
   );
 
-  const handleSelectSample = async (id: string) => {
-    setSelectedSampleId(id);
-    const preset = SAMPLE_PRESETS.find((p) => p.id === id);
-    if (preset) {
-      setSampleJson(JSON.stringify(preset.payload, null, 2));
-      setSampleEventType(preset.eventType);
-      setSampleSource(sourceName || preset.sourceName);
-      setPreview(null);
+  const resolvedContext = useMemo(() => {
+    const matchedSource =
+      catalog.sources.find((row) => row.name === sampleSource) ??
+      catalog.sources.find((row) => row.id === previewContext?.source?.id);
+    const loadedEvent = selectedSampleId.startsWith('event:');
+    const source = {
+      id: loadedEvent ? sampleSourceId ?? matchedSource?.id ?? null : previewContext?.source?.id ?? matchedSource?.id ?? null,
+      name: loadedEvent ? sampleSource || matchedSource?.name || 'sample' : previewContext?.source?.name ?? sampleSource ?? matchedSource?.name ?? 'sample',
+      provider: loadedEvent ? sampleSourceProvider || matchedSource?.provider || 'generic' : previewContext?.source?.provider ?? matchedSource?.provider ?? 'generic',
+    };
+    const catalogEndpoints = catalog.endpoints.map((row) => ({
+      id: String(row.id),
+      name: row.name ?? null,
+      url: String(row.url ?? ''),
+      drain_policy: row.drain_policy ?? 'fifo',
+      batch_size: row.batch_size ?? null,
+      batch_window_ms: row.batch_window_ms ?? null,
+    }));
+    const routerEndpoints =
+      previewContext?.router?.endpoints && previewContext.router.endpoints.length > 0
+        ? previewContext.router.endpoints
+        : catalogEndpoints.map(({ id, name, url }) => ({ id, name, url }));
+    const matchedEndpoint =
+      catalogEndpoints.find((row) => row.id === previewContext?.endpoint?.id) ?? catalogEndpoints[0];
+    const endpoint = {
+      id: previewContext?.endpoint?.id ?? matchedEndpoint?.id ?? '',
+      url: previewContext?.endpoint?.url ?? matchedEndpoint?.url ?? '',
+      drain_policy: previewContext?.endpoint?.drain_policy ?? matchedEndpoint?.drain_policy ?? 'fifo',
+      batch_size: previewContext?.endpoint?.batch_size ?? matchedEndpoint?.batch_size ?? null,
+      batch_window_ms: previewContext?.endpoint?.batch_window_ms ?? matchedEndpoint?.batch_window_ms ?? null,
+    };
+    const matchedRouter =
+      catalog.routers.find((row) => row.id === previewContext?.router?.id) ??
+      catalog.routers.find((row) => Array.isArray(row.endpoint_ids) && previewContext?.endpoint?.id && row.endpoint_ids.includes(previewContext.endpoint.id)) ??
+      catalog.routers[0];
+    const router = {
+      id: previewContext?.router?.id ?? matchedRouter?.id ?? null,
+      name: previewContext?.router?.name ?? matchedRouter?.name ?? 'default',
+      endpoints: routerEndpoints,
+    };
+    const workspace = {
+      id: previewContext?.workspace?.id ?? catalog.workspace.id,
+      slug: previewContext?.workspace?.slug ?? catalog.workspace.slug,
+    };
+    const payload = parsedSample.ok ? parsedSample.data : sampleJson;
+    return {
+      payload,
+      headers: sampleHeaders,
+      event_type: sampleEventType || null,
+      source_name: source.name,
+      source,
+      endpoint,
+      router,
+      workspace,
+      request: {
+        headers: sampleHeaders,
+        content_type: sampleContentType ?? sampleHeaders['content-type'] ?? null,
+        received_at: sampleReceivedAt,
+        raw_body: sampleJson,
+        signature_valid: sampleSignatureValid,
+      },
+      event: {
+        id: sampleEventId,
+        type: sampleEventType || null,
+        received_at: sampleReceivedAt,
+        content_type: sampleContentType ?? sampleHeaders['content-type'] ?? null,
+        signature_valid: sampleSignatureValid,
+      },
+      delivery: {
+        id: 'del_preview',
+        attempt: 1,
+        attempts: 0,
+        is_batch: false,
+        batch_size: 1,
+      },
+    };
+  }, [
+    catalog,
+    parsedSample,
+    previewContext,
+    sampleContentType,
+    sampleEventId,
+    sampleEventType,
+    sampleHeaders,
+    sampleJson,
+    sampleReceivedAt,
+    sampleSignatureValid,
+    sampleSource,
+    sampleSourceId,
+    sampleSourceProvider,
+    selectedSampleId,
+  ]);
+
+  const contextSuggestions = useMemo(
+    () => flattenContextSuggestions(resolvedContext as Record<string, unknown>),
+    [resolvedContext],
+  );
+
+  const applyLoadedEvent = (ev: any, eventId: string) => {
+    let formatted = ev.body || '{}';
+    try {
+      formatted = JSON.stringify(JSON.parse(formatted), null, 2);
+    } catch {
+      // Keep raw string
+    }
+    const headers = parseHeaderMap(ev.headers);
+    const signature =
+      ev.signature_valid === null || ev.signature_valid === undefined
+        ? null
+        : ev.signature_valid === true || Number(ev.signature_valid) === 1;
+    setSampleJson(formatted);
+    setSampleEventType(ev.event_type || '');
+    setSampleSource(ev.source_name || sourceName || 'sample');
+    setSampleSourceId(ev.source_id ?? null);
+    setSampleSourceProvider(ev.source_provider || 'generic');
+    setSampleHeaders(headers);
+    setSampleEventId(ev.id || eventId);
+    setSampleReceivedAt(ev.received_at || new Date().toISOString());
+    setSampleSignatureValid(signature);
+    setSampleContentType(ev.content_type ?? headers['content-type'] ?? null);
+    setSelectedSampleId(`event:${ev.id || eventId}`);
+    setEventIdInput(ev.id || eventId);
+    setEventLoadError(null);
+    setSampleView('tree');
+    setPreview(null);
+    setRecentEvents((prev) => {
+      if (prev.some((row) => row.id === (ev.id || eventId))) return prev;
+      return [
+        {
+          id: ev.id || eventId,
+          event_type: ev.event_type ?? null,
+          source_name: ev.source_name || sourceName || 'sample',
+          received_at: ev.received_at || new Date().toISOString(),
+        },
+        ...prev,
+      ];
+    });
+  };
+
+  const loadEventById = async (rawId: string) => {
+    const eventId = rawId.trim();
+    if (!eventId) {
+      setEventLoadError('Enter an event id.');
       return;
     }
+    try {
+      userPickedEventRef.current = true;
+      setLoadingSample(true);
+      setEventLoadError(null);
+      const ev = await api.getEvent(eventId);
+      applyLoadedEvent(ev, eventId);
+    } catch (err: any) {
+      const message = err?.message || 'Event not found';
+      setEventLoadError(`Failed to load event: ${message}`);
+    } finally {
+      setLoadingSample(false);
+    }
+  };
 
+  const handleSelectSample = async (id: string) => {
     if (id.startsWith('event:')) {
-      const eventId = id.slice('event:'.length);
-      try {
-        setLoadingSample(true);
-        const ev = await api.getEvent(eventId);
-        let formatted = ev.body || '{}';
-        try {
-          formatted = JSON.stringify(JSON.parse(formatted), null, 2);
-        } catch {
-          // Keep raw string
-        }
-        setSampleJson(formatted);
-        setSampleEventType(ev.event_type || '');
-        setSampleSource(ev.source_name || sourceName || 'sample');
-        setPreview(null);
-      } catch (err: any) {
-        setPreview({ ok: false, error: `Failed to load event: ${err.message}` });
-      } finally {
-        setLoadingSample(false);
-      }
+      await loadEventById(id.slice('event:'.length));
     }
   };
 
@@ -258,8 +443,16 @@ export function TransformEditor({ value, onChange, sourceName, flush = false, fi
       const res = await api.previewTransform({
         script: value,
         payload: payloadArg,
+        headers: sampleHeaders,
         event_type: sampleEventType || null,
         source_name: sampleSource || 'sample',
+        source: resolvedContext.source,
+        endpoint: resolvedContext.endpoint,
+        router: resolvedContext.router,
+        workspace: resolvedContext.workspace,
+        event_id: resolvedContext.event.id,
+        received_at: resolvedContext.event.received_at,
+        signature_valid: resolvedContext.event.signature_valid,
       });
 
       if (res.dropped) {
@@ -267,6 +460,7 @@ export function TransformEditor({ value, onChange, sourceName, flush = false, fi
           ok: true,
           dropped: true,
           dropReason: res.drop_reason ?? null,
+          decisions: res.decisions ?? null,
           durationMs: res.duration_ms,
         });
         return;
@@ -282,6 +476,7 @@ export function TransformEditor({ value, onChange, sourceName, flush = false, fi
       setPreview({
         ok: true,
         dropped: false,
+        decisions: res.decisions ?? null,
         body: formattedBody,
         headers: res.headers,
         durationMs: res.duration_ms,
@@ -306,35 +501,61 @@ export function TransformEditor({ value, onChange, sourceName, flush = false, fi
   };
 
   const renderSamplePicker = (compact = false) => (
-    <select
-      className="input mono"
-      style={{
-        fontSize: '11.5px',
-        padding: compact ? '4px 8px' : '5px 8px',
-        width: compact ? '100%' : '100%',
-      }}
-      value={selectedSampleId}
-      onChange={(e) => void handleSelectSample(e.target.value)}
-      disabled={loadingSample}
-      aria-label="Select sample payload"
-    >
-      <optgroup label="Built-in Samples">
-        {SAMPLE_PRESETS.map((p) => (
-          <option key={p.id} value={p.id}>
-            Sample: {p.label}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', width: '100%' }}>
+      <select
+        className="input mono"
+        style={{
+          fontSize: '11.5px',
+          padding: compact ? '4px 8px' : '5px 8px',
+          width: '100%',
+        }}
+        value={selectedSampleId}
+        onChange={(e) => void handleSelectSample(e.target.value)}
+        disabled={loadingSample}
+        aria-label="Select recent event"
+      >
+        <option value="">
+          {recentEvents.length > 0 ? 'Select a recent event' : 'No recent events — paste an event id'}
+        </option>
+        {recentEvents.map((ev) => (
+          <option key={ev.id} value={`event:${ev.id}`}>
+            {ev.source_name} · {ev.event_type || 'event'} · {ev.id}
           </option>
         ))}
-      </optgroup>
-      {recentEvents.length > 0 && (
-        <optgroup label={sourceName ? `Recent Events (${sourceName})` : 'Recent Events'}>
-          {recentEvents.map((ev) => (
-            <option key={ev.id} value={`event:${ev.id}`}>
-              {ev.source_name} · {ev.event_type || 'event'} · {ev.id.slice(0, 10)}
-            </option>
-          ))}
-        </optgroup>
+        {selectedSampleId.startsWith('event:') &&
+          !recentEvents.some((ev) => `event:${ev.id}` === selectedSampleId) && (
+            <option value={selectedSampleId}>{selectedSampleId.slice('event:'.length)}</option>
+          )}
+      </select>
+      <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+        <input
+          className="input mono"
+          style={{ flex: 1, minWidth: 0, fontSize: '11.5px', padding: compact ? '4px 8px' : '5px 8px' }}
+          value={eventIdInput}
+          onChange={(e) => setEventIdInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              void loadEventById(eventIdInput);
+            }
+          }}
+          placeholder="Paste event id"
+          aria-label="Load event by id"
+          disabled={loadingSample}
+        />
+        <button
+          type="button"
+          className="btn btn-secondary btn-xs"
+          onClick={() => void loadEventById(eventIdInput)}
+          disabled={loadingSample || !eventIdInput.trim()}
+        >
+          {loadingSample ? 'Loading...' : 'Load'}
+        </button>
+      </div>
+      {eventLoadError && (
+        <div style={{ fontSize: '11px', color: '#f87171' }}>{eventLoadError}</div>
       )}
-    </select>
+    </div>
   );
 
   const renderPreviewSummary = (height?: string) => {
@@ -428,6 +649,14 @@ export function TransformEditor({ value, onChange, sourceName, flush = false, fi
             </pre>
           </details>
         )}
+        {preview.decisions && Object.keys(preview.decisions).some((key) => key !== 'drop' && preview.decisions?.[key] != null && preview.decisions?.[key] !== false) && (
+          <details style={{ fontSize: '11.5px', color: 'var(--text-secondary)' }} open>
+            <summary style={{ cursor: 'pointer', userSelect: 'none' }}>Router decisions</summary>
+            <pre className="code-block" style={{ fontSize: '11px', marginTop: '6px', maxHeight: '140px' }}>
+              {JSON.stringify(preview.decisions, null, 2)}
+            </pre>
+          </details>
+        )}
       </div>
     );
   };
@@ -459,7 +688,7 @@ export function TransformEditor({ value, onChange, sourceName, flush = false, fi
               type="button"
               className="btn btn-primary btn-xs"
               onClick={() => setMaximized(true)}
-              title="Open maximized transform editor with drag-and-drop payload fields"
+              title="Open maximized transform editor with drag-and-drop context fields"
             >
               <MaximizeIcon size={11} />
               Maximize
@@ -479,8 +708,9 @@ export function TransformEditor({ value, onChange, sourceName, flush = false, fi
             minHeight={fill ? '160px' : '130px'}
             height={fill ? '100%' : '160px'}
             fieldSuggestions={fieldSuggestions}
+            contextSuggestions={contextSuggestions}
             onRunShortcut={handleRunPreview}
-            placeholder={`// Drop fields or press Ctrl+Space for autocomplete\nif (matchField('status', 'neq', 'paid')) {\n  return { drop: true, reason: 'skip unpaid' };\n}\nreturn payload;`}
+            placeholder={`// Drop fields or press Ctrl+Space for autocomplete\nif (matchField('status', 'neq', 'paid')) {\n  return { payload, decisions: { drop: true, reason: 'skip unpaid' } };\n}\nreturn { payload };`}
             ariaLabel="Payload transform JavaScript editor"
           />
         </div>
@@ -492,7 +722,7 @@ export function TransformEditor({ value, onChange, sourceName, flush = false, fi
             style={{ width: 'auto', fontSize: '11px', padding: '4px 6px' }}
             value=""
             onChange={(e) => {
-              const tpl = SCRIPT_TEMPLATES.find((t) => t.label === e.target.value);
+              const tpl = templates.find((t) => t.label === e.target.value);
               if (tpl) {
                 onChange(tpl.code);
                 setPreview(null);
@@ -501,7 +731,7 @@ export function TransformEditor({ value, onChange, sourceName, flush = false, fi
             aria-label="Insert script template"
           >
             <option value="">Templates…</option>
-            {SCRIPT_TEMPLATES.map((t) => (
+            {templates.map((t) => (
               <option key={t.label} value={t.label}>
                 {t.label}
               </option>
@@ -510,7 +740,7 @@ export function TransformEditor({ value, onChange, sourceName, flush = false, fi
         </div>
 
         <span className="field-hint">
-          Click <strong style={{ color: 'var(--text-secondary)' }}>Maximize</strong> to drag &amp; drop sample payload fields and test in a 3-pane editor.
+          Click <strong style={{ color: 'var(--text-secondary)' }}>Maximize</strong> to drag source, endpoint, payload, and header fields into the editor.
         </span>
 
         {preview && (
@@ -557,7 +787,7 @@ export function TransformEditor({ value, onChange, sourceName, flush = false, fi
                 <div>
                   <h2 className="card-title">Payload Transform &amp; Filter Editor</h2>
                   <p className="card-subtitle">
-                    Drag fields from the sample payload into the JS editor · Press <code className="code-chip">Ctrl+Enter</code> to preview
+                    Drag any available context field into the JS editor · Press <code className="code-chip">Ctrl+Enter</code> to preview
                   </p>
                 </div>
               </div>
@@ -593,7 +823,7 @@ export function TransformEditor({ value, onChange, sourceName, flush = false, fi
                 overflow: 'hidden',
               }}
             >
-              {/* LEFT PANE: Sample Payload Tree / JSON Editor */}
+              {/* LEFT PANE: Available transform context */}
               <div
                 style={{
                   display: 'flex',
@@ -607,7 +837,7 @@ export function TransformEditor({ value, onChange, sourceName, flush = false, fi
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span className="field-label" style={{ textTransform: 'uppercase', letterSpacing: '0.06em', fontSize: '10.5px', color: 'var(--text-muted)' }}>
-                    Sample Payload
+                    Available context
                   </span>
                   <div style={{ display: 'flex', gap: '4px' }}>
                     <button
@@ -629,10 +859,16 @@ export function TransformEditor({ value, onChange, sourceName, flush = false, fi
 
                 {renderSamplePicker(false)}
 
+                {scope === 'router' && (
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                    Router scripts run once per event. Use <code className="code-chip">router.endpoints</code> for include/exclude. <code className="code-chip">endpoint</code> and <code className="code-chip">delivery</code> are filled later, when each delivery runs.
+                  </div>
+                )}
+
                 {sampleView === 'tree' && (
                   <>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: '11px', color: 'var(--text-muted)', marginRight: '2px' }}>Drop as:</span>
+                      <span style={{ fontSize: '11px', color: 'var(--text-muted)', marginRight: '2px' }}>Payload as:</span>
                       {(['getField', 'matchField', 'payload'] as InsertMode[]).map((mode) => (
                         <button
                           key={mode}
@@ -656,11 +892,31 @@ export function TransformEditor({ value, onChange, sourceName, flush = false, fi
                         borderRadius: '6px',
                       }}
                     >
-                      <PayloadTree
-                        data={parsedSample.ok ? parsedSample.data : null}
+                      <ContextTree
+                        data={resolvedContext as Record<string, unknown>}
                         insertMode={insertMode}
                         onInsertSnippet={insertSnippet}
                       />
+                      <div style={{ padding: '8px 10px 10px', borderTop: '1px solid var(--border-color)' }}>
+                        <div style={{ fontSize: '10.5px', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '6px' }}>
+                          Helpers
+                        </div>
+                        {[
+                          { label: 'getField()', snippet: "getField('path', null)" },
+                          { label: 'matchField()', snippet: "matchField('path', 'eq', 'value')" },
+                          { label: 'renderTemplate()', snippet: "renderTemplate('{{source.name}}')" },
+                        ].map((helper) => (
+                          <button
+                            key={helper.label}
+                            type="button"
+                            className="btn btn-ghost btn-xs mono"
+                            onClick={() => insertSnippet(helper.snippet)}
+                            style={{ display: 'block', width: '100%', textAlign: 'left', marginBottom: '2px' }}
+                          >
+                            {helper.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </>
                 )}
@@ -678,8 +934,14 @@ export function TransformEditor({ value, onChange, sourceName, flush = false, fi
                   </div>
                 )}
 
+                {sampleView === 'json' && (
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                    JSON edits the sample payload. Switch to Tree to browse source, endpoint, router, headers, and the rest of the transform context.
+                  </div>
+                )}
+
                 <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                  Drag any field into the editor or click it to insert at cursor.
+                  Drag any context field into the editor or click it to insert at cursor. Payload fields follow the insert mode above; other fields insert as JavaScript paths.
                 </div>
               </div>
 
@@ -700,7 +962,7 @@ export function TransformEditor({ value, onChange, sourceName, flush = false, fi
                     JavaScript Transform &amp; Filter
                   </span>
                   <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
-                    {SCRIPT_TEMPLATES.map((tpl) => (
+                    {templates.map((tpl) => (
                       <button
                         key={tpl.label}
                         type="button"
@@ -716,7 +978,7 @@ export function TransformEditor({ value, onChange, sourceName, flush = false, fi
                     <button
                       type="button"
                       className="btn btn-ghost btn-xs"
-                      onClick={() => insertSnippet("return { drop: true, reason: 'filtered' };\n")}
+                      onClick={() => insertSnippet("return { payload, decisions: { drop: true, reason: 'filtered' } };\n")}
                     >
                       + Drop
                     </button>
@@ -735,20 +997,18 @@ export function TransformEditor({ value, onChange, sourceName, flush = false, fi
                     height="100%"
                     minHeight="320px"
                     fieldSuggestions={fieldSuggestions}
+                    contextSuggestions={contextSuggestions}
                     onRunShortcut={handleRunPreview}
-                    placeholder={`// Drag fields from the left panel or use getField() / matchField()\nif (!matchField('data.amount', 'gte', 1000)) {\n  return { drop: true, reason: 'below threshold' };\n}\nreturn payload;`}
+                    placeholder={`// Drag fields from the left panel or use getField() / matchField()\nif (!matchField('data.amount', 'gte', 1000)) {\n  return { payload, decisions: { drop: true, reason: 'below threshold' } };\n}\nreturn { payload };`}
                     ariaLabel="Maximized JavaScript transform editor"
                   />
                 </div>
 
                 <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', fontSize: '11px', color: 'var(--text-muted)' }}>
                   <span>Vars:</span>
-                  <code className="code-chip" style={{ fontSize: '10.5px' }}>payload</code>
-                  <code className="code-chip" style={{ fontSize: '10.5px' }}>headers</code>
-                  <code className="code-chip" style={{ fontSize: '10.5px' }}>event_type</code>
-                  <code className="code-chip" style={{ fontSize: '10.5px' }}>source_name</code>
-                  <code className="code-chip" style={{ fontSize: '10.5px' }}>getField()</code>
-                  <code className="code-chip" style={{ fontSize: '10.5px' }}>matchField()</code>
+                  {['payload', 'headers', 'source', 'endpoint', 'router', 'workspace', 'request', 'event', 'delivery', 'event_type', 'source_name', 'getField()', 'matchField()', 'renderTemplate()'].map((name) => (
+                    <code key={name} className="code-chip" style={{ fontSize: '10.5px' }}>{name}</code>
+                  ))}
                 </div>
               </div>
 

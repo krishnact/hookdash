@@ -407,8 +407,11 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       source_name?: string;
       source?: Partial<{ id: string | null; name: string; provider: string }>;
       endpoint?: Partial<{ id: string; url: string; drain_policy: string; batch_size: number | null; batch_window_ms: number | null }>;
-      router?: Partial<{ id: string | null; name: string }>;
+      router?: Partial<{ id: string | null; name: string; endpoints?: Array<{ id: string; name: string | null; url: string }> }>;
       workspace?: Partial<{ id: string; slug: string }>;
+      event_id?: string;
+      received_at?: string | null;
+      signature_valid?: boolean | number | null;
     };
 
     if (!body.script || typeof body.script !== 'string' || !body.script.trim()) {
@@ -434,9 +437,10 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       requestHeaders: incomingHeaders,
       rawBody,
       eventType: body.event_type ?? 'test.event',
-      eventId: 'evt_preview',
+      eventId: body.event_id || 'evt_preview',
       deliveryId: 'del_preview',
-      receivedAt: new Date().toISOString(),
+      receivedAt: body.received_at ?? new Date().toISOString(),
+      signatureValid: body.signature_valid ?? null,
     });
     const resolvedCustom = renderHeadersTemplate(body.custom_headers, ctx);
     const mergedHeaders = { ...incomingHeaders, ...resolvedCustom };
@@ -455,6 +459,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         headers: result.headers,
         dropped: result.dropped,
         drop_reason: result.dropReason ?? null,
+        decisions: result.decisions,
         duration_ms: result.durationMs,
       };
     } catch (err) {

@@ -269,6 +269,8 @@ export class RetentionCleaner {
         );
       }
 
+      await this.db.query(`DELETE FROM router_dedupe_keys WHERE expires_at <= NOW()`);
+
       let vacuumed = false;
       if (options.vacuum) {
         try {

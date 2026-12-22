@@ -12,12 +12,72 @@ export interface TransformInput {
   context?: Partial<DeliveryTemplateContext>;
 }
 
+export interface TransformDecisions {
+  drop: boolean;
+  reason?: string;
+  include_endpoints?: string[];
+  exclude_endpoints?: string[];
+  delay_ms?: number;
+  max_retries?: number;
+  defer_until?: string;
+  dedupe_key?: string;
+  dedupe_window_ms?: number;
+}
+
 export interface TransformResult {
   body: string;
   headers: Record<string, string>;
   durationMs: number;
   dropped: boolean;
   dropReason?: string;
+  decisions: TransformDecisions;
+}
+
+const MAX_DEDUPE_WINDOW_MS = 7 * 86_400_000;
+const DEFAULT_DEDUPE_WINDOW_MS = 86_400_000;
+
+function asStringList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const items = value
+    .map((item) => (typeof item === 'string' ? item.trim() : ''))
+    .filter((item) => item.length > 0 && item.length <= 500)
+    .slice(0, 100);
+  return items.length > 0 ? [...new Set(items)] : undefined;
+}
+
+function asBoundedInt(value: unknown, min: number, max: number): number | undefined {
+  const num = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
+  if (!Number.isFinite(num)) return undefined;
+  return Math.min(max, Math.max(min, Math.floor(num)));
+}
+
+export function parseTransformDecisions(raw: unknown, fallbackDrop = false, fallbackReason?: string): TransformDecisions {
+  const source =
+    raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const drop = fallbackDrop || source.drop === true || source.skip === true;
+  const rawReason = typeof source.reason === 'string' ? source.reason : fallbackReason;
+  const reason =
+    typeof rawReason === 'string' && rawReason.trim().length > 0 ? rawReason.trim().slice(0, 500) : undefined;
+  const deferUntilRaw = typeof source.defer_until === 'string' ? source.defer_until.trim() : '';
+  const deferUntilMs = deferUntilRaw ? Date.parse(deferUntilRaw) : NaN;
+  const dedupeKey =
+    typeof source.dedupe_key === 'string' && source.dedupe_key.trim()
+      ? source.dedupe_key.trim().slice(0, 500)
+      : undefined;
+
+  return {
+    drop,
+    reason,
+    include_endpoints: asStringList(source.include_endpoints),
+    exclude_endpoints: asStringList(source.exclude_endpoints),
+    delay_ms: asBoundedInt(source.delay_ms, 0, 86_400_000),
+    max_retries: asBoundedInt(source.max_retries, 0, 50),
+    defer_until: Number.isFinite(deferUntilMs) ? new Date(deferUntilMs).toISOString() : undefined,
+    dedupe_key: dedupeKey,
+    dedupe_window_ms: dedupeKey
+      ? (asBoundedInt(source.dedupe_window_ms, 1_000, MAX_DEDUPE_WINDOW_MS) ?? DEFAULT_DEDUPE_WINDOW_MS)
+      : undefined,
+  };
 }
 
 // Defined strictly inside the VM context so no host object references leak.
@@ -171,10 +231,13 @@ export function validateTransformScript(script: string): string | null {
  * - `matchField(path, opOrValue, value?)` — filter using eq, neq, contains, exists, not_exists, gt, gte, lt, lte
  *
  * Return values:
- * - `{ drop: true, reason?: string }` (or `{ skip: true, reason?: string }`) to skip forwarding cleanly
- * - `{ payload, headers }` to replace both payload and headers
+ * - `{ payload, headers?, decisions? }` as the canonical envelope
+ * - `{ drop: true, reason?: string }` (or `{ skip: true }`) to skip forwarding cleanly
  * - Any other non-undefined value to replace the payload
  * - `undefined` to keep the original payload (and any header edits)
+ *
+ * Router `decisions` may include drop, include_endpoints, exclude_endpoints,
+ * delay_ms, max_retries, defer_until, and dedupe_key.
  */
 export function applyTransform(script: string, input: TransformInput): TransformResult {
   const start = performance.now();
@@ -280,23 +343,32 @@ export function applyTransform(script: string, input: TransformInput): Transform
   );
   const result = compiled.runInContext(context, { timeout: TRANSFORM_TIMEOUT_MS });
 
+  const resultObject =
+    result !== null && typeof result === 'object' && !Array.isArray(result)
+      ? (result as Record<string, unknown>)
+      : null;
+  const envelopeDecisions =
+    resultObject && resultObject.decisions && typeof resultObject.decisions === 'object'
+      ? resultObject.decisions
+      : resultObject;
+  const legacyDrop = Boolean(
+    resultObject && (resultObject.drop === true || resultObject.skip === true) && !('payload' in resultObject),
+  );
+  const decisions = parseTransformDecisions(
+    envelopeDecisions,
+    legacyDrop,
+    resultObject && typeof resultObject.reason === 'string' ? resultObject.reason : undefined,
+  );
+
   // Support dropping/filtering an event cleanly without failing or retrying
-  if (
-    result !== null &&
-    typeof result === 'object' &&
-    !Array.isArray(result) &&
-    ((result as { drop?: unknown }).drop === true || (result as { skip?: unknown }).skip === true)
-  ) {
-    const rawReason = (result as { reason?: unknown }).reason;
+  if (decisions.drop) {
     return {
       body: input.body,
       headers: input.headers,
       durationMs: Math.round((performance.now() - start) * 100) / 100,
       dropped: true,
-      dropReason:
-        typeof rawReason === 'string' && rawReason.trim().length > 0
-          ? rawReason.trim().slice(0, 500)
-          : undefined,
+      dropReason: decisions.reason,
+      decisions,
     };
   }
 
@@ -316,13 +388,10 @@ export function applyTransform(script: string, input: TransformInput): Transform
 
   if (result !== undefined) {
     if (
-      result !== null &&
-      typeof result === 'object' &&
-      !Array.isArray(result) &&
-      ('payload' in result || 'headers' in result) &&
-      Object.keys(result).every((k) => k === 'payload' || k === 'headers')
+      resultObject &&
+      ('payload' in resultObject || 'headers' in resultObject || 'decisions' in resultObject)
     ) {
-      const wrapped = result as { payload?: unknown; headers?: Record<string, unknown> };
+      const wrapped = resultObject as { payload?: unknown; headers?: Record<string, unknown> };
       if ('payload' in wrapped) {
         nextPayload = wrapped.payload;
       }
@@ -355,5 +424,6 @@ export function applyTransform(script: string, input: TransformInput): Transform
     headers: nextHeaders,
     durationMs: Math.round((performance.now() - start) * 100) / 100,
     dropped: false,
+    decisions,
   };
 }

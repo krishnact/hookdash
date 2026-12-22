@@ -121,4 +121,67 @@ describe('Webhook forwarding transforms', () => {
     expect(skipped.dropped).toBe(true);
     expect(skipped.dropReason).toBeUndefined();
   });
+
+  it('parses { payload, decisions } including drop, routing, delay, retries, defer, and dedupe', () => {
+    const res = applyTransform(
+      `return {
+        payload: { ...payload, routed: true },
+        decisions: {
+          include_endpoints: ['orders-receiver', 'orders-receiver'],
+          exclude_endpoints: ['audit'],
+          delay_ms: '2500',
+          max_retries: 0,
+          defer_until: '2026-12-22T18:00:00.000Z',
+          dedupe_key: ' order-1 ',
+          dedupe_window_ms: 5000,
+        },
+      };`,
+      {
+        body: JSON.stringify({ id: 'order-1' }),
+        headers: { 'content-type': 'application/json' },
+        eventType: 'order.created',
+        sourceName: 'orders',
+      },
+    );
+
+    expect(res.dropped).toBe(false);
+    expect(JSON.parse(res.body)).toEqual({ id: 'order-1', routed: true });
+    expect(res.decisions).toMatchObject({
+      drop: false,
+      include_endpoints: ['orders-receiver'],
+      exclude_endpoints: ['audit'],
+      delay_ms: 2500,
+      max_retries: 0,
+      defer_until: '2026-12-22T18:00:00.000Z',
+      dedupe_key: 'order-1',
+      dedupe_window_ms: 5000,
+    });
+  });
+
+  it('treats decisions.drop as a clean skip and clamps out-of-range retry/delay values', () => {
+    const dropped = applyTransform(
+      `return { payload, decisions: { drop: true, reason: ' unpaid ' } };`,
+      {
+        body: JSON.stringify({ status: 'pending' }),
+        headers: {},
+        eventType: null,
+        sourceName: 'orders',
+      },
+    );
+    expect(dropped.dropped).toBe(true);
+    expect(dropped.dropReason).toBe('unpaid');
+    expect(dropped.decisions.drop).toBe(true);
+
+    const clamped = applyTransform(
+      `return { payload, decisions: { delay_ms: 999999999, max_retries: 99 } };`,
+      {
+        body: '{}',
+        headers: {},
+        eventType: null,
+        sourceName: 'orders',
+      },
+    );
+    expect(clamped.decisions.delay_ms).toBe(86_400_000);
+    expect(clamped.decisions.max_retries).toBe(50);
+  });
 });

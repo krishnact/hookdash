@@ -83,7 +83,7 @@ endpoints:
       window_ms: 2000            # 100-300000 ms max wait before flushing partial batch
     transform: |
       if (matchField('data.object.currency', 'neq', 'usd')) {
-        return { drop: true, reason: 'non-USD event skipped' };
+        return { payload, decisions: { drop: true, reason: 'non-USD event skipped' } };
       }
       return {
         payload: { type: event_type, id: payload.id, amount: getField('data.object.amount', 0), router: router.name },
@@ -96,7 +96,15 @@ routers:
     endpoints: [https://api.example.com/webhooks/stripe]
     events: ["payment_intent.*", "charge.*"]
     transform: |
-      return { ...payload, routed_by: router.name };
+      return {
+        payload: { ...payload, routed_by: router.name },
+        decisions: {
+          exclude_endpoints: ['https://api.example.com/webhooks/stripe-audit'],
+          delay_ms: 0,
+          max_retries: 5,
+          dedupe_key: getField('id', event.id)
+        }
+      };
 ```
 
 > **Note:** Retry, delivery, `default_max_in_flight`, and retention settings edited in the Dashboard (**Operations → Settings**) are persisted in PostgreSQL (`settings` table) and override YAML defaults at runtime without restarting. Disabling a YAML-seeded source in the UI also persists across restarts.
@@ -109,6 +117,14 @@ routers:
 - The timestamp is in PostgreSQL, so a restart does not extend the wait.
 - Replay, bulk retry, and Diagnostics → Release Deferred clear the gate and deliver now.
 - Editing the endpoint delay, including a YAML value applied only when the endpoint is first seeded, does not move deliveries already queued.
+
+### Router transform decisions
+
+Router scripts return `{ payload, decisions }`. The router transform runs once per matched router when the event is ingested. `decisions` can drop the event, include or exclude endpoints by id/name/URL, add `delay_ms`, wait until `defer_until`, override `max_retries`, or set a `dedupe_key`. Endpoint transforms still reshape payload and headers, and may drop a single delivery.
+
+Replay and bulk retry skip delay, defer, and dedupe. They still honor drop and include/exclude.
+
+Future decision fields: `hold`, `skip_batch`, `priority`, `batch_key`, `rate_limit_key`, `timeout_ms`, `tags` / `note`, `split`, and `dead_letter_endpoint`.
 
 ---
 

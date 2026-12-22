@@ -14,6 +14,7 @@ export interface DeliveryTemplateContext {
   router: {
     id: string | null;
     name: string;
+    endpoints?: Array<{ id: string; name: string | null; url: string }>;
   };
   workspace: {
     id: string;
@@ -247,6 +248,7 @@ export function buildDeliveryContext(input: {
     router: {
       id: input.router?.id ?? null,
       name: input.router?.name ?? '',
+      endpoints: input.router?.endpoints,
     },
     workspace: {
       id: input.workspace?.id ?? 'ws_default',

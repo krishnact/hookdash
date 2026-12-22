@@ -12,6 +12,8 @@ export interface RouteMatch {
   router_event_filter: string | null;
   router_transform_script: string | null;
   endpoint_id: string;
+  endpoint_name: string | null;
+  endpoint_url: string;
   endpoint_event_filter: string | null;
   initial_delay_ms: number;
 }
@@ -57,6 +59,8 @@ async function loadRoutesFromDb(
             r.event_filter AS router_event_filter,
             r.transform_script AS router_transform_script,
             e.id AS endpoint_id,
+            e.name AS endpoint_name,
+            e.url AS endpoint_url,
             e.event_filter AS endpoint_event_filter,
             e.initial_delay_ms
      FROM routers r
@@ -112,6 +116,22 @@ export async function resolveEventRoutes(
   return filterRoutesForEvent(routes, eventType);
 }
 
+export function computeDecisionEligibleAt(
+  receivedAt: string | Date | null | undefined,
+  initialDelayMs: number,
+  delayMs?: number,
+  deferUntil?: string | null,
+): string | null {
+  const extraDelay = typeof delayMs === 'number' && Number.isFinite(delayMs) ? Math.max(0, Math.floor(delayMs)) : 0;
+  const delayed = computeFirstEligibleAt(receivedAt ?? new Date(), (initialDelayMs || 0) + extraDelay);
+  if (!deferUntil) return delayed;
+  const deferMs = Date.parse(deferUntil);
+  if (!Number.isFinite(deferMs)) return delayed;
+  const delayedMs = delayed ? Date.parse(delayed) : 0;
+  const chosen = Math.max(delayedMs, deferMs);
+  return chosen > Date.now() ? new Date(chosen).toISOString() : delayed;
+}
+
 export async function insertRouteDeliveries(
   db: Queryable,
   opts: {
@@ -120,18 +140,47 @@ export async function insertRouteDeliveries(
     receivedAt?: string | Date | null;
     immediate?: boolean;
     idPrefix?: string;
+    status?: 'pending' | 'dead';
+    lastError?: string | null;
+    maxRetries?: number | null;
+    delayMs?: number;
+    deferUntil?: string | null;
+    transformedBody?: string | null;
+    transformedHeaders?: Record<string, string> | null;
   },
 ): Promise<string[]> {
   const ids: string[] = [];
+  const status = opts.status ?? 'pending';
   for (const route of opts.routes) {
     const deliveryId = opts.idPrefix ? `${opts.idPrefix}${nanoid(12)}` : nanoid();
-    const firstEligibleAt = opts.immediate
-      ? null
-      : computeFirstEligibleAt(opts.receivedAt ?? new Date(), route.initial_delay_ms);
+    const firstEligibleAt =
+      opts.immediate || status !== 'pending'
+        ? null
+        : computeDecisionEligibleAt(
+            opts.receivedAt ?? new Date(),
+            route.initial_delay_ms,
+            opts.delayMs,
+            opts.deferUntil,
+          );
     await db.query(
-      `INSERT INTO deliveries (id, event_id, router_id, endpoint_id, status, first_eligible_at)
-       VALUES ($1, $2, $3, $4, 'pending', $5::timestamptz)`,
-      [deliveryId, opts.eventId, route.router_id, route.endpoint_id, firstEligibleAt],
+      `INSERT INTO deliveries (
+         id, event_id, router_id, endpoint_id, status, first_eligible_at, last_error,
+         completed_at, max_retries, router_transformed_body, router_transformed_headers
+       )
+       VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7, $8::timestamptz, $9, $10, $11)`,
+      [
+        deliveryId,
+        opts.eventId,
+        route.router_id,
+        route.endpoint_id,
+        status,
+        firstEligibleAt,
+        opts.lastError ?? null,
+        status === 'dead' ? new Date().toISOString() : null,
+        opts.maxRetries ?? null,
+        opts.transformedBody ?? null,
+        opts.transformedHeaders ? JSON.stringify(opts.transformedHeaders) : null,
+      ],
     );
     ids.push(deliveryId);
   }

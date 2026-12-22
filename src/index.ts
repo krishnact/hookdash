@@ -286,13 +286,15 @@ endpoints:
       X-Example-Route: orders
     transform: |
       if (matchField('status', 'cancelled')) {
-        return { drop: true, reason: 'Cancelled order skipped' };
+        return { payload, decisions: { drop: true, reason: 'Cancelled order skipped' } };
       }
       return {
-        ...payload,
-        forwarded_from: source_name,
-        routed_by: router_name,
-        order_total: getField('total', 0),
+        payload: {
+          ...payload,
+          forwarded_from: source_name,
+          routed_by: router_name,
+          order_total: getField('total', 0),
+        },
       };
 
   - url: http://localhost:3001/webhooks/payments

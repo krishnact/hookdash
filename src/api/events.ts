@@ -12,7 +12,8 @@ import {
   type PayloadFieldFilter,
 } from '../delivery/payload-filter.js';
 import { requireWorkspace } from '../workspaces.js';
-import { insertRouteDeliveries, resolveEventRoutes } from '../routing.js';
+import { resolveEventRoutes } from '../routing.js';
+import { dispatchEventDeliveries } from '../delivery/router-dispatch.js';
 
 export interface EventFilterInput {
   source?: string | string[];
@@ -426,30 +427,64 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
       const requeuedDeliveries = requeueRes.rowCount ?? 0;
 
       // 2. For matched events with NO pending/retrying delivery (e.g. succeeded or previously cleared),
-      //    insert fresh pending deliveries in a single set-based query for active matching endpoints.
-      const insertRes = await client.query(
+      //    recreate deliveries through the router transform so drop/include/exclude still apply.
+      //    Operator retry delivers immediately and skips delay, defer, and dedupe.
+      const missingRes = await client.query<{
+        id: string;
+        source_id: string;
+        event_type: string | null;
+        body: string;
+        headers: string | null;
+        content_type: string | null;
+        signature_valid: number | null;
+        received_at: string | Date | null;
+        source_name: string;
+        source_provider: string | null;
+      }>(
         `WITH target AS (${target.sql})
-         INSERT INTO deliveries (id, event_id, router_id, endpoint_id, status, attempts, first_eligible_at)
-         SELECT 'del_' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 16),
-                t.id,
-                r.id,
-                ep.id,
-                'pending',
-                0,
-                NULL
+         SELECT e.id, e.source_id, e.event_type, e.body, e.headers, e.content_type,
+                e.signature_valid, e.received_at, s.name AS source_name, s.provider AS source_provider
          FROM target t
-         JOIN router_sources rs ON rs.source_id = t.source_id
-         JOIN routers r ON r.id = rs.router_id AND r.workspace_id = t.workspace_id AND r.active = 1
-         JOIN router_endpoints re ON re.router_id = r.id
-         JOIN endpoints ep ON ep.id = re.endpoint_id AND ep.active = 1
+         JOIN events e ON e.id = t.id
+         JOIN sources s ON s.id = e.source_id
          WHERE NOT EXISTS (
            SELECT 1 FROM deliveries d
-           WHERE d.event_id = t.id
+           WHERE d.event_id = e.id
              AND d.status IN ('pending', 'retrying')
          )`,
         target.params,
       );
-      const createdDeliveries = insertRes.rowCount ?? 0;
+
+      let createdDeliveries = 0;
+      for (const event of missingRes.rows) {
+        const routes = await resolveEventRoutes(client, ws.id, event.source_id, event.event_type ?? null);
+        let eventHeaders: Record<string, string> = {};
+        try {
+          eventHeaders = event.headers ? JSON.parse(event.headers) : {};
+        } catch {
+          eventHeaders = {};
+        }
+        const ids = await dispatchEventDeliveries(client, {
+          eventId: event.id,
+          routes,
+          receivedAt: event.received_at,
+          immediate: true,
+          skipDedupe: true,
+          idPrefix: 'del_',
+          workspace: { id: ws.id, slug: ws.slug },
+          source: {
+            id: event.source_id,
+            name: event.source_name,
+            provider: event.source_provider ?? 'generic',
+          },
+          eventType: event.event_type ?? null,
+          headers: eventHeaders,
+          body: event.body,
+          signatureValid: event.signature_valid,
+          contentType: event.content_type ?? null,
+        });
+        createdDeliveries += ids.length;
+      }
 
       if (requeuedDeliveries > 0 || createdDeliveries > 0) {
         await client.query("SELECT pg_notify('hookrelay_queue_wake', 'bulk-retry')");
@@ -525,7 +560,11 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
     const { id } = request.params as { id: string };
 
     const eventRes = await db.query(
-      'SELECT id, source_id, event_type FROM events WHERE id = $1 AND workspace_id = $2',
+      `SELECT e.id, e.source_id, e.event_type, e.body, e.headers, e.content_type, e.signature_valid, e.received_at,
+              s.name AS source_name, s.provider AS source_provider
+       FROM events e
+       JOIN sources s ON s.id = e.source_id
+       WHERE e.id = $1 AND e.workspace_id = $2`,
       [id, ws.id],
     );
     const event = eventRes.rows[0];
@@ -534,15 +573,30 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     const routes = await resolveEventRoutes(db, ws.id, event.source_id, event.event_type ?? null);
+    let eventHeaders: Record<string, string> = {};
+    try {
+      eventHeaders = event.headers ? JSON.parse(event.headers) : {};
+    } catch {
+      eventHeaders = {};
+    }
 
-    // Manual replay delivers immediately. initial_delay_ms applies only at ingest.
+    // Manual replay delivers immediately. Delay, defer, and dedupe apply only at ingest.
     let newDeliveryIds: string[] = [];
     await withTransaction(async (client) => {
-      newDeliveryIds = await insertRouteDeliveries(client, {
+      newDeliveryIds = await dispatchEventDeliveries(client, {
         eventId: id,
         routes,
+        receivedAt: event.received_at,
         immediate: true,
+        skipDedupe: true,
         idPrefix: 'del_',
+        workspace: { id: ws.id, slug: ws.slug },
+        source: { id: event.source_id, name: event.source_name, provider: event.source_provider ?? 'generic' },
+        eventType: event.event_type ?? null,
+        headers: eventHeaders,
+        body: event.body,
+        signatureValid: event.signature_valid,
+        contentType: event.content_type ?? null,
       });
       if (newDeliveryIds.length > 0) {
         await client.query("SELECT pg_notify('hookrelay_queue_wake', $1)", [id]);

@@ -303,11 +303,35 @@ export function RouterForm({ routerId, onBack }: RouterFormProps) {
           <div className="card-header">
             <div>
               <h2 className="card-title">Transform</h2>
-              <p className="card-subtitle">Optional JavaScript that runs before endpoint transforms</p>
+              <p className="card-subtitle">
+                Optional JavaScript that runs once per event. Return {'{ payload, decisions }'} to drop, include/exclude endpoints, delay, defer, cap retries, or dedupe.
+              </p>
             </div>
           </div>
           <div className="card-body">
-            <TransformEditor value={transformScript} onChange={setTransformScript} flush fill />
+            <TransformEditor
+              value={transformScript}
+              onChange={setTransformScript}
+              flush
+              fill
+              scope="router"
+              previewContext={{
+                router: {
+                  id: routerId,
+                  name: name.trim() || 'default',
+                  endpoints: (endpointIds.length > 0
+                    ? endpoints.filter((ep) => endpointIds.includes(ep.id))
+                    : endpoints
+                  ).map((ep) => ({ id: ep.id, name: ep.name ?? null, url: ep.url })),
+                },
+                source: (() => {
+                  const selected = sources.find((src) => sourceIds.includes(src.id)) ?? sources[0];
+                  return selected
+                    ? { id: selected.id, name: selected.name, provider: selected.provider }
+                    : undefined;
+                })(),
+              }}
+            />
           </div>
         </section>
       )}

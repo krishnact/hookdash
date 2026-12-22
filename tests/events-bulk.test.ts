@@ -154,7 +154,34 @@ describe('events bulk cancel/retry API & filter builder', () => {
     mockClientQuery
       .mockResolvedValueOnce({ rows: [{ count: 3 }] }) // matched count
       .mockResolvedValueOnce({ rowCount: 2, rows: [{ event_id: 'evt_1' }, { event_id: 'evt_2' }] }) // requeue
-      .mockResolvedValueOnce({ rowCount: 1 }) // insert fresh delivery for evt_3
+      .mockResolvedValueOnce({
+        rows: [{
+          id: 'evt_3',
+          source_id: 'src_1',
+          event_type: 'order.created',
+          body: '{"ok":true}',
+          headers: '{}',
+          content_type: 'application/json',
+          signature_valid: 1,
+          received_at: '2026-12-22T00:00:00.000Z',
+          source_name: 'orders',
+          source_provider: 'generic',
+        }],
+      }) // events missing a pending delivery
+      .mockResolvedValueOnce({
+        rows: [{
+          router_id: 'rtr_1',
+          router_name: 'default',
+          router_event_filter: null,
+          router_transform_script: null,
+          endpoint_id: 'ep_1',
+          endpoint_name: 'orders',
+          endpoint_url: 'https://example.com/orders',
+          endpoint_event_filter: null,
+          initial_delay_ms: 5000,
+        }],
+      }) // resolve routes
+      .mockResolvedValueOnce({ rows: [], rowCount: 1 }) // insert fresh delivery for evt_3
       .mockResolvedValueOnce({ rows: [] }); // pg_notify
 
     const res = await app.inject({
@@ -174,14 +201,29 @@ describe('events bulk cancel/retry API & filter builder', () => {
     expect(forceWakeMock).toHaveBeenCalledTimes(1);
     expect(mockClientQuery.mock.calls[1][0]).toContain('next_retry_at = NULL');
     expect(mockClientQuery.mock.calls[1][0]).toContain('first_eligible_at = NULL');
-    expect(mockClientQuery.mock.calls[2][0]).toContain('NULL');
-    expect(mockClientQuery.mock.calls[2][0]).toContain('first_eligible_at');
-    expect(mockClientQuery.mock.calls[3][0]).toContain('pg_notify');
+    expect(mockClientQuery.mock.calls[2][0]).toContain('NOT EXISTS');
+    const insertCall = mockClientQuery.mock.calls.find(([sql]) => String(sql).includes('INSERT INTO deliveries'));
+    expect(insertCall?.[0]).toContain('first_eligible_at');
+    expect(insertCall?.[1][5]).toBeNull();
+    expect(mockClientQuery.mock.calls.at(-1)?.[0]).toContain('pg_notify');
   });
 
   it('replays immediately and does not re-apply the endpoint initial delay', async () => {
     dbQuery
-      .mockResolvedValueOnce({ rows: [{ id: 'evt_1', source_id: 'src_1', event_type: 'order.created' }] })
+      .mockResolvedValueOnce({
+        rows: [{
+          id: 'evt_1',
+          source_id: 'src_1',
+          event_type: 'order.created',
+          body: '{"ok":true}',
+          headers: '{}',
+          content_type: 'application/json',
+          signature_valid: 1,
+          received_at: '2026-12-22T00:00:00.000Z',
+          source_name: 'orders',
+          source_provider: 'generic',
+        }],
+      })
       .mockResolvedValueOnce({
         rows: [{
           router_id: 'rtr_1',
@@ -189,6 +231,8 @@ describe('events bulk cancel/retry API & filter builder', () => {
           router_event_filter: null,
           router_transform_script: null,
           endpoint_id: 'ep_delayed',
+          endpoint_name: 'delayed',
+          endpoint_url: 'https://example.com/delayed',
           endpoint_event_filter: null,
           initial_delay_ms: 5000,
         }],
@@ -205,7 +249,6 @@ describe('events bulk cancel/retry API & filter builder', () => {
     const insertSql = String(mockClientQuery.mock.calls[0][0]);
     expect(insertSql).toContain('first_eligible_at');
     expect(insertSql).not.toContain('initial_delay_ms');
-    expect(mockClientQuery.mock.calls[0][1]).toHaveLength(5);
-    expect(mockClientQuery.mock.calls[0][1][4]).toBeNull();
+    expect(mockClientQuery.mock.calls[0][1][5]).toBeNull();
   });
 });

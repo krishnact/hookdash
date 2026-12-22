@@ -152,6 +152,9 @@ CREATE TABLE IF NOT EXISTS deliveries (
   last_status_code INTEGER,
   last_response_body TEXT,
   last_error TEXT,
+  max_retries INTEGER,
+  router_transformed_body TEXT,
+  router_transformed_headers TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   completed_at TIMESTAMPTZ
 );
@@ -172,6 +175,18 @@ CREATE INDEX IF NOT EXISTS idx_deliveries_due_queue ON deliveries(endpoint_id, c
   WHERE status IN ('pending', 'retrying');
 CREATE INDEX IF NOT EXISTS idx_deliveries_endpoint_last_error ON deliveries(endpoint_id, completed_at DESC NULLS LAST, created_at DESC)
   WHERE last_error IS NOT NULL;
+
+-- Router transform dedupe keys. Expired rows are ignored and replaced on the next matching event.
+CREATE TABLE IF NOT EXISTS router_dedupe_keys (
+  router_id TEXT NOT NULL REFERENCES routers(id) ON DELETE CASCADE,
+  dedupe_key TEXT NOT NULL,
+  event_id TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (router_id, dedupe_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_router_dedupe_keys_expires ON router_dedupe_keys(expires_at);
 
 -- Runtime settings (key-value JSON)
 CREATE TABLE IF NOT EXISTS settings (
