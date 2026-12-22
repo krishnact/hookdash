@@ -135,3 +135,4 @@ After exceeding `default_max_retries` (default `8`), deliveries move to the **de
 | Remote worker fails with `too many clients already` | Lower `database.pool_size` per worker or raise PostgreSQL `max_connections`. |
 | Dashboard shows no live updates behind Caddy | Add `flush_interval -1` inside Caddy's `reverse_proxy` block so SSE `/api/stream` is not buffered. |
 | Copy button fails over `http://` LAN IP | Uses an automatic offscreen textarea fallback; HTTPS (via Caddy/Dokploy) also enables native `navigator.clipboard`. |
+| Need to probe a service from inside Docker | The Compose images include `curl`. Example: `docker compose exec hookrelay curl -sS http://127.0.0.1:9090/readyz` or `docker compose exec ingest curl -sS http://127.0.0.1:9092/healthz`. |

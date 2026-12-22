@@ -413,7 +413,7 @@ Incoming webhook headers are normalized to lowercase (`normalizeHeaders()`). Cus
 
 | Context | Order (later entries override earlier ones) | Automatically stripped / reserved |
 |---|---|---|
-| **Single endpoint delivery** | 1. `content-type` (event's or `application/json`) → 2. Incoming event headers → 3. **Endpoint Custom Headers** → 4. `x-hookrelay-delivery-id`, `x-hookrelay-event-id`, `x-hookrelay-attempt` → 5. **Transform Script** output | `connection`, `host`, `content-length` stripped automatically |
+| **Single endpoint delivery** | 1. `content-type` (event's or `application/json`) → 2. Incoming event headers → 3. **Endpoint Custom Headers** → 4. `x-hookrelay-delivery-id`, `x-hookrelay-event-id`, `x-hookrelay-attempt` → 5. **Transform Script** output | Hop-by-hop headers (`connection`, `keep-alive`, `proxy-*`, `te`, `trailer`, `transfer-encoding`, `upgrade`, `host`, `content-length`, `expect`) stripped automatically |
 | **Batched endpoint delivery** | 1. `content-type: application/json` → 2. **Endpoint Custom Headers** → 3. `x-hookrelay-batch: true`, `x-hookrelay-batch-size` | Transform runs per event inside the batch envelope |
 | **Endpoint Test button** | 1. `content-type: application/json` → 2. `x-hookrelay-test: true` → 3. **Endpoint Custom Headers** | — |
 | **Cron Job (`http` / `webhook`)** | 1. `content-type: application/json` → 2. `x-hookrelay-cron: <job.name>` → 3. **Job Custom Headers** → 4. Provider signature (for `webhook` jobs) | — |

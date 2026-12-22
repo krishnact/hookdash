@@ -52,7 +52,8 @@ if [ -t 0 ] && [ -t 1 ]; then
   DOCKER_ARGS+=(-it)
 fi
 
-SCRIPT_PATH=${$1-"examples/exampleTest/example_loadtest.mjs"}
+SCRIPT_PATH=$1
+SCRIPT_PATH=${$SCRIPT_PATH-"examples/exampleTest/example_loadtest.mjs"}
 
 exec docker "${DOCKER_ARGS[@]}" "$IMAGE" \
   node "$SCRIPT_PATH" --no-clear "$@"

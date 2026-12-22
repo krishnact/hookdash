@@ -128,6 +128,40 @@ function networkMessage(err: unknown): string {
   return specific || messages[0] || 'Network error';
 }
 
+/** Hop-by-hop and framing headers undici refuses to send, plus ones the destination must not inherit. */
+const HOP_BY_HOP_HEADERS = new Set([
+  'connection',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+  'host',
+  'content-length',
+  'expect',
+]);
+
+export function sanitizeDeliveryHeaders(headers: Record<string, string>): Record<string, string> {
+  const namedByConnection = new Set<string>();
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() !== 'connection' || typeof value !== 'string') continue;
+    for (const part of value.split(',')) {
+      const name = part.trim().toLowerCase();
+      if (name) namedByConnection.add(name);
+    }
+  }
+
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    const lower = key.toLowerCase();
+    if (HOP_BY_HOP_HEADERS.has(lower) || namedByConnection.has(lower)) continue;
+    out[key] = value;
+  }
+  return out;
+}
+
 /**
  * One outbound delivery attempt. `timeoutMs` bounds the whole HTTP call,
  * including connect. `connectTimeoutMs` bounds only the TCP/TLS handshake.
@@ -153,7 +187,7 @@ export async function deliverHttp(opts: {
   try {
     const response = await undiciFetch(opts.url, {
       method: opts.method,
-      headers: opts.headers,
+      headers: sanitizeDeliveryHeaders(opts.headers),
       body: opts.method === 'GET' ? undefined : opts.body,
       dispatcher: agent,
       signal: AbortSignal.timeout(opts.timeoutMs),

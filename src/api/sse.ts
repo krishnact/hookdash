@@ -124,12 +124,19 @@ export const sseRoutes: FastifyPluginAsync = async (fastify) => {
           : null;
     const workspace = rawWs ? rawWs.trim().toLowerCase() : null;
 
-    // SSE headers
+    // SSE headers. EventSource with credentials cannot use Access-Control-Allow-Origin: *.
+    const origin = typeof request.headers.origin === 'string' ? request.headers.origin : '';
     reply.raw.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
       'Connection': 'keep-alive',
-      'Access-Control-Allow-Origin': '*',
+      ...(origin
+        ? {
+            'Access-Control-Allow-Origin': origin,
+            'Access-Control-Allow-Credentials': 'true',
+            Vary: 'Origin',
+          }
+        : {}),
     });
 
     const send = (event: string, data: any) => {

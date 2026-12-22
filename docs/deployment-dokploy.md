@@ -16,7 +16,10 @@
 ```yaml
 services:
   postgres:
-    image: postgres:19
+    build:
+      context: ./docker
+      dockerfile: postgres.Dockerfile
+    image: hookrelay-postgres:19
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-hookrelay}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
@@ -31,7 +34,10 @@ services:
     restart: unless-stopped
 
   redis:
-    image: redis:7-alpine
+    build:
+      context: ./docker
+      dockerfile: redis.Dockerfile
+    image: hookrelay-redis:7-alpine
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - ../files/data/redis:/data

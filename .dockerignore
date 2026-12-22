@@ -1,0 +1,13 @@
+.git
+.gitignore
+node_modules
+dashboard/node_modules
+dashboard/dist
+dist
+data
+spool
+wal
+.env
+*.log
+coverage
+.cursor

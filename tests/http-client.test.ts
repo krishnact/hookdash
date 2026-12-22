@@ -5,7 +5,7 @@ import { createServer as createHttpsServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { deliverHttp, parseEndpointHttpSettings } from '../src/delivery/http-client.js';
+import { deliverHttp, parseEndpointHttpSettings, sanitizeDeliveryHeaders } from '../src/delivery/http-client.js';
 
 function listen(server: { listen: (...args: any[]) => void; address: () => any }): Promise<number> {
   return new Promise((resolve) => {
@@ -52,6 +52,24 @@ describe('parseEndpointHttpSettings', () => {
   });
 });
 
+describe('sanitizeDeliveryHeaders', () => {
+  it('drops hop-by-hop headers that undici refuses to forward', () => {
+    expect(
+      sanitizeDeliveryHeaders({
+        'content-type': 'application/json',
+        Expect: '100-continue',
+        Host: '127.0.0.1:9090',
+        Connection: 'keep-alive, x-hop',
+        'x-hop': 'drop-me',
+        'x-tenant': 'acme',
+      }),
+    ).toEqual({
+      'content-type': 'application/json',
+      'x-tenant': 'acme',
+    });
+  });
+});
+
 describe('deliverHttp', () => {
   it('returns the status and body from a local server', async () => {
     const server = createHttpServer((_req, res) => {
@@ -70,6 +88,31 @@ describe('deliverHttp', () => {
         allowInsecureTls: false,
       });
       expect(res).toEqual({ statusCode: 201, body: 'pong' });
+    } finally {
+      await close(server);
+    }
+  });
+
+  it('delivers when the caller forwards an Expect header', async () => {
+    let sawExpect = false;
+    const server = createHttpServer((req, res) => {
+      sawExpect = req.headers.expect != null;
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.end('ok');
+    });
+    const port = await listen(server);
+    try {
+      const res = await deliverHttp({
+        url: `http://127.0.0.1:${port}/hook`,
+        method: 'POST',
+        headers: { 'content-type': 'application/json', expect: '100-continue' },
+        body: '{"ok":true}',
+        timeoutMs: 2000,
+        connectTimeoutMs: 1000,
+        allowInsecureTls: false,
+      });
+      expect(res).toEqual({ statusCode: 200, body: 'ok' });
+      expect(sawExpect).toBe(false);
     } finally {
       await close(server);
     }
