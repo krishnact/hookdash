@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS sources (
 );
 
 CREATE INDEX IF NOT EXISTS idx_sources_workspace ON sources(workspace_id);
+CREATE INDEX IF NOT EXISTS idx_sources_workspace_active ON sources(workspace_id, active);
 
 -- Forwarding endpoints
 CREATE TABLE IF NOT EXISTS endpoints (
@@ -71,6 +72,8 @@ CREATE TABLE IF NOT EXISTS endpoints (
 
 CREATE INDEX IF NOT EXISTS idx_endpoints_workspace ON endpoints(workspace_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_endpoints_workspace_url ON endpoints(workspace_id, url);
+CREATE INDEX IF NOT EXISTS idx_endpoints_workspace_active ON endpoints(workspace_id, active);
+CREATE INDEX IF NOT EXISTS idx_endpoints_circuit_open ON endpoints(circuit_state) WHERE circuit_state = 'open';
 
 -- Routers map many sources to many endpoints and may transform payloads
 CREATE TABLE IF NOT EXISTS routers (
@@ -92,6 +95,7 @@ CREATE TABLE IF NOT EXISTS routers (
 
 CREATE INDEX IF NOT EXISTS idx_routers_workspace ON routers(workspace_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_routers_workspace_default ON routers(workspace_id) WHERE is_default = 1;
+CREATE INDEX IF NOT EXISTS idx_routers_workspace_active ON routers(workspace_id, active);
 
 CREATE TABLE IF NOT EXISTS router_sources (
   router_id TEXT NOT NULL REFERENCES routers(id) ON DELETE CASCADE,
@@ -128,6 +132,9 @@ CREATE INDEX IF NOT EXISTS idx_events_received ON events(received_at);
 CREATE INDEX IF NOT EXISTS idx_events_workspace_received ON events(workspace_id, received_at DESC);
 CREATE INDEX IF NOT EXISTS idx_events_source ON events(source_id);
 CREATE INDEX IF NOT EXISTS idx_events_type ON events(event_type);
+CREATE INDEX IF NOT EXISTS idx_events_source_received ON events(source_id, received_at DESC);
+CREATE INDEX IF NOT EXISTS idx_events_workspace_source_received ON events(workspace_id, source_id, received_at DESC);
+CREATE INDEX IF NOT EXISTS idx_events_workspace_type_received ON events(workspace_id, event_type, received_at DESC);
 
 -- Delivery attempts (supports distributed workers via FOR UPDATE SKIP LOCKED)
 CREATE TABLE IF NOT EXISTS deliveries (
@@ -157,6 +164,14 @@ CREATE INDEX IF NOT EXISTS idx_deliveries_endpoint ON deliveries(endpoint_id);
 CREATE INDEX IF NOT EXISTS idx_deliveries_router ON deliveries(router_id);
 CREATE INDEX IF NOT EXISTS idx_deliveries_locked ON deliveries(locked_at) WHERE locked_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_deliveries_first_eligible ON deliveries(first_eligible_at) WHERE first_eligible_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_deliveries_event_status ON deliveries(event_id, status);
+CREATE INDEX IF NOT EXISTS idx_deliveries_endpoint_status ON deliveries(endpoint_id, status);
+CREATE INDEX IF NOT EXISTS idx_deliveries_endpoint_created ON deliveries(endpoint_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_deliveries_router_status ON deliveries(router_id, status);
+CREATE INDEX IF NOT EXISTS idx_deliveries_due_queue ON deliveries(endpoint_id, created_at)
+  WHERE status IN ('pending', 'retrying');
+CREATE INDEX IF NOT EXISTS idx_deliveries_endpoint_last_error ON deliveries(endpoint_id, completed_at DESC NULLS LAST, created_at DESC)
+  WHERE last_error IS NOT NULL;
 
 -- Runtime settings (key-value JSON)
 CREATE TABLE IF NOT EXISTS settings (
@@ -220,6 +235,8 @@ CREATE TABLE IF NOT EXISTS worker_heartbeats (
   started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE INDEX IF NOT EXISTS idx_worker_heartbeats_seen ON worker_heartbeats(last_seen_at DESC);
 
 -- Named source auth tokens (many-to-many with sources)
 CREATE TABLE IF NOT EXISTS auth_tokens (
