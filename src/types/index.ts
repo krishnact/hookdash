@@ -86,6 +86,23 @@ export interface Delivery {
   completed_at: string | null;
 }
 
+export interface DeliveryAttempt {
+  id: string;
+  delivery_id: string;
+  attempt: number;
+  status: 'success' | 'failed';
+  request_method: string;
+  request_url: string;
+  request_headers: Record<string, string>;
+  request_body: string | null;
+  response_status: number | null;
+  response_headers: Record<string, string>;
+  response_body: string | null;
+  error: string | null;
+  duration_ms: number | null;
+  attempted_at: string;
+}
+
 // ─── API Response Types ─────────────────────────────────────────
 export interface EventWithSource extends WebhookEvent {
   source_name: string;

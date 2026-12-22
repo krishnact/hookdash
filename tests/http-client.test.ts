@@ -87,7 +87,9 @@ describe('deliverHttp', () => {
         connectTimeoutMs: 1000,
         allowInsecureTls: false,
       });
-      expect(res).toEqual({ statusCode: 201, body: 'pong' });
+      expect(res.statusCode).toBe(201);
+      expect(res.body).toBe('pong');
+      expect(res.headers['content-type']).toMatch(/text\/plain/);
     } finally {
       await close(server);
     }
@@ -111,7 +113,9 @@ describe('deliverHttp', () => {
         connectTimeoutMs: 1000,
         allowInsecureTls: false,
       });
-      expect(res).toEqual({ statusCode: 200, body: 'ok' });
+      expect(res.statusCode).toBe(200);
+      expect(res.body).toBe('ok');
+      expect(res.headers['content-type']).toMatch(/text\/plain/);
       expect(sawExpect).toBe(false);
     } finally {
       await close(server);
@@ -173,7 +177,8 @@ describe('deliverHttp', () => {
         connectTimeoutMs: 2000,
         allowInsecureTls: true,
       });
-      expect(ok).toEqual({ statusCode: 200, body: 'secure-enough' });
+      expect(ok.statusCode).toBe(200);
+      expect(ok.body).toBe('secure-enough');
     } finally {
       await close(server);
     }

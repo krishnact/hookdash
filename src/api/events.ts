@@ -1,7 +1,8 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
-import type { EventWithSource, PaginatedResponse, Delivery } from '../types/index.js';
+import type { EventWithSource, PaginatedResponse, Delivery, DeliveryAttempt } from '../types/index.js';
+import { parseStoredHeaders } from '../delivery/attempt-log.js';
 import { deliveryEvents } from '../delivery/worker.js';
 import { withTransaction } from '../db/connection.js';
 
@@ -571,6 +572,41 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
       [id],
     );
 
+    const deliveryIds = delRes.rows.map((d: any) => d.id);
+    const attemptsByDelivery = new Map<string, DeliveryAttempt[]>();
+    if (deliveryIds.length > 0) {
+      const attRes = await db.query(
+        `SELECT id, delivery_id, attempt, status, request_method, request_url,
+                request_headers, request_body, response_status, response_headers,
+                response_body, error, duration_ms, attempted_at
+         FROM delivery_attempts
+         WHERE delivery_id = ANY($1::text[])
+         ORDER BY attempt ASC, attempted_at ASC`,
+        [deliveryIds],
+      );
+      for (const row of attRes.rows) {
+        const item: DeliveryAttempt = {
+          id: row.id,
+          delivery_id: row.delivery_id,
+          attempt: row.attempt,
+          status: row.status === 'success' ? 'success' : 'failed',
+          request_method: row.request_method,
+          request_url: row.request_url,
+          request_headers: parseStoredHeaders(row.request_headers),
+          request_body: row.request_body ?? null,
+          response_status: row.response_status ?? null,
+          response_headers: parseStoredHeaders(row.response_headers),
+          response_body: row.response_body ?? null,
+          error: row.error ?? null,
+          duration_ms: row.duration_ms ?? null,
+          attempted_at: row.attempted_at instanceof Date ? row.attempted_at.toISOString() : row.attempted_at,
+        };
+        const list = attemptsByDelivery.get(row.delivery_id);
+        if (list) list.push(item);
+        else attemptsByDelivery.set(row.delivery_id, [item]);
+      }
+    }
+
     const deliveries = delRes.rows.map((d: any) => ({
       ...d,
       next_retry_at: d.next_retry_at instanceof Date ? d.next_retry_at.toISOString() : d.next_retry_at,
@@ -579,7 +615,8 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
       created_at: d.created_at instanceof Date ? d.created_at.toISOString() : d.created_at,
       completed_at: d.completed_at instanceof Date ? d.completed_at.toISOString() : d.completed_at,
       locked_at: d.locked_at instanceof Date ? d.locked_at.toISOString() : d.locked_at,
-    })) as Delivery[];
+      attempt_history: attemptsByDelivery.get(d.id) ?? [],
+    })) as Array<Delivery & { attempt_history: DeliveryAttempt[] }>;
 
     return {
       ...event,

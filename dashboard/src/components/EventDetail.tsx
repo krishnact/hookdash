@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { api } from '../api/client.ts';
 import { copyToClipboard } from '../utils/clipboard.ts';
 import { StatusBadge } from './StatusBadge.tsx';
+import { AttemptInspector, type DeliveryAttemptView } from './AttemptInspector.tsx';
 import {
   ArrowLeftIcon,
   CheckIcon,
@@ -27,6 +28,7 @@ export function EventDetail({ eventId, onBack }: EventDetailProps) {
   const [reprocessing, setReprocessing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [selectedAttemptId, setSelectedAttemptId] = useState<string | null>(null);
 
   const fetchDetail = async () => {
     try {
@@ -34,6 +36,11 @@ export function EventDetail({ eventId, onBack }: EventDetailProps) {
       const data = await api.getEvent(eventId);
       setEvent(data);
       setError(null);
+      const history = (data.deliveries ?? []).flatMap((del: any) => del.attempt_history ?? []) as DeliveryAttemptView[];
+      setSelectedAttemptId((prev) => {
+        if (prev && history.some((item) => item.id === prev)) return prev;
+        return history.length > 0 ? history[history.length - 1].id : null;
+      });
     } catch (err: any) {
       setError(err.message || 'Failed to load event details');
     } finally {
@@ -202,6 +209,10 @@ export function EventDetail({ eventId, onBack }: EventDetailProps) {
               {reprocessing ? 'Reprocessing...' : 'Reprocess Transform Failed'}
             </button>
           )}
+          <button type="button" className="btn btn-secondary btn-sm" onClick={fetchDetail} disabled={loading}>
+            <RefreshIcon size={13} />
+            Refresh
+          </button>
           <button type="button" className="btn btn-primary btn-sm" onClick={handleReplay} disabled={replaying}>
             <RefreshIcon size={13} />
             {replaying ? 'Replaying...' : 'Replay'}
@@ -414,6 +425,45 @@ export function EventDetail({ eventId, onBack }: EventDetailProps) {
                         Updated: {new Date(del.completed_at).toLocaleString()}
                       </div>
                     )}
+
+                    {Array.isArray(del.attempt_history) && del.attempt_history.length > 0 ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '8px' }}>
+                        {del.attempt_history.map((att: DeliveryAttemptView) => {
+                          const selected = selectedAttemptId === att.id;
+                          return (
+                            <button
+                              key={att.id}
+                              type="button"
+                              className="btn btn-ghost btn-xs"
+                              onClick={() => setSelectedAttemptId(att.id)}
+                              style={{
+                                justifyContent: 'space-between',
+                                width: '100%',
+                                border: selected ? '1px solid var(--accent-border)' : '1px solid var(--border-color)',
+                                background: selected ? 'var(--accent-soft)' : 'var(--surface-2)',
+                                padding: '6px 8px',
+                              }}
+                            >
+                              <span className="mono">#{att.attempt}</span>
+                              <span style={{ color: att.status === 'success' ? '#34d399' : '#f87171' }}>
+                                {att.response_status ?? att.status}
+                              </span>
+                              <span style={{ color: 'var(--text-muted)' }}>
+                                {new Date(att.attempted_at).toLocaleTimeString()}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : del.attempts > 0 ? (
+                      <div style={{ marginTop: '8px', fontSize: '11px', color: 'var(--text-muted)' }}>
+                        Attempt snapshots are available for deliveries made after this update.
+                      </div>
+                    ) : (
+                      <div style={{ marginTop: '8px', fontSize: '11px', color: 'var(--text-muted)' }}>
+                        No HTTP attempts yet.
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -421,6 +471,19 @@ export function EventDetail({ eventId, onBack }: EventDetailProps) {
           </div>
         </div>
       </div>
+
+      {(() => {
+        const selected = (event.deliveries ?? [])
+          .flatMap((del: any) =>
+            (del.attempt_history ?? []).map((att: DeliveryAttemptView) => ({
+              att,
+              label: del.endpoint_name?.trim() ? del.endpoint_name : del.endpoint_url,
+            })),
+          )
+          .find((item: { att: DeliveryAttemptView }) => item.att.id === selectedAttemptId);
+        if (!selected) return null;
+        return <AttemptInspector attempt={selected.att} endpointLabel={selected.label} />;
+      })()}
     </div>
   );
 }

@@ -101,6 +101,7 @@ describe('Per-claim delivery fencing tokens (#3)', () => {
     // No misleading delivery:update or pg_notify emitted
     expect(emitted).toHaveLength(0);
     expect(mockQuery.mock.calls.some(([sql]) => String(sql).includes('pg_notify'))).toBe(false);
+    expect(mockQuery.mock.calls.some(([sql]) => String(sql).includes('INSERT INTO delivery_attempts'))).toBe(false);
     await workerA.stop();
   });
 

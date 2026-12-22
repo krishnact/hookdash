@@ -144,6 +144,11 @@ describe('GET query-param payload flattening & construction', () => {
     expect(called.body).toBeUndefined();
     expect(called.headers['content-type']).toBeUndefined();
     expect(called.headers['x-src']).toBe('tracker');
+    const attemptInsert = mockQuery.mock.calls.find(([sql]) => String(sql).includes('INSERT INTO delivery_attempts'));
+    expect(attemptInsert).toBeTruthy();
+    expect(attemptInsert?.[1]?.[4]).toBe('GET');
+    expect(String(attemptInsert?.[1]?.[5])).toContain('id=99');
+    expect(String(attemptInsert?.[1]?.[7])).toContain('"id":99');
     await worker.stop();
   });
 });

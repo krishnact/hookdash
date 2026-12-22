@@ -60,7 +60,7 @@ See [Users, Roles & SSO / OIDC](./auth-and-sso.md) for the full RBAC matrix and 
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/api/events` | Paginated event list with filters (see below) |
-| `GET` | `/api/events/:id` | Event detail + delivery attempts |
+| `GET` | `/api/events/:id` | Event detail + deliveries. Each delivery includes `attempt_history` with the request/response method, URL, headers, and payload for every HTTP attempt |
 | `POST` | `/api/events/:id/replay` | Replay immediately to active matching endpoints. Does not re-apply `initial_delay_ms` (`operator` + `admin`) |
 | `DELETE` | `/api/events/:id` | Permanently delete an event (`admin` only; cascades to deliveries) |
 | `POST` | `/api/events/bulk/cancel` | Stop processing (`mode`: `mark_dead` \| `delete_deliveries` \| `delete_events`) for `ids` or `all_matching: true` + `filters` (`operator` + `admin`) |

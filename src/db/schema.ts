@@ -180,6 +180,26 @@ CREATE INDEX IF NOT EXISTS idx_deliveries_due_queue ON deliveries(endpoint_id, c
 CREATE INDEX IF NOT EXISTS idx_deliveries_endpoint_last_error ON deliveries(endpoint_id, completed_at DESC NULLS LAST, created_at DESC)
   WHERE last_error IS NOT NULL;
 
+-- One row per HTTP delivery attempt, including the request/response snapshot.
+CREATE TABLE IF NOT EXISTS delivery_attempts (
+  id TEXT PRIMARY KEY,
+  delivery_id TEXT NOT NULL REFERENCES deliveries(id) ON DELETE CASCADE,
+  attempt INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  request_method TEXT NOT NULL,
+  request_url TEXT NOT NULL,
+  request_headers TEXT NOT NULL,
+  request_body TEXT,
+  response_status INTEGER,
+  response_headers TEXT,
+  response_body TEXT,
+  error TEXT,
+  duration_ms INTEGER,
+  attempted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_delivery_attempts_delivery ON delivery_attempts(delivery_id, attempt, attempted_at);
+
 -- Router transform dedupe keys. Expired rows are ignored and replaced on the next matching event.
 CREATE TABLE IF NOT EXISTS router_dedupe_keys (
   router_id TEXT NOT NULL REFERENCES routers(id) ON DELETE CASCADE,

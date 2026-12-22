@@ -175,7 +175,7 @@ export async function deliverHttp(opts: {
   timeoutMs: number;
   connectTimeoutMs: number;
   allowInsecureTls: boolean;
-}): Promise<{ statusCode: number; body: string }> {
+}): Promise<{ statusCode: number; body: string; headers: Record<string, string> }> {
   const agent = new Agent({
     connectTimeout: opts.connectTimeoutMs,
     headersTimeout: opts.timeoutMs,
@@ -193,7 +193,11 @@ export async function deliverHttp(opts: {
       signal: AbortSignal.timeout(opts.timeoutMs),
     });
     const body = await response.text();
-    return { statusCode: response.status, body };
+    const headers: Record<string, string> = {};
+    response.headers.forEach((value, key) => {
+      headers[key] = value;
+    });
+    return { statusCode: response.status, body, headers };
   } catch (err) {
     const kind = timeoutKind(err);
     if (kind === 'connect') throw new Error(`Connection timed out after ${opts.connectTimeoutMs}ms`);

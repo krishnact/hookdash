@@ -14,6 +14,7 @@ import { deliveryExcludedByDecisions } from './router-dispatch.js';
 import { buildDeliveryContext, renderHeadersTemplate } from './templates.js';
 import { appendQueryParamsToUrl, flattenObjectToQueryParams } from './query-params.js';
 import { deliverHttp } from './http-client.js';
+import { recordDeliveryAttempt } from './attempt-log.js';
 import { metrics } from '../metrics.js';
 import { firstEligibleDueSql } from './delay.js';
 
@@ -1090,25 +1091,26 @@ export class DeliveryWorker {
     let status: Delivery['status'] = 'failed';
     let statusCode: number | null = null;
     let responseBody = '';
+    let responseHeaders: Record<string, string> | null = null;
     let errorMsg: string | null = null;
     const deliveryStart = performance.now();
+    const httpMethod = first.endpoint_http_method === 'GET' ? 'GET' : 'POST';
+    const batchPayload = {
+      batch: true,
+      count: eventsEnvelope.length,
+      sent_at: new Date().toISOString(),
+      events: eventsEnvelope,
+    };
+    const outHeaders: Record<string, string> = {
+      ...endpointHeaders,
+      'x-hookrelay-batch': 'true',
+      'x-hookrelay-batch-size': String(eventsEnvelope.length),
+    };
+    let targetUrl: string = first.endpoint_url;
+    let requestBody: string | undefined;
+    const snapshotBody = JSON.stringify(batchPayload);
 
     try {
-      const httpMethod = first.endpoint_http_method === 'GET' ? 'GET' : 'POST';
-      const batchPayload = {
-        batch: true,
-        count: eventsEnvelope.length,
-        sent_at: new Date().toISOString(),
-        events: eventsEnvelope,
-      };
-      const outHeaders: Record<string, string> = {
-        ...endpointHeaders,
-        'x-hookrelay-batch': 'true',
-        'x-hookrelay-batch-size': String(eventsEnvelope.length),
-      };
-      let targetUrl: string = first.endpoint_url;
-      let requestBody: string | undefined;
-
       if (httpMethod === 'GET') {
         delete outHeaders['content-type'];
         delete outHeaders['content-length'];
@@ -1116,7 +1118,7 @@ export class DeliveryWorker {
         targetUrl = appendQueryParamsToUrl(first.endpoint_url, flatParams);
       } else {
         outHeaders['content-type'] = outHeaders['content-type'] || 'application/json';
-        requestBody = JSON.stringify(batchPayload);
+        requestBody = snapshotBody;
       }
 
       const response = await deliverHttp({
@@ -1131,6 +1133,7 @@ export class DeliveryWorker {
 
       statusCode = response.statusCode;
       responseBody = response.body;
+      responseHeaders = response.headers ?? null;
 
       if (statusCode !== null && statusCode >= 200 && statusCode < 300) {
         status = 'success';
@@ -1181,6 +1184,21 @@ export class DeliveryWorker {
         console.warn(`[hookrelay-worker:${this.workerId}] Ignored stale batch completion for delivery ${d.id}`);
         continue;
       }
+      await recordDeliveryAttempt(this.db, {
+        deliveryId: d.id,
+        attempt: attempts,
+        status: status === 'success' ? 'success' : 'failed',
+        requestMethod: httpMethod,
+        requestUrl: targetUrl,
+        requestHeaders: outHeaders,
+        requestBody: snapshotBody,
+        responseStatus: statusCode,
+        responseHeaders,
+        responseBody,
+        error: errorMsg,
+        durationMs,
+        attemptedAt: completedAt,
+      });
       metrics.recordDelivery(nextStatus, durationMs);
       const payload = {
         id: d.id,
@@ -1304,6 +1322,7 @@ export class DeliveryWorker {
     let status: Delivery['status'] = 'failed';
     let statusCode: number | null = null;
     let responseBody = '';
+    let responseHeaders: Record<string, string> | null = null;
     let errorMsg: string | null = null;
     const deliveryStart = performance.now();
 
@@ -1394,12 +1413,12 @@ export class DeliveryWorker {
       }
     }
 
-    try {
-      const httpMethod = d.endpoint_http_method === 'GET' ? 'GET' : 'POST';
-      let targetUrl: string = d.endpoint_url;
-      let requestHeaders = outgoingHeaders;
-      let requestBody: string | undefined = outgoingBody;
+    const httpMethod = d.endpoint_http_method === 'GET' ? 'GET' : 'POST';
+    let targetUrl: string = d.endpoint_url;
+    let requestHeaders = outgoingHeaders;
+    let requestBody: string | undefined = outgoingBody;
 
+    try {
       if (httpMethod === 'GET') {
         requestHeaders = { ...outgoingHeaders };
         delete requestHeaders['content-type'];
@@ -1421,6 +1440,7 @@ export class DeliveryWorker {
 
       statusCode = response.statusCode;
       responseBody = response.body;
+      responseHeaders = response.headers ?? null;
 
       if (statusCode !== null && statusCode >= 200 && statusCode < 300) {
         status = 'success';
@@ -1466,7 +1486,23 @@ export class DeliveryWorker {
       console.warn(`[hookrelay-worker:${this.workerId}] Ignored stale delivery completion for ${d.id}`);
       return;
     }
-    metrics.recordDelivery(status, performance.now() - deliveryStart);
+    const durationMs = performance.now() - deliveryStart;
+    await recordDeliveryAttempt(this.db, {
+      deliveryId: d.id,
+      attempt: attempts,
+      status: statusCode !== null && statusCode >= 200 && statusCode < 300 ? 'success' : 'failed',
+      requestMethod: httpMethod,
+      requestUrl: targetUrl,
+      requestHeaders,
+      requestBody: outgoingBody,
+      responseStatus: statusCode,
+      responseHeaders,
+      responseBody,
+      error: errorMsg,
+      durationMs,
+      attemptedAt: completedAt,
+    });
+    metrics.recordDelivery(status, durationMs);
 
     deliveryEvents.emit('delivery:update', {
       id: d.id,
