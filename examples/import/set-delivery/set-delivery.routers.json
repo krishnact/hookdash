@@ -1,0 +1,29 @@
+{
+  "format": "hookrelay-routers",
+  "version": 1,
+  "routers": [
+    {
+      "name": "set-delivery-hooks-route",
+      "notes": "set-delivery: POST hooks to the delayed batch receiver and the optional TLS receiver.",
+      "event_filter": null,
+      "transform_script": null,
+      "is_default": false,
+      "active": true,
+      "source_names": ["set-delivery-hooks"],
+      "endpoint_urls": [
+        "http://localhost:3001/webhooks/set-delivery/slow",
+        "https://localhost:3443/webhooks/set-delivery/tls"
+      ]
+    },
+    {
+      "name": "set-delivery-query-route",
+      "notes": "set-delivery: GET query source to the GET flatten endpoint.",
+      "event_filter": null,
+      "transform_script": null,
+      "is_default": false,
+      "active": true,
+      "source_names": ["set-delivery-query"],
+      "endpoint_urls": ["http://localhost:3001/webhooks/set-delivery/get"]
+    }
+  ]
+}

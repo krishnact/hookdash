@@ -1,0 +1,13 @@
+{
+  "format": "hookrelay-sources",
+  "version": 1,
+  "sources": [
+    {
+      "name": "set-fanout-store",
+      "notes": "set-fanout: one storefront source whose events fan out to warehouse and analytics.",
+      "provider": "generic",
+      "allow_get": false,
+      "active": true
+    }
+  ]
+}

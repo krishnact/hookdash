@@ -1,0 +1,33 @@
+{
+  "format": "hookrelay-endpoints",
+  "version": 1,
+  "endpoints": [
+    {
+      "url": "http://localhost:3001/webhooks/set-fanout/warehouse",
+      "name": "set-fanout-warehouse",
+      "notes": "set-fanout: warehouse receiver. Import with the other set-fanout files.",
+      "http_method": "POST",
+      "headers": { "x-example-set": "set-fanout", "x-example-dest": "warehouse" },
+      "timeout_ms": 15000,
+      "connect_timeout_ms": 5000,
+      "allow_insecure_tls": false,
+      "max_retries": 8,
+      "drain_policy": "fifo",
+      "active": true
+    },
+    {
+      "url": "http://localhost:3001/webhooks/set-fanout/analytics",
+      "name": "set-fanout-analytics",
+      "notes": "set-fanout: analytics receiver that keeps only order.* events.",
+      "http_method": "POST",
+      "event_filter": ["order.*"],
+      "headers": { "x-example-set": "set-fanout", "x-example-dest": "analytics" },
+      "timeout_ms": 15000,
+      "connect_timeout_ms": 5000,
+      "allow_insecure_tls": false,
+      "max_retries": 8,
+      "drain_policy": "fifo",
+      "active": true
+    }
+  ]
+}

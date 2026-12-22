@@ -144,6 +144,7 @@ node dist/index.js start               # add --no-worker to run `node dist/worke
   - then click **Load 2 Examples** in **Routing & Automation → Sources** (or optionally seed via [`examples/hookrelay.config.example.yml`](./examples/hookrelay.config.example.yml)).
     - source `example-orders` (`generic`) → router `example-orders` → endpoint `http://localhost:3001/webhooks/orders` (payload filter & transform)
     - source `example-payments` (`stripe`) → router `example-payments` → endpoint `http://localhost:3001/webhooks/payments` (event filter & rate limit)
+- **Importable example sets:** [`examples/import/README.md`](./examples/import/README.md) documents six sets (`set-basic`, `set-fanout`, `set-join`, `set-nxn`, `set-transform`, `set-delivery`). Each set’s sources, endpoints, and routers share that prefix and must be imported together.
 - **Stress test & latency benchmarking:** See [`examples/stressTest/README.md`](./examples/stressTest/README.md) for the Python `aiohttp` load generator + callback receiver.
 
 ---

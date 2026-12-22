@@ -1,0 +1,16 @@
+{
+  "format": "hookrelay-routers",
+  "version": 1,
+  "routers": [
+    {
+      "name": "set-basic-route",
+      "notes": "set-basic: maps set-basic-inbox to set-basic-receiver. Import the matching sources and endpoints first.",
+      "event_filter": null,
+      "transform_script": null,
+      "is_default": false,
+      "active": true,
+      "source_names": ["set-basic-inbox"],
+      "endpoint_urls": ["http://localhost:3001/webhooks/set-basic"]
+    }
+  ]
+}

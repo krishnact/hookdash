@@ -1,0 +1,24 @@
+{
+  "format": "hookrelay-endpoints",
+  "version": 1,
+  "endpoints": [
+    {
+      "url": "http://localhost:3001/webhooks/set-transform",
+      "name": "set-transform-receiver",
+      "notes": "set-transform: receiver that runs the second transform after the router.",
+      "http_method": "POST",
+      "headers": {
+        "x-example-set": "set-transform",
+        "x-source": "{{source_name}}",
+        "x-router": "{{router_name}}"
+      },
+      "timeout_ms": 15000,
+      "connect_timeout_ms": 5000,
+      "allow_insecure_tls": false,
+      "max_retries": 8,
+      "drain_policy": "fifo",
+      "transform_script": "if (!getField('id')) {\n  return { drop: true, reason: 'missing id' };\n}\nreturn {\n  ...payload,\n  endpoint_stage: true,\n  order_total: getField('total', 0),\n  source: source_name,\n  router: router.name,\n};",
+      "active": true
+    }
+  ]
+}

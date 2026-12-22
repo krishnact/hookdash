@@ -1,11 +1,12 @@
 /**
  * Lightweight zero-dependency example destination server for hookrelay.
  *
- * Exposes two working webhook destination endpoints:
- *   - POST http://localhost:3001/webhooks/orders
- *   - POST http://localhost:3001/webhooks/payments
- *   - GET  http://localhost:3001/            (inspect recent received webhooks)
- *   - GET  http://localhost:3001/health
+ * Built-in destinations:
+ *   - POST/GET http://localhost:3001/webhooks/orders
+ *   - POST/GET http://localhost:3001/webhooks/payments
+ *   - POST/GET http://localhost:3001/webhooks/<any importable set path>
+ *   - GET      http://localhost:3001/            (inspect recent received webhooks)
+ *   - GET      http://localhost:3001/health
  *
  * Run with:
  *   node examples/receiver.mjs
@@ -21,7 +22,7 @@ const received = [];
 function record(route, req, rawBody) {
   let parsed = rawBody;
   try {
-    parsed = JSON.parse(rawBody);
+    parsed = rawBody ? JSON.parse(rawBody) : Object.fromEntries(new URL(req.url || '/', 'http://localhost').searchParams);
   } catch {
     // Keep raw text body
   }
@@ -29,6 +30,7 @@ function record(route, req, rawBody) {
   const entry = {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     route,
+    method: req.method,
     received_at: new Date().toISOString(),
     event_id: req.headers['x-hookrelay-event-id'] ?? null,
     delivery_id: req.headers['x-hookrelay-delivery-id'] ?? null,
@@ -42,8 +44,12 @@ function record(route, req, rawBody) {
     received.length = MAX_HISTORY;
   }
 
-  console.log(`[receiver] ${route} <- event=${entry.event_id ?? 'n/a'} attempt=${entry.attempt ?? '1'}`, JSON.stringify(parsed));
+  console.log(`[receiver] ${req.method} ${route} <- event=${entry.event_id ?? 'n/a'} attempt=${entry.attempt ?? '1'}`, JSON.stringify(parsed));
   return entry;
+}
+
+function isWebhookPath(url) {
+  return url === '/webhooks/orders' || url === '/webhooks/payments' || url.startsWith('/webhooks/');
 }
 
 const server = http.createServer((req, res) => {
@@ -64,6 +70,7 @@ const server = http.createServer((req, res) => {
           endpoints: [
             `POST http://localhost:${PORT}/webhooks/orders`,
             `POST http://localhost:${PORT}/webhooks/payments`,
+            `POST/GET http://localhost:${PORT}/webhooks/<set-path>`,
           ],
           recent_count: received.length,
           recent: received,
@@ -75,12 +82,12 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (req.method === 'POST' && (url === '/webhooks/orders' || url === '/webhooks/payments')) {
+  if ((req.method === 'POST' || req.method === 'GET') && isWebhookPath(url)) {
     const chunks = [];
     req.on('data', (chunk) => chunks.push(chunk));
     req.on('end', () => {
       const rawBody = Buffer.concat(chunks).toString('utf8');
-      const entry = record(url, req, rawBody);
+      const entry = record(req.url || url, req, rawBody);
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ ok: true, destination: url, received_id: entry.id }));
     });
@@ -88,7 +95,7 @@ const server = http.createServer((req, res) => {
   }
 
   res.writeHead(404, { 'content-type': 'application/json' });
-  res.end(JSON.stringify({ error: 'Not found', routes: ['/webhooks/orders', '/webhooks/payments', '/health', '/'] }));
+  res.end(JSON.stringify({ error: 'Not found', routes: ['/webhooks/*', '/health', '/'] }));
 });
 
 server.listen(PORT, HOST, () => {
@@ -96,6 +103,7 @@ server.listen(PORT, HOST, () => {
   console.log(`  hookrelay example receiver listening on http://localhost:${PORT}`);
   console.log(`  - Orders destination:   POST http://localhost:${PORT}/webhooks/orders`);
   console.log(`  - Payments destination: POST http://localhost:${PORT}/webhooks/payments`);
+  console.log(`  - Importable sets:      POST/GET http://localhost:${PORT}/webhooks/<set-path>`);
   console.log(`  - Inspect received:     GET  http://localhost:${PORT}/`);
   console.log('');
 });

@@ -112,7 +112,7 @@ Supported payload field operators (`op`): `eq`, `neq`, `contains`, `exists`, `no
 | `POST` | `/api/routers/:id/lock` | Lock router so nobody can edit/delete it (`admin` only) |
 | `POST` | `/api/routers/:id/unlock` | Temporarily unlock (`{ duration_hours?: 4 }`, `0.25–168`, or `{ permanent: true }`; `admin` only) |
 | `GET` | `/api/routers/export` | Download `hookrelay-routers-YYYY-MM-DD.json` (`admin` only). Membership is exported as `source_names` and `endpoint_urls` |
-| `POST` | `/api/routers/import` | Idempotently upsert unlocked routers by `name` (skips locked; `admin` only). Import sources and endpoints first |
+| `POST` | `/api/routers/import` | Idempotently upsert unlocked routers by `name` (skips locked; `admin` only). Import sources and endpoints first. See [`examples/import`](../examples/import/README.md) for complete sets |
 | `POST` | `/api/routers/transform/preview` | Validate a router transform script (`admin` only) |
 
 A workspace always has a default router named `default`. New sources and endpoints join it automatically. One delivery is created per matching `(event, router, endpoint)`. Router transform runs before the endpoint transform. Transform and header context include `router.id` and `router.name`.

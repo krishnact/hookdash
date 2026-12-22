@@ -1,0 +1,36 @@
+{
+  "format": "hookrelay-routers",
+  "version": 1,
+  "routers": [
+    {
+      "name": "set-nxn-fulfillment",
+      "notes": "set-nxn: orders only, warehouse only, order.* filter.",
+      "event_filter": ["order.*"],
+      "transform_script": null,
+      "is_default": false,
+      "active": true,
+      "source_names": ["set-nxn-orders"],
+      "endpoint_urls": ["http://localhost:3001/webhooks/set-nxn/warehouse"]
+    },
+    {
+      "name": "set-nxn-finance",
+      "notes": "set-nxn: orders and refunds into the ledger.",
+      "event_filter": ["order.*", "refund.*"],
+      "transform_script": null,
+      "is_default": false,
+      "active": true,
+      "source_names": ["set-nxn-orders", "set-nxn-refunds"],
+      "endpoint_urls": ["http://localhost:3001/webhooks/set-nxn/ledger"]
+    },
+    {
+      "name": "set-nxn-audit",
+      "notes": "set-nxn: both sources to audit, with a router-stage transform.",
+      "event_filter": null,
+      "transform_script": "return { ...payload, stage: 'router', audit_copy: true, routed_by: router.name };",
+      "is_default": false,
+      "active": true,
+      "source_names": ["set-nxn-orders", "set-nxn-refunds"],
+      "endpoint_urls": ["http://localhost:3001/webhooks/set-nxn/audit"]
+    }
+  ]
+}

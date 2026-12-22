@@ -1,0 +1,20 @@
+{
+  "format": "hookrelay-sources",
+  "version": 1,
+  "sources": [
+    {
+      "name": "set-join-shop",
+      "notes": "set-join: shop events that share the ledger endpoint with billing.",
+      "provider": "generic",
+      "allow_get": false,
+      "active": true
+    },
+    {
+      "name": "set-join-billing",
+      "notes": "set-join: billing events that share the ledger endpoint with shop.",
+      "provider": "generic",
+      "allow_get": false,
+      "active": true
+    }
+  ]
+}

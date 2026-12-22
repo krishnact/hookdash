@@ -1,0 +1,52 @@
+{
+  "format": "hookrelay-endpoints",
+  "version": 1,
+  "endpoints": [
+    {
+      "url": "http://localhost:3001/webhooks/set-delivery/slow",
+      "name": "set-delivery-slow",
+      "notes": "set-delivery: delayed, batched, rate-limited LIFO receiver with short HTTP timeouts.",
+      "http_method": "POST",
+      "headers": { "x-example-set": "set-delivery", "x-example-dest": "slow" },
+      "timeout_ms": 8000,
+      "connect_timeout_ms": 2000,
+      "allow_insecure_tls": false,
+      "max_retries": 4,
+      "rate_limit_count": 5,
+      "rate_limit_window_sec": 60,
+      "max_in_flight": 2,
+      "initial_delay_ms": 5000,
+      "drain_policy": "lifo",
+      "batch_size": 2,
+      "batch_window_ms": 2000,
+      "transform_script": null,
+      "active": true
+    },
+    {
+      "url": "http://localhost:3001/webhooks/set-delivery/get",
+      "name": "set-delivery-get",
+      "notes": "set-delivery: GET endpoint that flattens the JSON payload into query parameters.",
+      "http_method": "GET",
+      "headers": { "x-example-set": "set-delivery" },
+      "timeout_ms": 15000,
+      "connect_timeout_ms": 5000,
+      "allow_insecure_tls": false,
+      "max_retries": 8,
+      "drain_policy": "fifo",
+      "active": true
+    },
+    {
+      "url": "https://localhost:3443/webhooks/set-delivery/tls",
+      "name": "set-delivery-tls",
+      "notes": "set-delivery: optional HTTPS destination that accepts a self-signed certificate.",
+      "http_method": "POST",
+      "headers": { "x-example-set": "set-delivery", "x-example-dest": "tls" },
+      "timeout_ms": 15000,
+      "connect_timeout_ms": 5000,
+      "allow_insecure_tls": true,
+      "max_retries": 2,
+      "drain_policy": "fifo",
+      "active": true
+    }
+  ]
+}

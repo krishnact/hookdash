@@ -1,0 +1,16 @@
+{
+  "format": "hookrelay-routers",
+  "version": 1,
+  "routers": [
+    {
+      "name": "set-join-route",
+      "notes": "set-join: maps both set-join-shop and set-join-billing onto set-join-ledger.",
+      "event_filter": null,
+      "transform_script": null,
+      "is_default": false,
+      "active": true,
+      "source_names": ["set-join-shop", "set-join-billing"],
+      "endpoint_urls": ["http://localhost:3001/webhooks/set-join/ledger"]
+    }
+  ]
+}

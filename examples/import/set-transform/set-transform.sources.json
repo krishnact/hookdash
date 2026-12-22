@@ -1,0 +1,13 @@
+{
+  "format": "hookrelay-sources",
+  "version": 1,
+  "sources": [
+    {
+      "name": "set-transform-shop",
+      "notes": "set-transform: shop events used to demonstrate two-stage transforms.",
+      "provider": "generic",
+      "allow_get": false,
+      "active": true
+    }
+  ]
+}

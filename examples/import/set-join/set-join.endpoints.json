@@ -1,0 +1,23 @@
+{
+  "format": "hookrelay-endpoints",
+  "version": 1,
+  "endpoints": [
+    {
+      "url": "http://localhost:3001/webhooks/set-join/ledger",
+      "name": "set-join-ledger",
+      "notes": "set-join: shared ledger receiver for shop and billing.",
+      "http_method": "POST",
+      "headers": {
+        "x-example-set": "set-join",
+        "x-source": "{{source_name}}"
+      },
+      "timeout_ms": 15000,
+      "connect_timeout_ms": 5000,
+      "allow_insecure_tls": false,
+      "max_retries": 8,
+      "drain_policy": "fifo",
+      "transform_script": "return { ...payload, joined_from: source_name, routed_by: router_name };",
+      "active": true
+    }
+  ]
+}

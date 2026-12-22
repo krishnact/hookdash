@@ -1,0 +1,49 @@
+{
+  "format": "hookrelay-endpoints",
+  "version": 1,
+  "endpoints": [
+    {
+      "url": "http://localhost:3001/webhooks/set-nxn/warehouse",
+      "name": "set-nxn-warehouse",
+      "notes": "set-nxn: warehouse destination for fulfillment.",
+      "http_method": "POST",
+      "headers": { "x-example-set": "set-nxn", "x-example-dest": "warehouse" },
+      "timeout_ms": 15000,
+      "connect_timeout_ms": 5000,
+      "allow_insecure_tls": false,
+      "max_retries": 8,
+      "drain_policy": "fifo",
+      "active": true
+    },
+    {
+      "url": "http://localhost:3001/webhooks/set-nxn/ledger",
+      "name": "set-nxn-ledger",
+      "notes": "set-nxn: finance ledger destination.",
+      "http_method": "POST",
+      "headers": { "x-example-set": "set-nxn", "x-example-dest": "ledger" },
+      "timeout_ms": 15000,
+      "connect_timeout_ms": 5000,
+      "allow_insecure_tls": false,
+      "max_retries": 8,
+      "drain_policy": "fifo",
+      "active": true
+    },
+    {
+      "url": "http://localhost:3001/webhooks/set-nxn/audit",
+      "name": "set-nxn-audit",
+      "notes": "set-nxn: audit destination. Endpoint transform runs after the audit router transform.",
+      "http_method": "POST",
+      "headers": {
+        "x-example-set": "set-nxn",
+        "x-router": "{{router_name}}"
+      },
+      "timeout_ms": 15000,
+      "connect_timeout_ms": 5000,
+      "allow_insecure_tls": false,
+      "max_retries": 8,
+      "drain_policy": "fifo",
+      "transform_script": "return { ...payload, stage: 'endpoint', endpoint_saw_router: router.name };",
+      "active": true
+    }
+  ]
+}

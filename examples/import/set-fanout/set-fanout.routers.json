@@ -1,0 +1,19 @@
+{
+  "format": "hookrelay-routers",
+  "version": 1,
+  "routers": [
+    {
+      "name": "set-fanout-route",
+      "notes": "set-fanout: sends set-fanout-store events to both warehouse and analytics.",
+      "event_filter": null,
+      "transform_script": null,
+      "is_default": false,
+      "active": true,
+      "source_names": ["set-fanout-store"],
+      "endpoint_urls": [
+        "http://localhost:3001/webhooks/set-fanout/warehouse",
+        "http://localhost:3001/webhooks/set-fanout/analytics"
+      ]
+    }
+  ]
+}

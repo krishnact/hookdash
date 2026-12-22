@@ -1,0 +1,20 @@
+{
+  "format": "hookrelay-sources",
+  "version": 1,
+  "sources": [
+    {
+      "name": "set-nxn-orders",
+      "notes": "set-nxn: order events that fan out through fulfillment, finance, and audit routers.",
+      "provider": "generic",
+      "allow_get": false,
+      "active": true
+    },
+    {
+      "name": "set-nxn-refunds",
+      "notes": "set-nxn: refund events that join finance and audit, but not fulfillment.",
+      "provider": "generic",
+      "allow_get": false,
+      "active": true
+    }
+  ]
+}

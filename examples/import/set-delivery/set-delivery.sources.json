@@ -1,0 +1,22 @@
+{
+  "format": "hookrelay-sources",
+  "version": 1,
+  "sources": [
+    {
+      "name": "set-delivery-hooks",
+      "notes": "set-delivery: POST source with an ingest rate limit.",
+      "provider": "generic",
+      "rate_limit_count": 30,
+      "rate_limit_window_sec": 60,
+      "allow_get": false,
+      "active": true
+    },
+    {
+      "name": "set-delivery-query",
+      "notes": "set-delivery: accepts GET query-string webhooks.",
+      "provider": "generic",
+      "allow_get": true,
+      "active": true
+    }
+  ]
+}

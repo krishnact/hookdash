@@ -1,0 +1,29 @@
+{
+  "format": "hookrelay-endpoints",
+  "version": 1,
+  "endpoints": [
+    {
+      "url": "http://localhost:3001/webhooks/set-basic",
+      "name": "set-basic-receiver",
+      "notes": "set-basic: local receiver destination. Import with set-basic.sources.json and set-basic.routers.json.",
+      "http_method": "POST",
+      "event_filter": null,
+      "headers": {
+        "x-example-set": "set-basic"
+      },
+      "timeout_ms": 15000,
+      "connect_timeout_ms": 5000,
+      "allow_insecure_tls": false,
+      "max_retries": 8,
+      "rate_limit_count": null,
+      "rate_limit_window_sec": null,
+      "max_in_flight": 5,
+      "initial_delay_ms": 0,
+      "drain_policy": "fifo",
+      "batch_size": null,
+      "batch_window_ms": null,
+      "transform_script": null,
+      "active": true
+    }
+  ]
+}

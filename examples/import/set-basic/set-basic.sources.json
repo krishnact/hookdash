@@ -1,0 +1,15 @@
+{
+  "format": "hookrelay-sources",
+  "version": 1,
+  "sources": [
+    {
+      "name": "set-basic-inbox",
+      "notes": "set-basic: receive generic JSON events for the minimal one-source/one-endpoint route.",
+      "provider": "generic",
+      "rate_limit_count": 60,
+      "rate_limit_window_sec": 60,
+      "allow_get": false,
+      "active": true
+    }
+  ]
+}
