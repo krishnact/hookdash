@@ -3,22 +3,45 @@ import { Client } from 'pg';
 import { deliveryEvents } from '../delivery/worker.js';
 
 const BATCH_INTERVAL_MS = 5000;
+export const SSE_EVENT_NEW_CHANNEL = 'hookrelay_event_new';
+export const SSE_DELIVERY_UPDATE_CHANNEL = 'hookrelay_delivery_update';
 let pgNotifyClient: Client | null = null;
+
+function noteNewEvent(workspaceSlug: string): void {
+  pendingNewEvents++;
+  const wsSlug = workspaceSlug.trim().toLowerCase() || 'default';
+  pendingNewByWorkspace.set(wsSlug, (pendingNewByWorkspace.get(wsSlug) ?? 0) + 1);
+  scheduleFlush();
+}
+
+/** Tell API dashboard listeners that ingest/drain committed a new event. */
+export async function notifyDashboardEventNew(
+  db: { query: (sql: string, params?: unknown[]) => Promise<unknown> },
+  workspaceSlug: string,
+): Promise<void> {
+  const slug = (workspaceSlug || 'default').trim().toLowerCase() || 'default';
+  await db.query(`SELECT pg_notify('${SSE_EVENT_NEW_CHANNEL}', $1)`, [slug]).catch(() => {});
+}
 
 export async function startSsePgListener(dbUrl: string): Promise<void> {
   if (pgNotifyClient) return;
   try {
     const client = new Client({ connectionString: dbUrl });
     client.on('notification', (msg) => {
-      if (msg.channel === 'hookrelay_delivery_update') {
-        if (activeClients.size === 0) return;
+      if (activeClients.size === 0) return;
+      if (msg.channel === SSE_DELIVERY_UPDATE_CHANNEL) {
         pendingDeliveryUpdates++;
         scheduleFlush();
+        return;
+      }
+      if (msg.channel === SSE_EVENT_NEW_CHANNEL) {
+        noteNewEvent(typeof msg.payload === 'string' ? msg.payload : 'default');
       }
     });
     client.on('error', () => {});
     await client.connect();
-    await client.query('LISTEN hookrelay_delivery_update');
+    await client.query(`LISTEN ${SSE_DELIVERY_UPDATE_CHANNEL}`);
+    await client.query(`LISTEN ${SSE_EVENT_NEW_CHANNEL}`);
     pgNotifyClient = client;
   } catch {
     // Non-fatal; dashboard still updates via manual refresh or local events
@@ -94,10 +117,7 @@ export function broadcastSSE(event: string, data: any): void {
   if (activeClients.size === 0) return;
 
   if (event === 'event:new') {
-    pendingNewEvents++;
-    const wsSlug = typeof data?.workspace_slug === 'string' ? data.workspace_slug.toLowerCase() : 'default';
-    pendingNewByWorkspace.set(wsSlug, (pendingNewByWorkspace.get(wsSlug) ?? 0) + 1);
-    scheduleFlush();
+    noteNewEvent(typeof data?.workspace_slug === 'string' ? data.workspace_slug : 'default');
     return;
   }
 

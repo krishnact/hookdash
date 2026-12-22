@@ -23,7 +23,7 @@ import { dispatchEventDeliveries } from '../delivery/router-dispatch.js';
 import type { Source } from '../types/index.js';
 import type { EndpointRateLimiter } from '../delivery/rate-limiter.js';
 import { deliveryEvents } from '../delivery/worker.js';
-import { broadcastSSE } from '../api/sse.js';
+import { broadcastSSE, notifyDashboardEventNew } from '../api/sse.js';
 import { metrics } from '../metrics.js';
 
 export interface SpoolEnvelope {
@@ -905,6 +905,7 @@ export class WebhookSpool {
         delivery_count: deliveryCount,
         received_at: envelope.received_at,
       });
+      await notifyDashboardEventNew(db, workspace.slug);
     }
 
     return 'accepted';
