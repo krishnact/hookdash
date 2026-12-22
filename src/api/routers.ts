@@ -244,16 +244,8 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
         continue;
       }
 
-      const sourceNames: string[] = Array.isArray(item.source_names)
-        ? item.source_names
-        : Array.isArray(item.sources)
-          ? item.sources
-          : [];
-      const endpointUrls: string[] = Array.isArray(item.endpoint_urls)
-        ? item.endpoint_urls
-        : Array.isArray(item.endpoints)
-          ? item.endpoints
-          : [];
+      const sourceNames: string[] = Array.isArray(item.source_names) ? item.source_names : [];
+      const endpointUrls: string[] = Array.isArray(item.endpoint_urls) ? item.endpoint_urls : [];
 
       const sourceIds: string[] = [];
       let membershipError: string | null = null;

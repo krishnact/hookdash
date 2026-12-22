@@ -6,7 +6,7 @@
       "name": "set-transform-route",
       "notes": "set-transform: first transform drops cancelled orders and stamps router_stage.",
       "event_filter": ["order.*"],
-      "transform_script": "if (matchField('status', 'cancelled')) {\n  return { drop: true, reason: 'Cancelled order skipped by set-transform-route' };\n}\nreturn {\n  ...payload,\n  router_stage: true,\n  routed_by: router.name,\n};",
+      "transform_script": "if (matchField('status', 'cancelled')) {\n  return { payload, decisions: { drop: true, reason: 'Cancelled order skipped by set-transform-route' } };\n}\nreturn {\n  payload: {\n    ...payload,\n    router_stage: true,\n    routed_by: router.name,\n  },\n};",
       "is_default": false,
       "active": true,
       "source_names": ["set-transform-shop"],

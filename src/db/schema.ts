@@ -1,6 +1,7 @@
 /**
  * PostgreSQL 19 schema for hookrelay.
- * All statements are idempotent (IF NOT EXISTS).
+ * This is the single current schema. Recreate the database to apply it.
+ * Statements stay idempotent so a restart against an already-created database is safe.
  */
 export const SCHEMA_SQL = `
 -- Workspaces / Projects (top-level segmentation boundary)

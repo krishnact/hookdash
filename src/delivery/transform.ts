@@ -51,11 +51,11 @@ function asBoundedInt(value: unknown, min: number, max: number): number | undefi
   return Math.min(max, Math.max(min, Math.floor(num)));
 }
 
-export function parseTransformDecisions(raw: unknown, fallbackDrop = false, fallbackReason?: string): TransformDecisions {
+export function parseTransformDecisions(raw: unknown): TransformDecisions {
   const source =
     raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
-  const drop = fallbackDrop || source.drop === true || source.skip === true;
-  const rawReason = typeof source.reason === 'string' ? source.reason : fallbackReason;
+  const drop = source.drop === true;
+  const rawReason = typeof source.reason === 'string' ? source.reason : undefined;
   const reason =
     typeof rawReason === 'string' && rawReason.trim().length > 0 ? rawReason.trim().slice(0, 500) : undefined;
   const deferUntilRaw = typeof source.defer_until === 'string' ? source.defer_until.trim() : '';
@@ -230,14 +230,12 @@ export function validateTransformScript(script: string): string | null {
  * - `getField(path, fallback?)` — safely read nested JSON payload fields (dot-notation & array indices)
  * - `matchField(path, opOrValue, value?)` — filter using eq, neq, contains, exists, not_exists, gt, gte, lt, lte
  *
- * Return values:
- * - `{ payload, headers?, decisions? }` as the canonical envelope
- * - `{ drop: true, reason?: string }` (or `{ skip: true }`) to skip forwarding cleanly
- * - Any other non-undefined value to replace the payload
- * - `undefined` to keep the original payload (and any header edits)
+ * Return value:
+ * - `{ payload, headers?, decisions? }`
  *
- * Router `decisions` may include drop, include_endpoints, exclude_endpoints,
- * delay_ms, max_retries, defer_until, and dedupe_key.
+ * Drop with `decisions.drop`. Router `decisions` may also include
+ * include_endpoints, exclude_endpoints, delay_ms, max_retries, defer_until,
+ * and dedupe_key.
  */
 export function applyTransform(script: string, input: TransformInput): TransformResult {
   const start = performance.now();
@@ -347,20 +345,19 @@ export function applyTransform(script: string, input: TransformInput): Transform
     result !== null && typeof result === 'object' && !Array.isArray(result)
       ? (result as Record<string, unknown>)
       : null;
-  const envelopeDecisions =
-    resultObject && resultObject.decisions && typeof resultObject.decisions === 'object'
-      ? resultObject.decisions
-      : resultObject;
-  const legacyDrop = Boolean(
-    resultObject && (resultObject.drop === true || resultObject.skip === true) && !('payload' in resultObject),
-  );
+  if (
+    !resultObject ||
+    !('payload' in resultObject || 'headers' in resultObject || 'decisions' in resultObject)
+  ) {
+    throw new Error('Transform must return { payload, headers?, decisions? }');
+  }
+
   const decisions = parseTransformDecisions(
-    envelopeDecisions,
-    legacyDrop,
-    resultObject && typeof resultObject.reason === 'string' ? resultObject.reason : undefined,
+    resultObject.decisions && typeof resultObject.decisions === 'object' && !Array.isArray(resultObject.decisions)
+      ? resultObject.decisions
+      : undefined,
   );
 
-  // Support dropping/filtering an event cleanly without failing or retrying
   if (decisions.drop) {
     return {
       body: input.body,
@@ -386,31 +383,21 @@ export function applyTransform(script: string, input: TransformInput): Transform
     }
   }
 
-  if (result !== undefined) {
-    if (
-      resultObject &&
-      ('payload' in resultObject || 'headers' in resultObject || 'decisions' in resultObject)
-    ) {
-      const wrapped = resultObject as { payload?: unknown; headers?: Record<string, unknown> };
-      if ('payload' in wrapped) {
-        nextPayload = wrapped.payload;
+  if ('payload' in resultObject) {
+    nextPayload = resultObject.payload;
+  }
+  if (resultObject.headers && typeof resultObject.headers === 'object' && !Array.isArray(resultObject.headers)) {
+    const cleaned = JSON.parse(JSON.stringify(resultObject.headers)) as Record<string, unknown>;
+    nextHeaders = {};
+    for (const [k, v] of Object.entries(cleaned)) {
+      if (v !== undefined && v !== null) {
+        nextHeaders[k.toLowerCase()] = String(v);
       }
-      if (wrapped.headers && typeof wrapped.headers === 'object' && !Array.isArray(wrapped.headers)) {
-        const cleaned = JSON.parse(JSON.stringify(wrapped.headers)) as Record<string, unknown>;
-        nextHeaders = {};
-        for (const [k, v] of Object.entries(cleaned)) {
-          if (v !== undefined && v !== null) {
-            nextHeaders[k.toLowerCase()] = String(v);
-          }
-        }
-      }
-    } else {
-      nextPayload = result;
     }
   }
 
   const nextBody =
-    typeof nextPayload === 'string' && !wasJson && result === undefined
+    typeof nextPayload === 'string' && !wasJson && !('payload' in resultObject)
       ? nextPayload
       : JSON.stringify(nextPayload);
 

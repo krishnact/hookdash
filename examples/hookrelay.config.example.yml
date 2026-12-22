@@ -7,8 +7,7 @@
 #   4. Send test webhooks via Dashboard -> Playground (or curl to /webhook/example-orders & /webhook/example-payments)
 #
 # Routing model: sources receive events, routers map sources to endpoints, endpoints deliver.
-# Import or seed every artifact in this file together. Nested sources[].endpoints still attach
-# to the default router when a routers block is omitted.
+# Import or seed every artifact in this file together.
 
 server:
   port: 9090
@@ -76,13 +75,15 @@ endpoints:
       X-Example-Route: orders
     transform: |
       if (matchField('status', 'cancelled')) {
-        return { drop: true, reason: 'Cancelled order skipped' };
+        return { payload, decisions: { drop: true, reason: 'Cancelled order skipped' } };
       }
       return {
-        ...payload,
-        forwarded_from: source_name,
-        routed_by: router_name,
-        order_total: getField('total', 0),
+        payload: {
+          ...payload,
+          forwarded_from: source_name,
+          routed_by: router.name,
+          order_total: getField('total', 0),
+        },
       };
 
   - url: http://localhost:3001/webhooks/payments

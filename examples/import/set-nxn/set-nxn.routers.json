@@ -26,7 +26,7 @@
       "name": "set-nxn-audit",
       "notes": "set-nxn: both sources to audit, with a router-stage transform.",
       "event_filter": null,
-      "transform_script": "return { ...payload, stage: 'router', audit_copy: true, routed_by: router.name };",
+      "transform_script": "return { payload: { ...payload, stage: 'router', audit_copy: true, routed_by: router.name } };",
       "is_default": false,
       "active": true,
       "source_names": ["set-nxn-orders", "set-nxn-refunds"],

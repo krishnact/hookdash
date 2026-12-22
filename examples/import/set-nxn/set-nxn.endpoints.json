@@ -42,7 +42,7 @@
       "allow_insecure_tls": false,
       "max_retries": 8,
       "drain_policy": "fifo",
-      "transform_script": "return { ...payload, stage: 'endpoint', endpoint_saw_router: router.name };",
+      "transform_script": "return { payload: { ...payload, stage: 'endpoint', endpoint_saw_router: router.name } };",
       "active": true
     }
   ]

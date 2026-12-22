@@ -292,7 +292,7 @@ endpoints:
         payload: {
           ...payload,
           forwarded_from: source_name,
-          routed_by: router_name,
+          routed_by: router.name,
           order_total: getField('total', 0),
         },
       };

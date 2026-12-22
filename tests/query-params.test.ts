@@ -123,7 +123,7 @@ describe('GET query-param payload flattening & construction', () => {
         endpoint_timeout: 5000,
         endpoint_connect_timeout: 5000,
         endpoint_max_retries: 3,
-        endpoint_transform_script: `return { id: payload.user.id, src: source.name };`,
+        endpoint_transform_script: `return { payload: { id: payload.user.id, src: source.name } };`,
         event_body: JSON.stringify({ user: { id: 99 }, extra: 'drop-me' }),
         event_headers: JSON.stringify({ 'content-type': 'application/json' }),
         event_content_type: 'application/json',

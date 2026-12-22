@@ -17,7 +17,7 @@ Strings in YAML support `${ENV_VAR}` interpolation.
 
 `hookrelay.config.yml` is **strictly optional** — normal configuration, sources, endpoints, users, SSO providers, and live runtime limits are all managed via `.env` and the Web UI (persisted in PostgreSQL).
 
-If you prefer declarative GitOps seeding of starter sources, endpoints, and routers, an example file is available at [`examples/hookrelay.config.example.yml`](../examples/hookrelay.config.example.yml). To opt in under Docker Compose, uncomment the `./hookrelay.config.yml:/app/hookrelay.config.yml:ro` mount in `docker-compose.yml`. Nested `sources[].endpoints` still seed onto the default router. Top-level `endpoints` and `routers` describe n×n mapping explicitly. Additional importable JSON sets live under [`examples/import/`](../examples/import/README.md); each set uses one shared name prefix and must be imported together.
+If you prefer declarative GitOps seeding of starter sources, endpoints, and routers, an example file is available at [`examples/hookrelay.config.example.yml`](../examples/hookrelay.config.example.yml). To opt in under Docker Compose, uncomment the `./hookrelay.config.yml:/app/hookrelay.config.yml:ro` mount in `docker-compose.yml`. Top-level `endpoints` and `routers` describe n×n mapping explicitly. Additional importable JSON sets live under [`examples/import/`](../examples/import/README.md); each set uses one shared name prefix and must be imported together.
 
 ```yaml
 server:

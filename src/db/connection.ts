@@ -102,12 +102,6 @@ export async function initDatabase(config?: HookRelayConfig): Promise<Pool> {
  */
 async function applySchema(pgPool: Pool): Promise<void> {
   await pgPool.query(SCHEMA_SQL);
-  await pgPool.query(`ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS max_retries INTEGER`);
-  await pgPool.query(`ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS router_transformed_body TEXT`);
-  await pgPool.query(`ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS router_transformed_headers TEXT`);
-  await pgPool.query(`ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS transform_failed_stage TEXT`);
-  await pgPool.query(`ALTER TABLE routers ADD COLUMN IF NOT EXISTS transform_failure_policy TEXT NOT NULL DEFAULT 'park'`);
-  await pgPool.query(`ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS transform_failure_policy TEXT NOT NULL DEFAULT 'park'`);
   await pgPool.query(
     `INSERT INTO workspaces (id, slug, name, description, is_default)
      VALUES ('ws_default', 'default', 'Default', 'Default workspace for unqualified webhooks.', 1)
@@ -231,10 +225,6 @@ export async function seedFromConfig(config: HookRelayConfig): Promise<void> {
 
       const sourceId = sourceRes.rows[0].id;
       await attachSourceToDefaultRouter(client, 'ws_default', sourceId);
-
-      for (const endpoint of source.endpoints ?? []) {
-        await seedEndpoint(client, config, endpoint);
-      }
     }
 
     for (const endpoint of topEndpoints) {

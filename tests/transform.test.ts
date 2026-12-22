@@ -3,7 +3,7 @@ import { applyTransform, validateTransformScript } from '../src/delivery/transfo
 
 describe('Webhook forwarding transforms', () => {
   it('validates script syntax', () => {
-    expect(validateTransformScript('return { ...payload, ok: true };')).toBeNull();
+    expect(validateTransformScript('return { payload: { ...payload, ok: true } };')).toBeNull();
     expect(validateTransformScript('return {{{')).not.toBeNull();
   });
 
@@ -12,8 +12,10 @@ describe('Webhook forwarding transforms', () => {
       `
       headers['X-Custom-Source'] = source_name;
       return {
-        event: event_type,
-        amount_dollars: payload.amount / 100,
+        payload: {
+          event: event_type,
+          amount_dollars: payload.amount / 100,
+        },
       };
       `,
       {
@@ -61,12 +63,14 @@ describe('Webhook forwarding transforms', () => {
     const res = applyTransform(
       `
       return {
-        currency: getField('data.object.currency', 'unknown'),
-        first_sku: getField('items.0.sku'),
-        missing: getField('data.nope', 'fallback'),
-        is_usd: matchField('data.object.currency', 'usd'),
-        is_big: matchField('data.object.amount', 'gte', 1000),
-        has_note: matchField('note', 'exists'),
+        payload: {
+          currency: getField('data.object.currency', 'unknown'),
+          first_sku: getField('items.0.sku'),
+          missing: getField('data.nope', 'fallback'),
+          is_usd: matchField('data.object.currency', 'usd'),
+          is_big: matchField('data.object.amount', 'gte', 1000),
+          has_note: matchField('note', 'exists'),
+        },
       };
       `,
       {
@@ -91,35 +95,33 @@ describe('Webhook forwarding transforms', () => {
     });
   });
 
-  it('supports dropping/filtering events by returning { drop: true, reason } or { skip: true }', () => {
-    const dropped = applyTransform(
-      `
-      if (!matchField('data.amount', 'gte', 5000)) {
-        return { drop: true, reason: 'amount below threshold' };
-      }
-      return payload;
-      `,
-      {
-        body: JSON.stringify({ data: { amount: 1200 } }),
-        headers: {},
-        eventType: 'charge.succeeded',
-        sourceName: 'stripe',
-      },
-    );
-    expect(dropped.dropped).toBe(true);
-    expect(dropped.dropReason).toBe('amount below threshold');
-
-    const skipped = applyTransform(
-      `return { skip: true };`,
-      {
+  it('requires the { payload, headers?, decisions? } envelope', () => {
+    expect(() =>
+      applyTransform(`return payload;`, {
         body: JSON.stringify({ ok: true }),
         headers: {},
         eventType: null,
         sourceName: 'generic',
-      },
-    );
-    expect(skipped.dropped).toBe(true);
-    expect(skipped.dropReason).toBeUndefined();
+      }),
+    ).toThrow(/payload, headers\?, decisions/);
+
+    expect(() =>
+      applyTransform(`return { drop: true, reason: 'legacy' };`, {
+        body: JSON.stringify({ ok: true }),
+        headers: {},
+        eventType: null,
+        sourceName: 'generic',
+      }),
+    ).toThrow(/payload, headers\?, decisions/);
+
+    expect(() =>
+      applyTransform(`return { skip: true };`, {
+        body: JSON.stringify({ ok: true }),
+        headers: {},
+        eventType: null,
+        sourceName: 'generic',
+      }),
+    ).toThrow(/payload, headers\?, decisions/);
   });
 
   it('parses { payload, decisions } including drop, routing, delay, retries, defer, and dedupe', () => {

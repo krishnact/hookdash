@@ -63,22 +63,3 @@ export async function attachEndpointToDefaultRouter(
   );
   await invalidateRouteCache(workspaceId);
 }
-
-export async function ensureWorkspaceRouting(
-  db: Queryable,
-  workspaceId: string,
-): Promise<void> {
-  const routerId = await ensureDefaultRouter(db, workspaceId);
-  await db.query(
-    `INSERT INTO router_sources (router_id, source_id)
-     SELECT $1, s.id FROM sources s WHERE s.workspace_id = $2
-     ON CONFLICT DO NOTHING`,
-    [routerId, workspaceId],
-  );
-  await db.query(
-    `INSERT INTO router_endpoints (router_id, endpoint_id)
-     SELECT $1, e.id FROM endpoints e WHERE e.workspace_id = $2
-     ON CONFLICT DO NOTHING`,
-    [routerId, workspaceId],
-  );
-}

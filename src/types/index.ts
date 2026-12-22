@@ -123,7 +123,6 @@ export interface SourceConfig {
   signing_secret?: string;
   rate_limit?: RateLimitConfig;
   allow_get?: boolean;
-  endpoints: EndpointConfig[];
 }
 
 export interface RateLimitConfig {

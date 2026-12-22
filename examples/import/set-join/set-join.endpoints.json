@@ -16,7 +16,7 @@
       "allow_insecure_tls": false,
       "max_retries": 8,
       "drain_policy": "fifo",
-      "transform_script": "return { ...payload, joined_from: source_name, routed_by: router_name };",
+      "transform_script": "return { payload: { ...payload, joined_from: source_name, routed_by: router.name } };",
       "active": true
     }
   ]

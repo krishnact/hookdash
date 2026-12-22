@@ -41,7 +41,6 @@ const sourceConfigSchema = z.object({
   signing_secret: z.string().optional(),
   rate_limit: rateLimitSchema.optional(),
   allow_get: z.boolean().optional(),
-  endpoints: z.array(endpointConfigSchema).default([]),
 });
 
 const routerConfigSchema = z.object({
@@ -142,11 +141,6 @@ export const configSchema = z.object({
       });
     }
   };
-  cfg.sources.forEach((source, sourceIndex) => {
-    source.endpoints.forEach((endpoint, endpointIndex) => {
-      checkTimeout(endpoint, ['sources', sourceIndex, 'endpoints', endpointIndex]);
-    });
-  });
   cfg.endpoints.forEach((endpoint, endpointIndex) => {
     checkTimeout(endpoint, ['endpoints', endpointIndex]);
   });

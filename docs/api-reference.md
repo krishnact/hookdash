@@ -205,7 +205,7 @@ Available inside `transform_script`: `payload`, `headers`, `event_type`, `source
 - `getField(path, fallback?)` — safely read nested JSON fields (`'data.object.currency'`, `'items.0.sku'`)
 - `matchField(path, opOrValue, value?)` — match using `eq` (default), `neq`, `contains`, `exists`, `not_exists`, `gt`, `gte`, `lt`, `lte`
 - `renderTemplate(tpl)` — render `{{source.name}}`-style templates against the same context
-- Return `{ payload, headers?, decisions? }`. Endpoint transforms honor `decisions.drop` / `reason` (legacy `{ drop: true }` / `{ skip: true }` still works). Router transforms also honor include/exclude, delay, defer, max retries, and dedupe. Dropping skips forwarding without consuming retries or opening the circuit breaker.
+- Return `{ payload, headers?, decisions? }`. Endpoint transforms honor `decisions.drop` / `reason`. Router transforms also honor include/exclude, delay, defer, max retries, and dedupe. Dropping skips forwarding without consuming retries or opening the circuit breaker.
 
 ---
 
