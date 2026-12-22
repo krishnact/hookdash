@@ -102,9 +102,16 @@ sh scripts/init-env.sh           # Linux / macOS
 docker compose up -d
 docker compose ps
 curl http://127.0.0.1:9090/readyz
+
+# 4. Import set-basic, send test payloads, and print sent/received counts
+bash examples/exampleTest/run-docker.sh --prepare --set set-basic --duration 20 --rate 2
+# Windows (PowerShell):
+# .\examples\exampleTest\run-docker.ps1 --prepare --set set-basic --duration 20 --rate 2
 ```
 
 Open `http://127.0.0.1:9090` and sign in with `HOOKRELAY_USERNAME` / `HOOKRELAY_PASSWORD` from `.env`.
+
+The Docker tester joins the Compose network, imports `set-basic`, points that endpoint at its own receiver, then reports **Sent**, **Accepted**, and **Received**. Use `--set all` to exercise every importable example set, or `--set starter` for `example-orders` / `example-payments`. `--prepare` rewrites those example endpoint URLs to the tester; run the same command again whenever you want another counted pass.
 
 ### Standalone Node.js
 
@@ -140,12 +147,10 @@ node dist/index.js start               # add --no-worker to run `node dist/worke
 
 ## 🧪 Examples & Stress Testing
 
-- **Two working example sources & destinations:** 
-  - Start [`examples/receiver.mjs`](./examples/receiver.mjs) (`node examples/receiver.mjs`), 
-  - then click **Load 2 Examples** in **Routing & Automation → Sources** (or optionally seed via [`examples/hookrelay.config.example.yml`](./examples/hookrelay.config.example.yml)).
-    - source `example-orders` (`generic`) → router `example-orders` → endpoint `http://localhost:3001/webhooks/orders` (payload filter & transform)
-    - source `example-payments` (`stripe`) → router `example-payments` → endpoint `http://localhost:3001/webhooks/payments` (event filter & rate limit)
-- **Importable example sets:** [`examples/import/README.md`](./examples/import/README.md) documents six sets (`set-basic`, `set-fanout`, `set-join`, `set-nxn`, `set-transform`, `set-delivery`). Each set’s sources, endpoints, and routers share that prefix and must be imported together.
+- **Example source/endpoint tester:** [`examples/exampleTest/run-docker.sh`](./examples/exampleTest/run-docker.sh) (or [`run-docker.ps1`](./examples/exampleTest/run-docker.ps1) on Windows) runs [`examples/exampleTest/example_loadtest.mjs`](./examples/exampleTest/example_loadtest.mjs) in Docker, sends payloads to the example sources, and prints how many were accepted and received.
+  - Quick start uses `--prepare --set set-basic`. `--set all` covers the six importable sets; `--set starter` covers `example-orders` / `example-payments`.
+  - The older inspect-only receiver remains at [`examples/receiver.mjs`](./examples/receiver.mjs).
+- **Importable example sets:** [`examples/import/README.md`](./examples/import/README.md) documents six sets (`set-basic`, `set-fanout`, `set-join`, `set-nxn`, `set-transform`, `set-delivery`). Each set’s sources, endpoints, and routers share that prefix and must be imported together. The Docker tester can import and exercise them with `--prepare`.
 - **Kafka & RabbitMQ bridges:** [`docs/event-brokers.md`](./docs/event-brokers.md) shows optional Compose overrides (`docker-compose.kafka.yml`, `docker-compose.rabbitmq.yml`) that run Redpanda Connect beside this stack.
 - **Stress test & latency benchmarking:** See [`examples/stressTest/README.md`](./examples/stressTest/README.md) for the Python `aiohttp` load generator + callback receiver.
 
