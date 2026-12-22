@@ -10,7 +10,7 @@ Minimal working set: one source, one router, and one endpoint. Import all three 
 
 ## Import
 
-1. `node examples/receiver.mjs`
+1. `node examples/receiver.mjs` 
 2. Import `set-basic.sources.json` on **Sources**
 3. Import `set-basic.endpoints.json` on **Endpoints**
 4. Import `set-basic.routers.json` on **Routers**
