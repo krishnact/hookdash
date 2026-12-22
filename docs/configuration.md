@@ -67,7 +67,9 @@ sources:
         events: ["payment_intent.*", "charge.*"]
         headers:
           X-Custom-Source: hookrelay
-        timeout_ms: 15000
+        timeout_ms: 15000        # total HTTP timeout, 1000-120000 (default 30000)
+        connect_timeout_ms: 5000 # TCP/TLS handshake timeout, 100-120000, must be <= timeout_ms (default min(10000, timeout_ms))
+        allow_insecure_tls: false # accept self-signed certificates for this endpoint only (default false)
         max_retries: 8
         max_in_flight: 10        # optional per-endpoint override (1-500)
         initial_delay_ms: 0      # optional delay after receipt time in ms (0-86400000; 0 = immediate)
@@ -98,6 +100,52 @@ sources:
 - The timestamp is in PostgreSQL, so a restart does not extend the wait.
 - Replay, bulk retry, and Diagnostics → Release Deferred clear the gate and deliver now.
 - Editing the endpoint delay, including a YAML value applied only when the endpoint is first seeded, does not move deliveries already queued.
+
+---
+
+## Logging
+
+The API (`hookrelay start`) and ingest (`hookrelay ingest`) processes log with Pino. The default is one line per event on stdout. Set `logging.file` to also append every event to a rotating file. Rotated files are JSON, one object per line, so they stay easy to ship to a collector.
+
+Rotation uses both limits together: a file rolls when it reaches `rotate.size` or when `rotate.frequency` elapses, whichever comes first. `rotate.count` is how many rolled files to keep besides the file currently being written. Rolled names look like `hookrelay.2026-12-21.1.log`. The directory is created if it is missing.
+
+`LOG_LEVEL`, `LOG_FORMAT`, `LOG_FILE`, `LOG_ROTATE_SIZE`, `LOG_ROTATE_FREQUENCY`, and `LOG_ROTATE_COUNT` override the YAML block. `LOG_FORMAT=one-line` is the same as `pretty`.
+
+### JSON
+
+```yaml
+logging:
+  level: info                 # fatal | error | warn | info | debug | trace
+  format: json                # one JSON object per line on stdout
+  file: /var/log/hookrelay/hookrelay.log
+  rotate:
+    size: 20m                 # 512k, 20m, 1g, or a number of megabytes
+    frequency: daily          # daily | hourly | milliseconds (>= 1000)
+    count: 14                 # rolled files to keep, excluding the active file
+```
+
+```json
+{"level":30,"time":1766364781000,"pid":18,"hostname":"api-1","msg":"incoming webhook"}
+```
+
+### One line
+
+```yaml
+logging:
+  level: info
+  format: pretty              # one readable line per event on stdout
+  file: /var/log/hookrelay/hookrelay.log
+  rotate:
+    size: 10m
+    frequency: daily
+    count: 7
+```
+
+```text
+[18:53:01] INFO: incoming webhook
+```
+
+With `format: pretty`, stdout is the one-line form above. The rotating file is still JSON, matching the JSON example, so archived logs stay machine-readable.
 
 ---
 
@@ -136,6 +184,12 @@ sources:
 | `WORKER_HEALTH_PORT` | `0` (`9091` in Compose) | Optional HTTP health probe port for standalone workers (`/health`, `/ready`). |
 | `SHUTDOWN_PRE_STOP_MS` | `0` | **Starting default** (live-editable in **Settings → Limits**). Delay (ms) after marking `/readyz` as `503` before closing HTTP sockets (use `3000` behind Caddy). |
 | `SHUTDOWN_DRAIN_TIMEOUT_MS` | `30000` | **Starting default** (live-editable in **Settings → Limits**). Max time (ms) during `SIGTERM`/`SIGINT` to drain the disk spool and outgoing delivery queue. |
+| `LOG_LEVEL` | `info` | Pino level for the API and ingest processes: `fatal`, `error`, `warn`, `info`, `debug`, `trace`. Overrides YAML `logging.level`. |
+| `LOG_FORMAT` | `pretty` | `pretty` (one line per event) or `json` (one JSON object per line). `one-line` is an alias of `pretty`. Overrides YAML `logging.format`. |
+| `LOG_FILE` | *(unset)* | Also append JSON lines to this rotating file. Overrides YAML `logging.file`. |
+| `LOG_ROTATE_SIZE` | `10m` | Roll the file at this size (`512k`, `10m`, `1g`, or megabytes as a number). Overrides YAML `logging.rotate.size`. |
+| `LOG_ROTATE_FREQUENCY` | `daily` | `daily`, `hourly`, or a millisecond interval `>= 1000`. Overrides YAML `logging.rotate.frequency`. |
+| `LOG_ROTATE_COUNT` | `7` | Rolled files to keep besides the active file (`1–1000`). Overrides YAML `logging.rotate.count`. |
 | `BUILDKIT_CONTEXT_KEEP_GIT_DIR` | `1` *(in Compose)* | Preserves `.git` during BuildKit Git URL builds so **Settings → About** displays the real git commit hash without installing `git` in Alpine. |
 
 > **Live Overrides (`Settings → Limits`):** All spool thresholds/caps, `ALLOW_WEBHOOK_LOOPS`, `HOOKRELAY_METRICS_PUBLIC`, and graceful shutdown timers are persisted in PostgreSQL (`settings.runtime_limits`) via `PUT /api/settings/limits` and take effect immediately without restarting. Environment variables above only serve as starting defaults (and restore targets for **Reset to ENV Defaults**).

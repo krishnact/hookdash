@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS endpoints (
   event_filter TEXT,
   headers TEXT,
   timeout_ms INTEGER NOT NULL DEFAULT 30000,
+  connect_timeout_ms INTEGER NOT NULL DEFAULT 10000,
+  allow_insecure_tls SMALLINT NOT NULL DEFAULT 0,
   max_retries INTEGER NOT NULL DEFAULT 8,
   rate_limit_count INTEGER,
   rate_limit_window_sec INTEGER,
@@ -285,6 +287,8 @@ CREATE INDEX IF NOT EXISTS idx_user_identities_user ON user_identities(user_id);
 -- Existing databases skip CREATE TABLE, so add the column before indexing it.
 ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS first_eligible_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS idx_deliveries_first_eligible ON deliveries(first_eligible_at) WHERE first_eligible_at IS NOT NULL;
+ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS connect_timeout_ms INTEGER NOT NULL DEFAULT 10000;
+ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS allow_insecure_tls SMALLINT NOT NULL DEFAULT 0;
 
 -- Schema version tracking
 CREATE TABLE IF NOT EXISTS schema_version (

@@ -61,7 +61,9 @@
     "openid-client": "^6.9.1",
     "pg": "^8.23.1",
     "pino-pretty": "^13.0.0",
+    "pino-roll": "^4.0.0",
     "rate-limiter-flexible": "^11.8.0",
+    "undici": "^7.30.5",
     "yaml": "^2.7.0",
     "zod": "^3.24.2"
   },

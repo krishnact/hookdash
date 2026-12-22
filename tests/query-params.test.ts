@@ -6,6 +6,15 @@ import {
 } from '../src/delivery/query-params.js';
 import { DeliveryWorker } from '../src/delivery/worker.js';
 
+const { deliverHttpMock } = vi.hoisted(() => ({
+  deliverHttpMock: vi.fn(async () => ({ statusCode: 200, body: 'ok' })),
+}));
+
+vi.mock('../src/delivery/http-client.js', async () => {
+  const actual = await vi.importActual<typeof import('../src/delivery/http-client.js')>('../src/delivery/http-client.js');
+  return { ...actual, deliverHttp: deliverHttpMock };
+});
+
 const mockQuery = vi.fn();
 
 vi.mock('../src/db/connection.js', () => ({
@@ -90,9 +99,8 @@ describe('GET query-param payload flattening & construction', () => {
       redis: { key_prefix: 'test:' },
     };
 
-    const fetchSpy = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(new Response('ok', { status: 200 }));
+    deliverHttpMock.mockClear();
+    deliverHttpMock.mockResolvedValue({ statusCode: 200, body: 'ok' });
 
     mockQuery.mockImplementation(async (sql: string) => {
       if (sql.includes('SELECT circuit_state')) {
@@ -126,14 +134,13 @@ describe('GET query-param payload flattening & construction', () => {
       baseConfig.delivery,
     );
 
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    const [calledUrl, calledInit] = fetchSpy.mock.calls[0];
-    expect(calledUrl).toBe('https://receiver.test/notify?token=abc&id=99&src=tracker');
-    expect(calledInit?.method).toBe('GET');
-    expect(calledInit?.body).toBeUndefined();
-    const sentHeaders = calledInit?.headers as Record<string, string>;
-    expect(sentHeaders['content-type']).toBeUndefined();
-    expect(sentHeaders['x-src']).toBe('tracker');
+    expect(deliverHttpMock).toHaveBeenCalledTimes(1);
+    const [called] = deliverHttpMock.mock.calls[0];
+    expect(called.url).toBe('https://receiver.test/notify?token=abc&id=99&src=tracker');
+    expect(called.method).toBe('GET');
+    expect(called.body).toBeUndefined();
+    expect(called.headers['content-type']).toBeUndefined();
+    expect(called.headers['x-src']).toBe('tracker');
     await worker.stop();
   });
 });

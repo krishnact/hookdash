@@ -5,6 +5,7 @@ import { applyTransform, validateTransformScript } from '../delivery/transform.j
 import { buildDeliveryContext, renderHeadersTemplate } from '../delivery/templates.js';
 import { appendQueryParamsToUrl, flattenObjectToQueryParams } from '../delivery/query-params.js';
 import { MAX_INITIAL_DELAY_MS } from '../delivery/delay.js';
+import { deliverHttp, parseEndpointHttpSettings } from '../delivery/http-client.js';
 
 function parseInitialDelayMs(
   raw: unknown,
@@ -116,6 +117,8 @@ function serializeEndpoint(ep: any) {
     rate_limit_window_sec: ep.rate_limit_window_sec ?? null,
     max_in_flight: ep.max_in_flight ?? null,
     initial_delay_ms: Number(ep.initial_delay_ms ?? 0),
+    connect_timeout_ms: Number(ep.connect_timeout_ms ?? 10000),
+    allow_insecure_tls: Number(ep.allow_insecure_tls) === 1,
     drain_policy: (ep.drain_policy ?? 'fifo') as DrainPolicy,
     batch_size: ep.batch_size ?? null,
     batch_window_ms: ep.batch_window_ms ?? null,
@@ -166,6 +169,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       event_filter: ep.event_filter ? JSON.parse(ep.event_filter) : null,
       headers: ep.headers ? JSON.parse(ep.headers) : null,
       timeout_ms: ep.timeout_ms,
+      connect_timeout_ms: Number(ep.connect_timeout_ms ?? 10000),
+      allow_insecure_tls: Number(ep.allow_insecure_tls) === 1,
       max_retries: ep.max_retries,
       rate_limit_count: ep.rate_limit_count ?? null,
       rate_limit_window_sec: ep.rate_limit_window_sec ?? null,
@@ -306,6 +311,20 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
           ? item.transform_script
           : null;
       const activeInt = item.active === false ? 0 : 1;
+      const http = parseEndpointHttpSettings(
+        {
+          timeout_ms: item.timeout_ms,
+          connect_timeout_ms: item.connect_timeout_ms,
+          allow_insecure_tls: item.allow_insecure_tls,
+        },
+        { defaultTimeoutMs: defaults.default_timeout },
+      );
+      if (!http.ok) {
+        skipped++;
+        errors.push(`Item #${i + 1}: ${http.error}`);
+        continue;
+      }
+      const allowInsecure = http.value.allowInsecureTls ? 1 : 0;
 
       if (existing.rows[0]) {
         await db.query(
@@ -313,13 +332,14 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
            SET http_method = $1, event_filter = $2, headers = $3, timeout_ms = $4, max_retries = $5,
                rate_limit_count = $6, rate_limit_window_sec = $7, max_in_flight = $8,
                initial_delay_ms = $9, drain_policy = $10, batch_size = $11, batch_window_ms = $12,
-               transform_script = $13, active = $14
-           WHERE id = $15`,
+               transform_script = $13, active = $14,
+               connect_timeout_ms = $15, allow_insecure_tls = $16
+           WHERE id = $17`,
           [
             httpMethod.value,
             eventFilter,
             customHeaders,
-            item.timeout_ms ?? defaults.default_timeout,
+            http.value.timeoutMs,
             item.max_retries ?? defaults.default_max_retries,
             rateLimit.count,
             rateLimit.windowSec,
@@ -330,6 +350,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
             batch.windowMs,
             transformScript,
             activeInt,
+            http.value.connectTimeoutMs,
+            allowInsecure,
             existing.rows[0].id,
           ],
         );
@@ -339,8 +361,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
           `INSERT INTO endpoints (
              id, workspace_id, url, http_method, source_id, event_filter, headers, timeout_ms, max_retries,
              rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy,
-             batch_size, batch_window_ms, transform_script, active
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+             batch_size, batch_window_ms, transform_script, active, connect_timeout_ms, allow_insecure_tls
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
           [
             `ep_${nanoid(12)}`,
             ws.id,
@@ -349,7 +371,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
             resolvedSourceId,
             eventFilter,
             customHeaders,
-            item.timeout_ms ?? defaults.default_timeout,
+            http.value.timeoutMs,
             item.max_retries ?? defaults.default_max_retries,
             rateLimit.count,
             rateLimit.windowSec,
@@ -360,6 +382,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
             batch.windowMs,
             transformScript,
             activeInt,
+            http.value.connectTimeoutMs,
+            allowInsecure,
           ],
         );
         created++;
@@ -482,12 +506,22 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     const eventFilter = body.event_filter ? JSON.stringify(body.event_filter) : null;
     const customHeaders = body.headers ? JSON.stringify(body.headers) : null;
     const defaults = await getDeliverySettings(db, fastify.hookrelayConfig?.delivery);
+    const http = parseEndpointHttpSettings(
+      {
+        timeout_ms: body.timeout_ms,
+        connect_timeout_ms: body.connect_timeout_ms,
+        allow_insecure_tls: body.allow_insecure_tls,
+      },
+      { defaultTimeoutMs: defaults.default_timeout },
+    );
+    if (!http.ok) return reply.status(400).send({ error: http.error });
 
     await db.query(
       `INSERT INTO endpoints (
          id, workspace_id, url, http_method, source_id, event_filter, headers, timeout_ms, max_retries,
-         rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy, batch_size, batch_window_ms, transform_script, active
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+         rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy, batch_size, batch_window_ms, transform_script, active,
+         connect_timeout_ms, allow_insecure_tls
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
       [
         id,
         ws.id,
@@ -496,7 +530,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         body.source_id || null,
         eventFilter,
         customHeaders,
-        body.timeout_ms ?? defaults.default_timeout,
+        http.value.timeoutMs,
         body.max_retries ?? defaults.default_max_retries,
         rateLimit.count,
         rateLimit.windowSec,
@@ -507,6 +541,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         batch.windowMs,
         transformScript,
         body.active !== undefined ? (body.active ? 1 : 0) : 1,
+        http.value.connectTimeoutMs,
+        http.value.allowInsecureTls ? 1 : 0,
       ],
     );
 
@@ -595,7 +631,15 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       'event_filter' in body ? (body.event_filter ? JSON.stringify(body.event_filter) : null) : existing.event_filter;
     const nextHeaders =
       'headers' in body ? (body.headers ? JSON.stringify(body.headers) : null) : existing.headers;
-    const nextTimeout = body.timeout_ms !== undefined ? body.timeout_ms : existing.timeout_ms;
+    const http = parseEndpointHttpSettings(
+      {
+        timeout_ms: 'timeout_ms' in body ? body.timeout_ms : existing.timeout_ms,
+        connect_timeout_ms: 'connect_timeout_ms' in body ? body.connect_timeout_ms : existing.connect_timeout_ms,
+        allow_insecure_tls: 'allow_insecure_tls' in body ? body.allow_insecure_tls : existing.allow_insecure_tls,
+      },
+      { defaultTimeoutMs: Number(existing.timeout_ms) || 30000 },
+    );
+    if (!http.ok) return reply.status(400).send({ error: http.error });
     const nextMaxRetries = body.max_retries !== undefined ? body.max_retries : existing.max_retries;
     const nextActive = body.active !== undefined ? (body.active ? 1 : 0) : existing.active;
 
@@ -612,13 +656,13 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
        SET url = $1, http_method = $2, source_id = $3, event_filter = $4, headers = $5,
            timeout_ms = $6, max_retries = $7, rate_limit_count = $8,
            rate_limit_window_sec = $9, max_in_flight = $10, initial_delay_ms = $11, drain_policy = $12, batch_size = $13, batch_window_ms = $14,
-           transform_script = $15, active = $16
-       WHERE id = $17`,
+           transform_script = $15, active = $16, connect_timeout_ms = $17, allow_insecure_tls = $18
+       WHERE id = $19`,
       [
         nextUrl, nextHttpMethod, nextSourceId, nextEventFilter, nextHeaders,
-        nextTimeout, nextMaxRetries, nextRateLimitCount,
+        http.value.timeoutMs, nextMaxRetries, nextRateLimitCount,
         nextRateLimitWindow, nextMaxInFlight, nextInitialDelayMs, nextDrainPolicy, nextBatchSize, nextBatchWindowMs,
-        nextTransformScript, nextActive, id,
+        nextTransformScript, nextActive, http.value.connectTimeoutMs, http.value.allowInsecureTls ? 1 : 0, id,
       ],
     );
 
@@ -717,7 +761,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     if (!ws) return;
     const { id } = request.params as { id: string };
     const res = await db.query(
-      `SELECT e.id, e.url, e.http_method, e.source_id, e.drain_policy, e.batch_size, e.batch_window_ms, e.headers, e.timeout_ms,
+      `SELECT e.id, e.url, e.http_method, e.source_id, e.drain_policy, e.batch_size, e.batch_window_ms, e.headers,
+              e.timeout_ms, e.connect_timeout_ms, e.allow_insecure_tls,
               s.name AS source_name, s.provider AS source_provider
        FROM endpoints e
        LEFT JOIN sources s ON s.id = e.source_id
@@ -731,7 +776,16 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
 
     const httpMethod = String(ep.http_method || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST';
     const rawCustomHeaders = ep.headers ? JSON.parse(ep.headers) : {};
-    const timeout = ep.timeout_ms || 30000;
+    const http = parseEndpointHttpSettings(
+      {
+        timeout_ms: ep.timeout_ms,
+        connect_timeout_ms: ep.connect_timeout_ms,
+        allow_insecure_tls: ep.allow_insecure_tls,
+      },
+      { defaultTimeoutMs: ep.timeout_ms || 30000 },
+    );
+    if (!http.ok) return reply.status(500).send({ error: http.error });
+    const insecureFlag = http.value.allowInsecureTls ? '-k ' : '';
 
     const testPayload = {
       event: 'hookrelay.test',
@@ -776,42 +830,39 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       delete requestHeaders['content-length'];
       targetUrl = appendQueryParamsToUrl(ep.url, flattenObjectToQueryParams(testPayload));
       curl = [
-        `curl -i -X GET ${escapeSingle(targetUrl)}`,
+        `curl -i ${insecureFlag}-X GET ${escapeSingle(targetUrl)}`,
         ...Object.entries(requestHeaders).map(([k, v]) => `  -H ${escapeSingle(`${k}: ${v}`)}`),
       ].join(' \\\n');
     } else {
       curl = [
-        `curl -i -X POST ${escapeSingle(ep.url)}`,
+        `curl -i ${insecureFlag}-X POST ${escapeSingle(ep.url)}`,
         ...Object.entries(requestHeaders).map(([k, v]) => `  -H ${escapeSingle(`${k}: ${v}`)}`),
         `  -d ${escapeSingle(bodyStr)}`,
       ].join(' \\\n');
     }
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeout);
-
     try {
-      const response = await fetch(targetUrl, {
+      const response = await deliverHttp({
+        url: targetUrl,
         method: httpMethod,
         headers: requestHeaders,
-        ...(httpMethod === 'GET' ? {} : { body: bodyStr }),
-        signal: controller.signal,
+        body: httpMethod === 'GET' ? undefined : bodyStr,
+        timeoutMs: http.value.timeoutMs,
+        connectTimeoutMs: http.value.connectTimeoutMs,
+        allowInsecureTls: http.value.allowInsecureTls,
       });
-      const responseText = await response.text();
       return {
-        success: response.ok,
-        status_code: response.status,
-        response: responseText.substring(0, 1000),
+        success: response.statusCode >= 200 && response.statusCode < 300,
+        status_code: response.statusCode,
+        response: response.body.substring(0, 1000),
         curl,
       };
     } catch (err: any) {
       return {
         success: false,
-        error: err.name === 'AbortError' ? `Timeout after ${timeout}ms` : err.message,
+        error: err.message || 'Network error',
         curl,
       };
-    } finally {
-      clearTimeout(timer);
     }
   });
 };

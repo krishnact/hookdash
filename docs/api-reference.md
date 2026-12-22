@@ -135,6 +135,9 @@ Supported payload field operators (`op`): `eq`, `neq`, `contains`, `exists`, `no
 | `rate_limit_count` | `number \| null` | `1–100000` (paired with `rate_limit_window_sec`) |
 | `rate_limit_window_sec` | `number \| null` | `1–86400` seconds |
 | `max_in_flight` | `number \| null` | `1–500` concurrent requests per receiver (`null` = global `default_max_in_flight`) |
+| `timeout_ms` | `number` | `1000–120000` total HTTP timeout. Aborts the request if it has not finished in this time. |
+| `connect_timeout_ms` | `number` | `100–120000` TCP/TLS handshake timeout. Must be less than or equal to `timeout_ms`. Omitted values default to `min(10000, timeout_ms)`. |
+| `allow_insecure_tls` | `boolean` | When `true`, this endpoint accepts self-signed certificates. Default `false` (verify TLS). |
 | `initial_delay_ms` | `number` | `0–86400000` ms after webhook receipt before the first delivery (`0` = immediate). Stored on the delivery as `first_eligible_at`. Later edits apply only to newly ingested events. Replay and bulk retry bypass it. |
 | `drain_policy` | `'fifo' \| 'lifo' \| 'random'` | Per-endpoint queue ordering when draining (`'fifo'` default, fair round-robin across endpoints) |
 | `batch_size` | `number \| null` | `2–500` events per POST (paired with `batch_window_ms`) |

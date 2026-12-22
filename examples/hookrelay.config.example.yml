@@ -10,6 +10,15 @@ server:
   port: 9090
   host: 0.0.0.0
 
+# logging:
+#   level: info
+#   format: json          # json | pretty (one line on stdout)
+#   file: /var/log/hookrelay/hookrelay.log
+#   rotate:
+#     size: 10m
+#     frequency: daily
+#     count: 7
+
 database:
   url: ${DATABASE_URL}
   pool_size: 20
@@ -74,3 +83,6 @@ sources:
           window_sec: 60
         headers:
           X-Example-Route: payments
+        # timeout_ms: 15000
+        # connect_timeout_ms: 5000
+        # allow_insecure_tls: false

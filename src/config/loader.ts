@@ -62,6 +62,55 @@ function findConfigFile(customPath?: string): string | null {
 }
 
 /**
+ * LOG_* environment variables override the YAML `logging` block.
+ * `LOG_FORMAT=one-line` is accepted as an alias of `pretty`.
+ */
+function applyLoggingEnv(rawConfig: Record<string, unknown>): void {
+  const logging = { ...((rawConfig.logging as Record<string, unknown> | undefined) ?? {}) };
+  const rotate = { ...((logging.rotate as Record<string, unknown> | undefined) ?? {}) };
+  let touched = false;
+
+  const level = process.env.LOG_LEVEL?.trim().toLowerCase();
+  if (level) {
+    logging.level = level;
+    touched = true;
+  }
+
+  const format = process.env.LOG_FORMAT?.trim().toLowerCase();
+  if (format) {
+    logging.format = format === 'one-line' || format === 'oneline' || format === 'pretty' ? 'pretty' : format;
+    touched = true;
+  }
+
+  const file = process.env.LOG_FILE?.trim();
+  if (file) {
+    logging.file = file;
+    touched = true;
+  }
+
+  const size = process.env.LOG_ROTATE_SIZE?.trim();
+  if (size) {
+    rotate.size = /^\d+(\.\d+)?$/.test(size) ? Number(size) : size;
+    touched = true;
+  }
+
+  const frequency = process.env.LOG_ROTATE_FREQUENCY?.trim().toLowerCase();
+  if (frequency) {
+    rotate.frequency = /^\d+$/.test(frequency) ? Number(frequency) : frequency;
+    touched = true;
+  }
+
+  const count = process.env.LOG_ROTATE_COUNT?.trim();
+  if (count) {
+    rotate.count = Number(count);
+    touched = true;
+  }
+
+  if (Object.keys(rotate).length > 0) logging.rotate = rotate;
+  if (touched || Object.keys(logging).length > 0) rawConfig.logging = logging;
+}
+
+/**
  * Load and validate the hookrelay configuration.
  * Priority: CLI args → config file → defaults
  */
@@ -100,6 +149,8 @@ export function loadConfig(options: {
   if (options.dbPath) {
     rawConfig.database = { ...(rawConfig.database as object || {}), url: options.dbPath };
   }
+
+  applyLoggingEnv(rawConfig);
 
   // Environment fallback for REDIS_URL when not set in YAML
   const redisObj = (rawConfig.redis as Record<string, unknown> | undefined) ?? {};

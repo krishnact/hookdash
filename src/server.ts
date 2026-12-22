@@ -22,20 +22,13 @@ import {
   runtimeLimitsEvents,
   type RuntimeLimitsConfig,
 } from './runtime-limits.js';
+import { buildFastifyLogger, DEFAULT_LOGGING } from './logging.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 export async function createServer(config: HookRelayConfig) {
   const app = Fastify({
-    logger: {
-      transport: {
-        target: 'pino-pretty',
-        options: {
-          translateTime: 'HH:MM:ss',
-          ignore: 'pid,hostname',
-        },
-      },
-    },
+    logger: buildFastifyLogger(config.logging ?? DEFAULT_LOGGING),
     bodyLimit: 10 * 1024 * 1024,
   });
 

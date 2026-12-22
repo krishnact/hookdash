@@ -53,6 +53,8 @@ export function EndpointList({ sources, onNavigateToSources, isAdmin = true }: E
   const [eventFilterStr, setEventFilterStr] = useState('');
   const [headersStr, setHeadersStr] = useState('');
   const [timeoutMs, setTimeoutMs] = useState(30000);
+  const [connectTimeoutMs, setConnectTimeoutMs] = useState(10000);
+  const [allowInsecureTls, setAllowInsecureTls] = useState(false);
   const [maxRetries, setMaxRetries] = useState(8);
   const [rateLimitCountStr, setRateLimitCountStr] = useState('');
   const [rateLimitWindowStr, setRateLimitWindowStr] = useState('');
@@ -129,6 +131,7 @@ export function EndpointList({ sources, onNavigateToSources, isAdmin = true }: E
           setDefaultMaxInFlight(retryState.settings.default_max_in_flight ?? 5);
           if (applyDefaultsToForm) {
             setTimeoutMs(retryState.settings.default_timeout);
+            setConnectTimeoutMs(Math.min(10000, retryState.settings.default_timeout));
             setMaxRetries(retryState.settings.default_max_retries);
           }
         }
@@ -156,6 +159,8 @@ export function EndpointList({ sources, onNavigateToSources, isAdmin = true }: E
     setEventFilterStr('');
     setHeadersStr('');
     setTimeoutMs(nextTimeout);
+    setConnectTimeoutMs(Math.min(10000, nextTimeout));
+    setAllowInsecureTls(false);
     setMaxRetries(nextMaxRetries);
     setRateLimitCountStr('');
     setRateLimitWindowStr('');
@@ -182,6 +187,8 @@ export function EndpointList({ sources, onNavigateToSources, isAdmin = true }: E
     setEventFilterStr(Array.isArray(ep.event_filter) ? ep.event_filter.join(', ') : '');
     setHeadersStr(ep.headers ? JSON.stringify(ep.headers, null, 2) : '');
     setTimeoutMs(ep.timeout_ms ?? defaultTimeout);
+    setConnectTimeoutMs(ep.connect_timeout_ms ?? Math.min(10000, ep.timeout_ms ?? defaultTimeout));
+    setAllowInsecureTls(ep.allow_insecure_tls === true || Number(ep.allow_insecure_tls) === 1);
     setMaxRetries(ep.max_retries ?? defaultMaxRetries);
     setRateLimitCountStr(ep.rate_limit_count ? String(ep.rate_limit_count) : '');
     setRateLimitWindowStr(ep.rate_limit_window_sec ? String(ep.rate_limit_window_sec) : '');
@@ -286,6 +293,19 @@ export function EndpointList({ sources, onNavigateToSources, isAdmin = true }: E
       initial_delay_ms = Math.round(sec * 1000);
     }
 
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 120000) {
+      setFeedback({ type: 'error', message: 'Total timeout must be between 1000 and 120000 ms.' });
+      return;
+    }
+    if (!Number.isInteger(connectTimeoutMs) || connectTimeoutMs < 100 || connectTimeoutMs > 120000) {
+      setFeedback({ type: 'error', message: 'Connect timeout must be between 100 and 120000 ms.' });
+      return;
+    }
+    if (connectTimeoutMs > timeoutMs) {
+      setFeedback({ type: 'error', message: 'Connect timeout must be less than or equal to the total timeout.' });
+      return;
+    }
+
     const payload = {
       url,
       http_method: httpMethod,
@@ -293,6 +313,8 @@ export function EndpointList({ sources, onNavigateToSources, isAdmin = true }: E
       event_filter,
       headers,
       timeout_ms: timeoutMs,
+      connect_timeout_ms: connectTimeoutMs,
+      allow_insecure_tls: allowInsecureTls,
       max_retries: maxRetries,
       rate_limit_count,
       rate_limit_window_sec,
@@ -574,7 +596,16 @@ export function EndpointList({ sources, onNavigateToSources, isAdmin = true }: E
                             >
                               {String(ep.http_method || 'POST').toUpperCase()}
                             </span>
-                            <span>{ep.timeout_ms}ms timeout · {ep.max_retries} retries</span>
+                            <span>{ep.timeout_ms}ms total · {ep.connect_timeout_ms ?? Math.min(10000, ep.timeout_ms)}ms connect · {ep.max_retries} retries</span>
+                            {(ep.allow_insecure_tls === true || Number(ep.allow_insecure_tls) === 1) && (
+                              <span
+                                className="badge badge-failed mono"
+                                style={{ fontSize: '10px', padding: '0px 6px' }}
+                                title="TLS certificate verification is disabled for this endpoint"
+                              >
+                                Insecure TLS
+                              </span>
+                            )}
                             <span
                               className="badge badge-neutral mono"
                               style={{ fontSize: '10px', padding: '0px 6px', textTransform: 'uppercase' }}
@@ -852,7 +883,7 @@ export function EndpointList({ sources, onNavigateToSources, isAdmin = true }: E
 
             <div className="form-grid-2">
               <div className="field">
-                <label className="field-label">Timeout (ms)</label>
+                <label className="field-label">Total timeout (ms)</label>
                 <input
                   type="number"
                   className="input mono"
@@ -861,7 +892,35 @@ export function EndpointList({ sources, onNavigateToSources, isAdmin = true }: E
                   min={1000}
                   max={120000}
                 />
+                <span className="field-hint">Aborts the HTTP request if it has not finished within this time.</span>
               </div>
+              <div className="field">
+                <label className="field-label">Connect timeout (ms)</label>
+                <input
+                  type="number"
+                  className="input mono"
+                  value={connectTimeoutMs}
+                  onChange={(e) => setConnectTimeoutMs(parseInt(e.target.value, 10) || Math.min(10000, timeoutMs))}
+                  min={100}
+                  max={timeoutMs}
+                />
+                <span className="field-hint">Time allowed to establish the TCP/TLS connection. Must be less than or equal to the total timeout.</span>
+              </div>
+            </div>
+
+            <div className="field">
+              <label className="field-label" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <input
+                  type="checkbox"
+                  checked={allowInsecureTls}
+                  onChange={(e) => setAllowInsecureTls(e.target.checked)}
+                />
+                Accept self-signed certificates
+              </label>
+              <span className="field-hint">Disables TLS verification for this endpoint only. Use this for a receiver with a private or self-signed certificate.</span>
+            </div>
+
+            <div className="form-grid-2">
               <div className="field">
                 <label className="field-label">Max Retries</label>
                 <input

@@ -9,6 +9,7 @@ import { SegmentedWal } from './ingestion/wal.js';
 import { SourceTokenCache } from './ingestion/token-cache.js';
 import { initRuntimeLimits, getLiveRuntimeLimits } from './runtime-limits.js';
 import { systemState } from './system-state.js';
+import { buildFastifyLogger, DEFAULT_LOGGING } from './logging.js';
 
 /**
  * Isolated webhook ingestion & segmented WAL service (`dist/ingest.js`).
@@ -56,14 +57,7 @@ export async function runStandaloneIngest(options: {
   }
 
   const app = Fastify({
-    logger: process.env.LOG_FORMAT === 'pretty'
-      ? {
-          transport: {
-            target: 'pino-pretty',
-            options: { translateTime: 'HH:MM:ss', ignore: 'pid,hostname' },
-          },
-        }
-      : { level: process.env.LOG_LEVEL || 'info' },
+    logger: buildFastifyLogger(config.logging ?? DEFAULT_LOGGING),
     bodyLimit: 16 * 1024 * 1024,
   });
 

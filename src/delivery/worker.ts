@@ -11,6 +11,7 @@ import { EndpointRateLimiter } from './rate-limiter.js';
 import { applyTransform } from './transform.js';
 import { buildDeliveryContext, renderHeadersTemplate } from './templates.js';
 import { appendQueryParamsToUrl, flattenObjectToQueryParams } from './query-params.js';
+import { defaultConnectTimeoutMs, deliverHttp } from './http-client.js';
 import { metrics } from '../metrics.js';
 import { firstEligibleDueSql } from './delay.js';
 
@@ -622,6 +623,7 @@ export class DeliveryWorker {
            RETURNING d.*, c.rn
          )
          SELECT c.*, e.url AS endpoint_url, e.http_method AS endpoint_http_method, e.headers AS endpoint_headers, e.timeout_ms AS endpoint_timeout,
+                e.connect_timeout_ms AS endpoint_connect_timeout, e.allow_insecure_tls AS endpoint_allow_insecure_tls,
                 e.max_retries AS endpoint_max_retries,
                 e.rate_limit_count AS endpoint_rate_limit_count,
                 e.rate_limit_window_sec AS endpoint_rate_limit_window_sec,
@@ -1028,8 +1030,8 @@ export class DeliveryWorker {
     if (eventsEnvelope.length === 0) return true;
 
     const timeout = first.endpoint_timeout || settings.default_timeout;
-    const controller = new AbortController();
-    const timerId = setTimeout(() => controller.abort(), timeout);
+    const connectTimeout = Number(first.endpoint_connect_timeout) || defaultConnectTimeoutMs(timeout);
+    const allowInsecureTls = Number(first.endpoint_allow_insecure_tls) === 1;
 
     let status: Delivery['status'] = 'failed';
     let statusCode: number | null = null;
@@ -1051,30 +1053,32 @@ export class DeliveryWorker {
         'x-hookrelay-batch-size': String(eventsEnvelope.length),
       };
       let targetUrl: string = first.endpoint_url;
-      let fetchInit: RequestInit;
+      let requestBody: string | undefined;
 
       if (httpMethod === 'GET') {
         delete outHeaders['content-type'];
         delete outHeaders['content-length'];
         const flatParams = flattenObjectToQueryParams(batchPayload);
         targetUrl = appendQueryParamsToUrl(first.endpoint_url, flatParams);
-        fetchInit = { method: 'GET', headers: outHeaders, signal: controller.signal };
       } else {
         outHeaders['content-type'] = outHeaders['content-type'] || 'application/json';
-        fetchInit = {
-          method: 'POST',
-          headers: outHeaders,
-          body: JSON.stringify(batchPayload),
-          signal: controller.signal,
-        };
+        requestBody = JSON.stringify(batchPayload);
       }
 
-      const response = await fetch(targetUrl, fetchInit);
+      const response = await deliverHttp({
+        url: targetUrl,
+        method: httpMethod,
+        headers: outHeaders,
+        body: requestBody,
+        timeoutMs: timeout,
+        connectTimeoutMs: Math.min(connectTimeout, timeout),
+        allowInsecureTls,
+      });
 
-      statusCode = response.status;
-      responseBody = await response.text();
+      statusCode = response.statusCode;
+      responseBody = response.body;
 
-      if (response.ok) {
+      if (statusCode !== null && statusCode >= 200 && statusCode < 300) {
         status = 'success';
         await this.circuitBreaker.recordSuccess(first.endpoint_id);
       } else {
@@ -1083,9 +1087,7 @@ export class DeliveryWorker {
       }
     } catch (err: any) {
       await this.circuitBreaker.recordFailure(first.endpoint_id);
-      errorMsg = err.name === 'AbortError' ? `Timeout after ${timeout}ms` : err.message || 'Network error';
-    } finally {
-      clearTimeout(timerId);
+      errorMsg = err?.message || 'Network error';
     }
 
     const durationMs = performance.now() - deliveryStart;
@@ -1233,8 +1235,8 @@ export class DeliveryWorker {
     delete headers['content-length'];
 
     const timeout = d.endpoint_timeout || settings.default_timeout;
-    const controller = new AbortController();
-    const timerId = setTimeout(() => controller.abort(), timeout);
+    const connectTimeout = Number(d.endpoint_connect_timeout) || defaultConnectTimeoutMs(timeout);
+    const allowInsecureTls = Number(d.endpoint_allow_insecure_tls) === 1;
 
     let outgoingBody: string = d.event_body;
     let outgoingHeaders: Record<string, string> = headers;
@@ -1264,7 +1266,6 @@ export class DeliveryWorker {
              WHERE id = $3 AND lock_token IS NOT DISTINCT FROM $4`,
             [skipMsg, completedAt, d.id, d.lock_token ?? null],
           );
-          clearTimeout(timerId);
           if ((res.rowCount ?? 0) === 0) {
             console.warn(`[hookrelay-worker:${this.workerId}] Ignored stale transform-drop update for delivery ${d.id}`);
             return;
@@ -1295,7 +1296,6 @@ export class DeliveryWorker {
            WHERE id = $4 AND lock_token IS NOT DISTINCT FROM $5`,
           [attempts, errorMsg, completedAt, d.id, d.lock_token ?? null],
         );
-        clearTimeout(timerId);
         if ((res.rowCount ?? 0) === 0) {
           console.warn(`[hookrelay-worker:${this.workerId}] Ignored stale transform-error update for delivery ${d.id}`);
           return;
@@ -1320,34 +1320,32 @@ export class DeliveryWorker {
     try {
       const httpMethod = String(d.endpoint_http_method || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST';
       let targetUrl: string = d.endpoint_url;
-      let fetchInit: RequestInit;
+      let requestHeaders = outgoingHeaders;
+      let requestBody: string | undefined = outgoingBody;
 
       if (httpMethod === 'GET') {
-        const getHeaders = { ...outgoingHeaders };
-        delete getHeaders['content-type'];
-        delete getHeaders['content-length'];
+        requestHeaders = { ...outgoingHeaders };
+        delete requestHeaders['content-type'];
+        delete requestHeaders['content-length'];
         const flatParams = flattenObjectToQueryParams(outgoingBody);
         targetUrl = appendQueryParamsToUrl(d.endpoint_url, flatParams);
-        fetchInit = {
-          method: 'GET',
-          headers: getHeaders,
-          signal: controller.signal,
-        };
-      } else {
-        fetchInit = {
-          method: 'POST',
-          headers: outgoingHeaders,
-          body: outgoingBody,
-          signal: controller.signal,
-        };
+        requestBody = undefined;
       }
 
-      const response = await fetch(targetUrl, fetchInit);
+      const response = await deliverHttp({
+        url: targetUrl,
+        method: httpMethod,
+        headers: requestHeaders,
+        body: requestBody,
+        timeoutMs: timeout,
+        connectTimeoutMs: Math.min(connectTimeout, timeout),
+        allowInsecureTls,
+      });
 
-      statusCode = response.status;
-      responseBody = await response.text();
+      statusCode = response.statusCode;
+      responseBody = response.body;
 
-      if (response.ok) {
+      if (statusCode !== null && statusCode >= 200 && statusCode < 300) {
         status = 'success';
         await this.circuitBreaker.recordSuccess(d.endpoint_id);
       } else {
@@ -1356,9 +1354,7 @@ export class DeliveryWorker {
       }
     } catch (err: any) {
       await this.circuitBreaker.recordFailure(d.endpoint_id);
-      errorMsg = err.name === 'AbortError' ? `Timeout after ${timeout}ms` : err.message || 'Network error';
-    } finally {
-      clearTimeout(timerId);
+      errorMsg = err?.message || 'Network error';
     }
 
     const attempts = d.attempts + 1;

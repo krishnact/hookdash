@@ -1,6 +1,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { DeliveryWorker, deliveryEvents } from '../src/delivery/worker.js';
 
+const { deliverHttpMock } = vi.hoisted(() => ({
+  deliverHttpMock: vi.fn(async () => ({ statusCode: 200, body: 'ok' })),
+}));
+
+vi.mock('../src/delivery/http-client.js', async () => {
+  const actual = await vi.importActual<typeof import('../src/delivery/http-client.js')>('../src/delivery/http-client.js');
+  return { ...actual, deliverHttp: deliverHttpMock };
+});
+
 const mockQuery = vi.fn();
 
 vi.mock('../src/db/connection.js', () => ({
@@ -44,8 +53,7 @@ describe('Per-claim delivery fencing tokens (#3)', () => {
 
   it('ignores stale worker completion when reclaimed (even with same workerId) and suppresses notifications', async () => {
     const workerA = new DeliveryWorker(baseConfig, undefined, 'worker-shared-id');
-    // Simulate circuit breaker closed + fetch returning 500 for stale worker A
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('fail', { status: 500 }));
+    deliverHttpMock.mockResolvedValue({ statusCode: 500, body: 'fail' });
 
     // In-memory simulated row state after Worker B already reclaimed with tok-B and succeeded
     const dbRow = { id: 'del_1', status: 'success', lock_token: null as string | null };
@@ -97,7 +105,7 @@ describe('Per-claim delivery fencing tokens (#3)', () => {
 
   it('fences partial stale batches so only rows with matching tokens are updated and notified', async () => {
     const worker = new DeliveryWorker(baseConfig, undefined, 'worker-batch');
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('ok', { status: 200 }));
+    deliverHttpMock.mockResolvedValue({ statusCode: 200, body: 'ok' });
 
     const rows = new Map<string, { status: string; lock_token: string | null }>([
       ['del_fresh', { status: 'pending', lock_token: 'tok-fresh' }],

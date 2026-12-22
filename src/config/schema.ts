@@ -18,7 +18,9 @@ const endpointConfigSchema = z.object({
   url: z.string().url(),
   events: z.array(z.string()).optional(),
   headers: z.record(z.string()).optional(),
-  timeout_ms: z.number().int().positive().optional(),
+  timeout_ms: z.number().int().min(1000).max(120000).optional(),
+  connect_timeout_ms: z.number().int().min(100).max(120000).optional(),
+  allow_insecure_tls: z.boolean().optional(),
   max_retries: z.number().int().min(0).max(50).optional(),
   rate_limit: rateLimitSchema.optional(),
   max_in_flight: z.number().int().min(1).max(500).optional(),
@@ -58,6 +60,22 @@ export const deliverySettingsSchema = deliverySettingsBaseSchema.refine(
   },
 );
 
+const logSizeSchema = z.union([
+  z.number().positive(),
+  z.string().regex(/^\d+(\.\d+)?(k|m|g)?$/i, 'size must be megabytes or a string like 10m, 512k, or 1g'),
+]);
+
+export const loggingSchema = z.object({
+  level: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
+  format: z.enum(['json', 'pretty']).default('pretty'),
+  file: z.string().min(1).optional(),
+  rotate: z.object({
+    size: logSizeSchema.default('10m'),
+    frequency: z.union([z.enum(['daily', 'hourly']), z.number().int().min(1000)]).default('daily'),
+    count: z.number().int().min(1).max(1000).default(7),
+  }).default({}),
+});
+
 export const retentionSettingsBaseSchema = z.object({
   enabled: z.boolean().default(true),
   retention_days: z.number().int().min(1).max(3650).default(30),
@@ -86,7 +104,22 @@ export const configSchema = z.object({
 
   retention: retentionSettingsBaseSchema.default({}),
 
+  logging: loggingSchema.default({}),
+
   sources: z.array(sourceConfigSchema).default([]),
+}).superRefine((cfg, ctx) => {
+  cfg.sources.forEach((source, sourceIndex) => {
+    source.endpoints.forEach((endpoint, endpointIndex) => {
+      const total = endpoint.timeout_ms ?? cfg.delivery.default_timeout;
+      if (endpoint.connect_timeout_ms != null && endpoint.connect_timeout_ms > total) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['sources', sourceIndex, 'endpoints', endpointIndex, 'connect_timeout_ms'],
+          message: `connect_timeout_ms must be less than or equal to timeout_ms (${total})`,
+        });
+      }
+    });
+  });
 });
 
 export type ValidatedConfig = z.infer<typeof configSchema>;

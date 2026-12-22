@@ -6,6 +6,7 @@ import { settingsEvents, getDeliverySettings } from '../delivery/settings.js';
 import { deliveryEvents } from '../delivery/worker.js';
 import { computeNextRun, validateCronExpression } from '../cron/scheduler.js';
 import { requireWorkspace } from '../workspaces.js';
+import { parseEndpointHttpSettings } from '../delivery/http-client.js';
 
 function toIso(val: Date | string | null | undefined): string | null {
   if (!val) return null;
@@ -36,6 +37,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
       ),
       db.query(
         `SELECT e.url, s.name AS source_name, e.event_filter, e.headers, e.timeout_ms,
+                e.connect_timeout_ms, e.allow_insecure_tls,
                 e.max_retries, e.rate_limit_count, e.rate_limit_window_sec,
                 e.max_in_flight, e.initial_delay_ms, e.drain_policy, e.batch_size, e.batch_window_ms,
                 e.transform_script, e.active
@@ -156,6 +158,8 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           event_filter: ep.event_filter ? JSON.parse(ep.event_filter) : null,
           headers: ep.headers ? JSON.parse(ep.headers) : null,
           timeout_ms: ep.timeout_ms,
+          connect_timeout_ms: Number(ep.connect_timeout_ms ?? 10000),
+          allow_insecure_tls: Number(ep.allow_insecure_tls) === 1,
           max_retries: ep.max_retries,
           rate_limit_count: ep.rate_limit_count ?? null,
           rate_limit_window_sec: ep.rate_limit_window_sec ?? null,
@@ -298,6 +302,19 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
         const existingId = endpointByKey.get(key);
         const policy =
           ep.drain_policy === 'lifo' || ep.drain_policy === 'random' ? ep.drain_policy : 'fifo';
+        const http = parseEndpointHttpSettings(
+          {
+            timeout_ms: ep.timeout_ms,
+            connect_timeout_ms: ep.connect_timeout_ms,
+            allow_insecure_tls: ep.allow_insecure_tls,
+          },
+          { defaultTimeoutMs: defaults.default_timeout, clamp: true },
+        );
+        if (!http.ok) {
+          summary.warnings.push(`Endpoint ${ep.url}: ${http.error}`);
+          continue;
+        }
+        const allowInsecure = http.value.allowInsecureTls ? 1 : 0;
 
         if (existingId) {
           await client.query(
@@ -305,12 +322,13 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
              SET event_filter = $1, headers = $2, timeout_ms = $3, max_retries = $4,
                  rate_limit_count = $5, rate_limit_window_sec = $6, max_in_flight = $7,
                  initial_delay_ms = $8, drain_policy = $9, batch_size = $10, batch_window_ms = $11,
-                 transform_script = $12, active = $13
-             WHERE id = $14`,
+                 transform_script = $12, active = $13,
+                 connect_timeout_ms = $14, allow_insecure_tls = $15
+             WHERE id = $16`,
             [
               ep.event_filter ? JSON.stringify(ep.event_filter) : null,
               ep.headers ? JSON.stringify(ep.headers) : null,
-              ep.timeout_ms ?? defaults.default_timeout,
+              http.value.timeoutMs,
               ep.max_retries ?? defaults.default_max_retries,
               ep.rate_limit_count ?? null,
               ep.rate_limit_window_sec ?? null,
@@ -321,6 +339,8 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
               ep.batch_window_ms ?? null,
               ep.transform_script ?? null,
               ep.active === false ? 0 : 1,
+              http.value.connectTimeoutMs,
+              allowInsecure,
               existingId,
             ],
           );
@@ -330,8 +350,8 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
             `INSERT INTO endpoints (
                id, workspace_id, url, source_id, event_filter, headers, timeout_ms, max_retries,
                rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy,
-               batch_size, batch_window_ms, transform_script, active
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+               batch_size, batch_window_ms, transform_script, active, connect_timeout_ms, allow_insecure_tls
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
             [
               newId,
               ws.id,
@@ -339,7 +359,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
               resolvedSourceId,
               ep.event_filter ? JSON.stringify(ep.event_filter) : null,
               ep.headers ? JSON.stringify(ep.headers) : null,
-              ep.timeout_ms ?? defaults.default_timeout,
+              http.value.timeoutMs,
               ep.max_retries ?? defaults.default_max_retries,
               ep.rate_limit_count ?? null,
               ep.rate_limit_window_sec ?? null,
@@ -350,6 +370,8 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
               ep.batch_window_ms ?? null,
               ep.transform_script ?? null,
               ep.active === false ? 0 : 1,
+              http.value.connectTimeoutMs,
+              allowInsecure,
             ],
           );
           endpointByKey.set(key, newId);

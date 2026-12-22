@@ -228,6 +228,15 @@ server:
   port: 9090
   host: 0.0.0.0
 
+# logging:
+#   level: info
+#   format: pretty
+#   file: ./logs/hookrelay.log
+#   rotate:
+#     size: 10m
+#     frequency: daily
+#     count: 7
+
 database:
   url: \${DATABASE_URL}
   pool_size: 20

@@ -2,6 +2,7 @@ import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from 'pg
 import { randomBytes } from 'node:crypto';
 import { SCHEMA_SQL, CURRENT_SCHEMA_VERSION } from './schema.js';
 import type { HookRelayConfig } from '../types/index.js';
+import { parseEndpointHttpSettings } from '../delivery/http-client.js';
 
 let pool: Pool | null = null;
 let lastConnectionUrl: string | null = null;
@@ -116,6 +117,8 @@ async function applySchema(pgPool: Pool): Promise<void> {
     ALTER TABLE sources ADD COLUMN IF NOT EXISTS allow_get SMALLINT NOT NULL DEFAULT 0;
     ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS http_method TEXT NOT NULL DEFAULT 'POST';
     ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS initial_delay_ms INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS connect_timeout_ms INTEGER NOT NULL DEFAULT 10000;
+    ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS allow_insecure_tls SMALLINT NOT NULL DEFAULT 0;
     ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS first_eligible_at TIMESTAMPTZ;
     CREATE INDEX IF NOT EXISTS idx_deliveries_first_eligible ON deliveries(first_eligible_at) WHERE first_eligible_at IS NOT NULL;
 
@@ -191,19 +194,31 @@ export async function seedFromConfig(config: HookRelayConfig): Promise<void> {
           [endpoint.url, sourceId],
         );
         if (existing.rowCount === 0) {
+          const http = parseEndpointHttpSettings(
+            {
+              timeout_ms: endpoint.timeout_ms,
+              connect_timeout_ms: endpoint.connect_timeout_ms,
+              allow_insecure_tls: endpoint.allow_insecure_tls,
+            },
+            { defaultTimeoutMs: config.delivery.default_timeout },
+          );
+          if (!http.ok) {
+            throw new Error(`Endpoint ${endpoint.url}: ${http.error}`);
+          }
           await client.query(
             `INSERT INTO endpoints (
                id, workspace_id, url, source_id, event_filter, headers, timeout_ms, max_retries,
                rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms,
-               drain_policy, batch_size, batch_window_ms, transform_script
-             ) VALUES ($1, 'ws_default', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+               drain_policy, batch_size, batch_window_ms, transform_script,
+               connect_timeout_ms, allow_insecure_tls
+             ) VALUES ($1, 'ws_default', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
             [
               generateId('ep_'),
               endpoint.url,
               sourceId,
               endpoint.events ? JSON.stringify(endpoint.events) : null,
               endpoint.headers ? JSON.stringify(endpoint.headers) : null,
-              endpoint.timeout_ms ?? config.delivery.default_timeout,
+              http.value.timeoutMs,
               endpoint.max_retries ?? config.delivery.default_max_retries,
               endpoint.rate_limit?.count ?? null,
               endpoint.rate_limit?.window_sec ?? null,
@@ -213,6 +228,8 @@ export async function seedFromConfig(config: HookRelayConfig): Promise<void> {
               endpoint.batch?.size ?? null,
               endpoint.batch?.window_ms ?? null,
               endpoint.transform ?? null,
+              http.value.connectTimeoutMs,
+              http.value.allowInsecureTls ? 1 : 0,
             ],
           );
         }

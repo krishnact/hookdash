@@ -105,7 +105,7 @@ export function Layout({
     <div className="app-shell">
       <aside className="sidebar">
         <div className="sidebar-brand">
-          <div className="brand-mark">∿</div>
+          <img className="brand-mark" src="/logo.svg" alt="" />
           <div>
             <div className="brand-title">hookrelay</div>
             <div className="brand-subtitle">Webhook Gateway</div>

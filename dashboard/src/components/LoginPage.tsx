@@ -91,7 +91,7 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
       <div className="card" style={{ width: '100%', maxWidth: '410px' }}>
         <div className="card-header" style={{ padding: '20px 22px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <span className="brand-mark" aria-hidden="true">∿</span>
+            <img className="brand-mark" src="/logo.svg" alt="" />
             <div>
               <h1 className="card-title" style={{ fontSize: '16px' }}>Sign in to hookrelay</h1>
               <p className="card-subtitle">Webhook gateway dashboard</p>

@@ -36,6 +36,8 @@ export interface Endpoint {
   event_filter: string | null;   // JSON array of glob patterns
   headers: string | null;         // JSON object of custom headers
   timeout_ms: number;
+  connect_timeout_ms?: number;
+  allow_insecure_tls?: number;
   max_retries: number;
   rate_limit_count: number | null;
   rate_limit_window_sec: number | null;
@@ -133,6 +135,8 @@ export interface EndpointConfig {
   events?: string[];
   headers?: Record<string, string>;
   timeout_ms?: number;
+  connect_timeout_ms?: number;
+  allow_insecure_tls?: boolean;
   max_retries?: number;
   rate_limit?: RateLimitConfig;
   max_in_flight?: number;
@@ -179,12 +183,26 @@ export interface DeliveryConfig {
   circuit_cooldown_ms: number;
 }
 
+export interface LoggingRotateConfig {
+  size: number | string;
+  frequency: 'daily' | 'hourly' | number;
+  count: number;
+}
+
+export interface LoggingConfig {
+  level: 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace';
+  format: 'json' | 'pretty';
+  file?: string;
+  rotate: LoggingRotateConfig;
+}
+
 export interface HookRelayConfig {
   server: ServerConfig;
   database: DatabaseConfig;
   delivery: DeliveryConfig;
   redis: RedisConfig;
   retention: RetentionConfig;
+  logging?: LoggingConfig;
   sources: SourceConfig[];
 }
 
