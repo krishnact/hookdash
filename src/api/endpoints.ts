@@ -7,6 +7,8 @@ import { appendQueryParamsToUrl, flattenObjectToQueryParams } from '../delivery/
 import { MAX_INITIAL_DELAY_MS } from '../delivery/delay.js';
 import { deliverHttp, parseEndpointHttpSettings } from '../delivery/http-client.js';
 import { parseArtifactName, parseArtifactNotes } from '../artifact-meta.js';
+import { attachEndpointToDefaultRouter } from '../default-router.js';
+import { invalidateRouteCache } from '../routing.js';
 
 function parseInitialDelayMs(
   raw: unknown,
@@ -143,9 +145,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     const ws = await requireWorkspace(request, reply, db);
     if (!ws) return;
     const res = await db.query(
-      `SELECT e.*, s.name AS source_name, s.provider AS source_provider
+      `SELECT e.*
        FROM endpoints e
-       LEFT JOIN sources s ON e.source_id = s.id
        WHERE e.workspace_id = $1
        ORDER BY e.created_at DESC`,
       [ws.id],
@@ -153,14 +154,13 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     return res.rows.map(serializeEndpoint);
   });
 
-  // GET /api/endpoints/export — download portable endpoints JSON (linked by source_name)
+  // GET /api/endpoints/export — download portable endpoints JSON
   fastify.get('/export', async (request, reply) => {
     const ws = await requireWorkspace(request, reply, db);
     if (!ws) return;
     const res = await db.query(
-      `SELECT e.*, s.name AS source_name
+      `SELECT e.*
        FROM endpoints e
-       LEFT JOIN sources s ON e.source_id = s.id
        WHERE e.workspace_id = $1
        ORDER BY e.url ASC`,
       [ws.id],
@@ -170,7 +170,6 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       name: ep.name ?? null,
       notes: ep.notes ?? null,
       http_method: ep.http_method === 'GET' ? 'GET' : 'POST',
-      source_name: ep.source_name ?? null,
       event_filter: ep.event_filter ? JSON.parse(ep.event_filter) : null,
       headers: ep.headers ? JSON.parse(ep.headers) : null,
       timeout_ms: ep.timeout_ms,
@@ -201,7 +200,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       });
   });
 
-  // POST /api/endpoints/import — idempotent upsert by (workspace_id, url, source_id)
+  // POST /api/endpoints/import — idempotent upsert by (workspace_id, url)
   fastify.post('/import', async (request, reply) => {
     const ws = await requireWorkspace(request, reply, db);
     if (!ws) return;
@@ -216,11 +215,6 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     const defaults = await getDeliverySettings(db, fastify.hookrelayConfig?.delivery);
-    const sourcesRes = await db.query<{ id: string; name: string }>(
-      'SELECT id, name FROM sources WHERE workspace_id = $1',
-      [ws.id],
-    );
-    const sourceByName = new Map(sourcesRes.rows.map((s) => [s.name, s.id]));
 
     let created = 0;
     let updated = 0;
@@ -280,27 +274,13 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         }
       }
 
-      let resolvedSourceId: string | null = null;
-      if (item.source_name) {
-        resolvedSourceId = sourceByName.get(String(item.source_name)) ?? null;
-        if (!resolvedSourceId) {
-          skipped++;
-          errors.push(`Item #${i + 1}: source "${item.source_name}" not found (import sources first).`);
-          continue;
-        }
-      } else if (item.source_id) {
-        resolvedSourceId = String(item.source_id);
-      }
-
       const existing = await db.query<{
         id: string;
         locked: number;
         unlocked_until: Date | string | null;
       }>(
-        resolvedSourceId
-          ? 'SELECT id, locked, unlocked_until FROM endpoints WHERE workspace_id = $1 AND url = $2 AND source_id = $3'
-          : 'SELECT id, locked, unlocked_until FROM endpoints WHERE workspace_id = $1 AND url = $2 AND source_id IS NULL',
-        resolvedSourceId ? [ws.id, item.url.trim(), resolvedSourceId] : [ws.id, item.url.trim()],
+        'SELECT id, locked, unlocked_until FROM endpoints WHERE workspace_id = $1 AND url = $2',
+        [ws.id, item.url.trim()],
       );
 
       if (existing.rows[0] && isArtifactLocked(existing.rows[0])) {
@@ -377,20 +357,20 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         );
         updated++;
       } else {
+        const endpointId = `ep_${nanoid(12)}`;
         await db.query(
           `INSERT INTO endpoints (
-             id, workspace_id, url, name, notes, http_method, source_id, event_filter, headers, timeout_ms, max_retries,
+             id, workspace_id, url, name, notes, http_method, event_filter, headers, timeout_ms, max_retries,
              rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy,
              batch_size, batch_window_ms, transform_script, active, connect_timeout_ms, allow_insecure_tls
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)`,
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
           [
-            `ep_${nanoid(12)}`,
+            endpointId,
             ws.id,
             item.url.trim(),
             endpointName.value,
             endpointNotes.value,
             httpMethod.value,
-            resolvedSourceId,
             eventFilter,
             customHeaders,
             http.value.timeoutMs,
@@ -408,6 +388,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
             allowInsecure,
           ],
         );
+        await attachEndpointToDefaultRouter(db, ws.id, endpointId);
         created++;
       }
     }
@@ -425,7 +406,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       event_type?: string | null;
       source_name?: string;
       source?: Partial<{ id: string | null; name: string; provider: string }>;
-      endpoint?: Partial<{ id: string; url: string; source_id: string | null; drain_policy: string; batch_size: number | null; batch_window_ms: number | null }>;
+      endpoint?: Partial<{ id: string; url: string; drain_policy: string; batch_size: number | null; batch_window_ms: number | null }>;
+      router?: Partial<{ id: string | null; name: string }>;
       workspace?: Partial<{ id: string; slug: string }>;
     };
 
@@ -447,6 +429,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     const ctx = buildDeliveryContext({
       source: { name: body.source_name ?? body.source?.name ?? 'sample', provider: body.source?.provider ?? 'generic', id: body.source?.id ?? null },
       endpoint: body.endpoint,
+      router: body.router ?? { id: null, name: 'default' },
       workspace: body.workspace,
       requestHeaders: incomingHeaders,
       rawBody,
@@ -487,16 +470,6 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     if (!body.url) {
       return reply.status(400).send({ error: 'url is required' });
     }
-    if (body.source_id) {
-      const srcCheck = await db.query(
-        'SELECT id FROM sources WHERE id = $1 AND workspace_id = $2',
-        [body.source_id, ws.id],
-      );
-      if ((srcCheck.rowCount ?? 0) === 0) {
-        return reply.status(400).send({ error: 'Selected source does not belong to this workspace.' });
-      }
-    }
-
     const rateLimit = parseRateLimit(body.rate_limit_count, body.rate_limit_window_sec);
     if (!rateLimit.ok) return reply.status(400).send({ error: rateLimit.error });
 
@@ -543,43 +516,46 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     const endpointNotes = parseArtifactNotes(body.notes);
     if (!endpointNotes.ok) return reply.status(400).send({ error: endpointNotes.error });
 
-    await db.query(
-      `INSERT INTO endpoints (
-         id, workspace_id, url, name, notes, http_method, source_id, event_filter, headers, timeout_ms, max_retries,
-         rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy, batch_size, batch_window_ms, transform_script, active,
-         connect_timeout_ms, allow_insecure_tls
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)`,
-      [
-        id,
-        ws.id,
-        body.url,
-        endpointName.value,
-        endpointNotes.value,
-        httpMethod.value,
-        body.source_id || null,
-        eventFilter,
-        customHeaders,
-        http.value.timeoutMs,
-        body.max_retries ?? defaults.default_max_retries,
-        rateLimit.count,
-        rateLimit.windowSec,
-        maxInFlight.value,
-        initialDelay.value,
-        drainPolicy.value,
-        batch.size,
-        batch.windowMs,
-        transformScript,
-        body.active !== undefined ? (body.active ? 1 : 0) : 1,
-        http.value.connectTimeoutMs,
-        http.value.allowInsecureTls ? 1 : 0,
-      ],
-    );
+    try {
+      await db.query(
+        `INSERT INTO endpoints (
+           id, workspace_id, url, name, notes, http_method, event_filter, headers, timeout_ms, max_retries,
+           rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy, batch_size, batch_window_ms, transform_script, active,
+           connect_timeout_ms, allow_insecure_tls
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
+        [
+          id,
+          ws.id,
+          body.url,
+          endpointName.value,
+          endpointNotes.value,
+          httpMethod.value,
+          eventFilter,
+          customHeaders,
+          http.value.timeoutMs,
+          body.max_retries ?? defaults.default_max_retries,
+          rateLimit.count,
+          rateLimit.windowSec,
+          maxInFlight.value,
+          initialDelay.value,
+          drainPolicy.value,
+          batch.size,
+          batch.windowMs,
+          transformScript,
+          body.active !== undefined ? (body.active ? 1 : 0) : 1,
+          http.value.connectTimeoutMs,
+          http.value.allowInsecureTls ? 1 : 0,
+        ],
+      );
+    } catch (err) {
+      if ((err as { code?: string }).code === '23505') {
+        return reply.status(409).send({ error: `An endpoint with URL "${body.url}" already exists.` });
+      }
+      throw err;
+    }
 
-    const created = await db.query(
-      `SELECT e.*, s.name AS source_name, s.provider AS source_provider
-       FROM endpoints e LEFT JOIN sources s ON e.source_id = s.id WHERE e.id = $1`,
-      [id],
-    );
+    await attachEndpointToDefaultRouter(db, ws.id, id);
+    const created = await db.query('SELECT * FROM endpoints WHERE id = $1', [id]);
     return serializeEndpoint(created.rows[0]);
   });
 
@@ -654,7 +630,6 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       if (!parsedMethod.ok) return reply.status(400).send({ error: parsedMethod.error });
       nextHttpMethod = parsedMethod.value;
     }
-    const nextSourceId = 'source_id' in body ? (body.source_id || null) : existing.source_id;
     const nextEventFilter =
       'event_filter' in body ? (body.event_filter ? JSON.stringify(body.event_filter) : null) : existing.event_filter;
     const nextHeaders =
@@ -694,26 +669,23 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
 
     await db.query(
       `UPDATE endpoints
-       SET url = $1, http_method = $2, source_id = $3, event_filter = $4, headers = $5,
-           timeout_ms = $6, max_retries = $7, rate_limit_count = $8,
-           rate_limit_window_sec = $9, max_in_flight = $10, initial_delay_ms = $11, drain_policy = $12, batch_size = $13, batch_window_ms = $14,
-           transform_script = $15, active = $16, connect_timeout_ms = $17, allow_insecure_tls = $18,
-           name = $19, notes = $20
-       WHERE id = $21`,
+       SET url = $1, http_method = $2, event_filter = $3, headers = $4,
+           timeout_ms = $5, max_retries = $6, rate_limit_count = $7,
+           rate_limit_window_sec = $8, max_in_flight = $9, initial_delay_ms = $10, drain_policy = $11, batch_size = $12, batch_window_ms = $13,
+           transform_script = $14, active = $15, connect_timeout_ms = $16, allow_insecure_tls = $17,
+           name = $18, notes = $19
+       WHERE id = $20`,
       [
-        nextUrl, nextHttpMethod, nextSourceId, nextEventFilter, nextHeaders,
+        nextUrl, nextHttpMethod, nextEventFilter, nextHeaders,
         http.value.timeoutMs, nextMaxRetries, nextRateLimitCount,
         nextRateLimitWindow, nextMaxInFlight, nextInitialDelayMs, nextDrainPolicy, nextBatchSize, nextBatchWindowMs,
         nextTransformScript, nextActive, http.value.connectTimeoutMs, http.value.allowInsecureTls ? 1 : 0,
         nextName, nextNotes, id,
       ],
     );
+    await invalidateRouteCache(ws.id);
 
-    const updated = await db.query(
-      `SELECT e.*, s.name AS source_name, s.provider AS source_provider
-       FROM endpoints e LEFT JOIN sources s ON e.source_id = s.id WHERE e.id = $1`,
-      [id],
-    );
+    const updated = await db.query('SELECT * FROM endpoints WHERE id = $1', [id]);
     return serializeEndpoint(updated.rows[0]);
   });
 
@@ -736,6 +708,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       });
     }
     await db.query('DELETE FROM endpoints WHERE id = $1', [id]);
+    await invalidateRouteCache(ws.id);
     return { success: true };
   });
 
@@ -756,8 +729,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(404).send({ error: 'Endpoint not found' });
     }
     const updated = await db.query(
-      `SELECT e.*, s.name AS source_name, s.provider AS source_provider
-       FROM endpoints e LEFT JOIN sources s ON e.source_id = s.id WHERE e.id = $1`,
+      `SELECT e.* FROM endpoints e WHERE e.id = $1`,
       [id],
     );
     return serializeEndpoint(updated.rows[0]);
@@ -791,8 +763,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(404).send({ error: 'Endpoint not found' });
     }
     const updated = await db.query(
-      `SELECT e.*, s.name AS source_name, s.provider AS source_provider
-       FROM endpoints e LEFT JOIN sources s ON e.source_id = s.id WHERE e.id = $1`,
+      `SELECT e.* FROM endpoints e WHERE e.id = $1`,
       [id],
     );
     return serializeEndpoint(updated.rows[0]);
@@ -804,11 +775,9 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     if (!ws) return;
     const { id } = request.params as { id: string };
     const res = await db.query(
-      `SELECT e.id, e.url, e.http_method, e.source_id, e.drain_policy, e.batch_size, e.batch_window_ms, e.headers,
-              e.timeout_ms, e.connect_timeout_ms, e.allow_insecure_tls,
-              s.name AS source_name, s.provider AS source_provider
+      `SELECT e.id, e.url, e.http_method, e.drain_policy, e.batch_size, e.batch_window_ms, e.headers,
+              e.timeout_ms, e.connect_timeout_ms, e.allow_insecure_tls
        FROM endpoints e
-       LEFT JOIN sources s ON s.id = e.source_id
        WHERE e.id = $1 AND e.workspace_id = $2`,
       [id, ws.id],
     );
@@ -842,11 +811,10 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       'x-hookrelay-test': 'true',
     };
     const testCtx = buildDeliveryContext({
-      source: { id: ep.source_id ?? null, name: ep.source_name ?? 'test', provider: ep.source_provider ?? 'generic' },
+      source: { id: null, name: 'test', provider: 'generic' },
       endpoint: {
         id: ep.id,
         url: ep.url,
-        source_id: ep.source_id ?? null,
         drain_policy: ep.drain_policy,
         batch_size: ep.batch_size ?? null,
         batch_window_ms: ep.batch_window_ms ?? null,

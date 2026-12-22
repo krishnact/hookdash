@@ -648,7 +648,7 @@ export function EventList({
                       return ep.url;
                     }
                   })(),
-              sublabel: ep.source_name ? `${ep.source_name} · ${ep.url}` : ep.url,
+              sublabel: ep.url,
             }))}
             selected={selectedEndpoints}
             onChange={(next) => {

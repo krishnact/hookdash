@@ -101,7 +101,7 @@ export const configSchema = z.object({
   delivery: deliverySettingsBaseSchema.default({}).pipe(deliverySettingsSchema),
 
   redis: z.object({
-    url: z.string().min(1).optional(),
+    url: z.string().min(1).default('redis://localhost:6379'),
     key_prefix: z.string().min(1).default('hookrelay:rl'),
   }).default({}),
 

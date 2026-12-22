@@ -467,9 +467,6 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
                         </div>
                       )}
                       <div style={{ display: 'flex', gap: '5px', marginTop: '4px', flexWrap: 'wrap' }}>
-                        {ep.source_name && (
-                          <span className="badge badge-neutral" style={{ fontSize: '10px', padding: '0 6px' }}>{ep.source_name}</span>
-                        )}
                         <span className="badge badge-neutral mono" style={{ fontSize: '10px', padding: '0 6px', textTransform: 'uppercase' }}>
                           {ep.drain_policy}
                         </span>

@@ -28,18 +28,22 @@ describe('one-click backup export/import (never delivered events)', () => {
   });
 
   it('exports only pending/retrying events when include_pending_events=true', async () => {
-    dbQuery
-      .mockResolvedValueOnce({ rows: [{ name: 'orders', provider: 'generic', signing_secret: 'sec', rate_limit_count: null, rate_limit_window_sec: null, active: 1 }] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({
-        rows: [{ id: 'ev_pending', source_name: 'orders', event_type: 'order.created', headers: '{}', body: '{}', content_type: 'application/json', signature_valid: 1, received_at: new Date().toISOString() }],
-      })
-      .mockResolvedValueOnce({
-        rows: [{ id: 'del_p1', event_id: 'ev_pending', endpoint_url: 'https://a.test/hook', endpoint_source_name: 'orders', status: 'pending', attempts: 0, next_retry_at: null, last_error: null, created_at: new Date().toISOString() }],
-      });
+    dbQuery.mockImplementation(async (sql: string) => {
+      if (typeof sql === 'string' && sql.includes("d.status IN ('pending', 'retrying')") && sql.includes('FROM events e')) {
+        return {
+          rows: [{ id: 'ev_pending', source_name: 'orders', event_type: 'order.created', headers: '{}', body: '{}', content_type: 'application/json', signature_valid: 1, received_at: new Date().toISOString() }],
+        };
+      }
+      if (typeof sql === 'string' && sql.includes('FROM deliveries d')) {
+        return {
+          rows: [{ id: 'del_p1', event_id: 'ev_pending', endpoint_url: 'https://a.test/hook', router_name: 'default', status: 'pending', attempts: 0, next_retry_at: null, last_error: null, created_at: new Date().toISOString() }],
+        };
+      }
+      if (typeof sql === 'string' && sql.includes('FROM sources WHERE workspace_id')) {
+        return { rows: [{ name: 'orders', provider: 'generic', signing_secret: 'sec', rate_limit_count: null, rate_limit_window_sec: null, active: 1 }] };
+      }
+      return { rows: [] };
+    });
 
     const res = await app.inject({
       method: 'GET',
@@ -52,17 +56,32 @@ describe('one-click backup export/import (never delivered events)', () => {
     expect(json.format).toBe('hookrelay-backup');
     expect(json.sources[0].signing_secret).toBeUndefined(); // secrets omitted by default
     expect(json.pending_events).toHaveLength(1);
-    const pendingSql = dbQuery.mock.calls[5][0];
+    const pendingSql = dbQuery.mock.calls.find((call) => String(call[0]).includes('FROM events e'))?.[0];
     expect(pendingSql).toContain("d.status IN ('pending', 'retrying')");
   });
 
   it('ignores delivered (success) delivery rows even if present in an imported backup file', async () => {
-    mockTxQuery
-      .mockResolvedValueOnce({ rows: [{ id: 'src_1', name: 'orders' }] })
-      .mockResolvedValueOnce({ rows: [{ id: 'ep_1', url: 'https://a.test/hook', source_id: 'src_1' }] })
-      .mockResolvedValueOnce({ rowCount: 1 }) // insert event
-      .mockResolvedValueOnce({ rowCount: 1 }) // insert pending delivery
-      .mockResolvedValueOnce({ rows: [] }); // pg_notify
+    mockTxQuery.mockImplementation(async (sql: string) => {
+      if (typeof sql === 'string' && sql.includes('SELECT id, name FROM sources')) {
+        return { rows: [{ id: 'src_1', name: 'orders' }] };
+      }
+      if (typeof sql === 'string' && sql.includes('SELECT id, url FROM endpoints')) {
+        return { rows: [{ id: 'ep_1', url: 'https://a.test/hook' }] };
+      }
+      if (typeof sql === 'string' && sql.includes('FROM routers WHERE workspace_id') && sql.includes('is_default')) {
+        return { rows: [{ id: 'rtr_default' }] };
+      }
+      if (typeof sql === 'string' && sql.includes('SELECT id, name FROM routers')) {
+        return { rows: [{ id: 'rtr_default', name: 'default' }] };
+      }
+      if (typeof sql === 'string' && sql.includes('INSERT INTO events')) {
+        return { rowCount: 1 };
+      }
+      if (typeof sql === 'string' && sql.includes('INSERT INTO deliveries')) {
+        return { rowCount: 1 };
+      }
+      return { rows: [], rowCount: 1 };
+    });
 
     const res = await app.inject({
       method: 'POST',
@@ -79,8 +98,8 @@ describe('one-click backup export/import (never delivered events)', () => {
               headers: {},
               body: '{}',
               deliveries: [
-                { id: 'del_done', endpoint_url: 'https://a.test/hook', endpoint_source_name: 'orders', status: 'success' },
-                { id: 'del_wait', endpoint_url: 'https://a.test/hook', endpoint_source_name: 'orders', status: 'pending' },
+                { id: 'del_done', endpoint_url: 'https://a.test/hook', status: 'success' },
+                { id: 'del_wait', endpoint_url: 'https://a.test/hook', status: 'pending' },
               ],
             },
             {
@@ -89,7 +108,7 @@ describe('one-click backup export/import (never delivered events)', () => {
               headers: {},
               body: '{}',
               deliveries: [
-                { id: 'del_ok', endpoint_url: 'https://a.test/hook', endpoint_source_name: 'orders', status: 'success' },
+                { id: 'del_ok', endpoint_url: 'https://a.test/hook', status: 'success' },
               ],
             },
           ],

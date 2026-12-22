@@ -177,6 +177,35 @@ export const api = {
   rotateAuthToken: (id: string) => request(`/api/auth-tokens/${id}/rotate`, { method: 'POST' }),
   deleteAuthToken: (id: string) => request(`/api/auth-tokens/${id}`, { method: 'DELETE' }),
 
+  // Routers
+  getRouters: () => request('/api/routers'),
+  getRouter: (id: string) => request(`/api/routers/${id}`),
+  createRouter: (data: {
+    name: string;
+    notes?: string | null;
+    event_filter?: string[] | null;
+    transform_script?: string | null;
+    source_ids?: string[];
+    endpoint_ids?: string[];
+    active?: boolean;
+  }) => request('/api/routers', { method: 'POST', body: JSON.stringify(data) }),
+  updateRouter: (
+    id: string,
+    data: {
+      name?: string;
+      notes?: string | null;
+      event_filter?: string[] | null;
+      transform_script?: string | null;
+      source_ids?: string[];
+      endpoint_ids?: string[];
+      active?: boolean;
+    },
+  ) => request(`/api/routers/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteRouter: (id: string) => request(`/api/routers/${id}`, { method: 'DELETE' }),
+  lockRouter: (id: string) => request(`/api/routers/${id}/lock`, { method: 'POST' }),
+  unlockRouter: (id: string, data: { duration_hours?: number; permanent?: boolean } = { duration_hours: 4 }) =>
+    request(`/api/routers/${id}/unlock`, { method: 'POST', body: JSON.stringify(data) }),
+
   // Endpoints
   getEndpoints: () => request('/api/endpoints'),
   createEndpoint: (data: any) => request('/api/endpoints', { method: 'POST', body: JSON.stringify(data) }),

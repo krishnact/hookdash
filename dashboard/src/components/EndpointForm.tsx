@@ -6,12 +6,10 @@ import { ArrowLeftIcon, XIcon } from './Icons.tsx';
 
 interface EndpointFormProps {
   endpointId: string | null;
-  sources: any[];
   onBack: () => void;
-  onNavigateToSources?: () => void;
 }
 
-export function EndpointForm({ endpointId, sources, onBack, onNavigateToSources }: EndpointFormProps) {
+export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
   const isEdit = Boolean(endpointId);
   const [loading, setLoading] = useState(isEdit);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -24,7 +22,6 @@ export function EndpointForm({ endpointId, sources, onBack, onNavigateToSources 
   const [name, setName] = useState('');
   const [notes, setNotes] = useState('');
   const [httpMethod, setHttpMethod] = useState<'POST' | 'GET'>('POST');
-  const [sourceId, setSourceId] = useState('');
   const [eventFilterStr, setEventFilterStr] = useState('');
   const [headersStr, setHeadersStr] = useState('');
   const [timeoutMs, setTimeoutMs] = useState(30000);
@@ -88,7 +85,6 @@ export function EndpointForm({ endpointId, sources, onBack, onNavigateToSources 
         setName(ep.name || '');
         setNotes(ep.notes || '');
         setHttpMethod(ep.http_method === 'GET' ? 'GET' : 'POST');
-        setSourceId(ep.source_id || '');
         setEventFilterStr(Array.isArray(ep.event_filter) ? ep.event_filter.join(', ') : '');
         setHeadersStr(ep.headers ? JSON.stringify(ep.headers, null, 2) : '');
         setTimeoutMs(ep.timeout_ms);
@@ -221,7 +217,6 @@ export function EndpointForm({ endpointId, sources, onBack, onNavigateToSources 
       name: name.trim() || null,
       notes: notes.trim() || null,
       http_method: httpMethod,
-      source_id: sourceId || null,
       event_filter,
       headers,
       timeout_ms: timeoutMs,
@@ -360,37 +355,9 @@ export function EndpointForm({ endpointId, sources, onBack, onNavigateToSources 
                 </span>
               )}
             </div>
-            <div className="field">
-              <label className="field-label">Bound Source</label>
-              <select className="input" value={sourceId} onChange={(e) => setSourceId(e.target.value)} disabled={locked}>
-                <option value="">Universal (any source)</option>
-                {sources.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} ({s.provider})
-                  </option>
-                ))}
-              </select>
-              {sources.length === 0 && onNavigateToSources && (
-                <span className="field-hint">
-                  No sources yet.{' '}
-                  <button
-                    type="button"
-                    onClick={onNavigateToSources}
-                    style={{
-                      background: 'none',
-                      border: 'none',
-                      padding: 0,
-                      color: '#60a5fa',
-                      cursor: 'pointer',
-                      fontSize: '11px',
-                      textDecoration: 'underline',
-                    }}
-                  >
-                    Create one in Sources
-                  </button>
-                </span>
-              )}
-            </div>
+            <span className="field-hint">
+              Routing is configured on Routers. New endpoints join the default router automatically.
+            </span>
             <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: 'var(--text-secondary)', cursor: locked ? 'default' : 'pointer' }}>
               <input
                 type="checkbox"
@@ -636,7 +603,6 @@ export function EndpointForm({ endpointId, sources, onBack, onNavigateToSources 
       <TransformEditor
         value={transformScript}
         onChange={setTransformScript}
-        sourceName={sources.find((s) => s.id === sourceId)?.name}
       />
 
       <div style={{ display: 'flex', gap: '8px' }}>

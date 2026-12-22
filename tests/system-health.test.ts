@@ -23,9 +23,9 @@ describe('systemState & health/drain endpoints', () => {
     } as any);
     app.decorate('rateLimiter', {
       getStatus: () => ({
-        backend: 'memory',
-        redis_configured: false,
-        redis_connected: false,
+        backend: 'redis',
+        redis_configured: true,
+        redis_connected: true,
         key_prefix: 'hookrelay:rl',
       }),
     } as any);

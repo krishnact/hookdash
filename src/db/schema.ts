@@ -44,7 +44,6 @@ CREATE TABLE IF NOT EXISTS endpoints (
   name TEXT,
   notes TEXT,
   http_method TEXT NOT NULL DEFAULT 'POST',
-  source_id TEXT REFERENCES sources(id) ON DELETE SET NULL,
   event_filter TEXT,
   headers TEXT,
   timeout_ms INTEGER NOT NULL DEFAULT 30000,
@@ -70,8 +69,47 @@ CREATE TABLE IF NOT EXISTS endpoints (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_endpoints_source ON endpoints(source_id);
 CREATE INDEX IF NOT EXISTS idx_endpoints_workspace ON endpoints(workspace_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_endpoints_workspace_url ON endpoints(workspace_id, url);
+
+-- Routers map many sources to many endpoints and may transform payloads
+CREATE TABLE IF NOT EXISTS routers (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL DEFAULT 'ws_default' REFERENCES workspaces(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  notes TEXT,
+  event_filter TEXT,
+  transform_script TEXT,
+  is_default SMALLINT NOT NULL DEFAULT 0,
+  active SMALLINT NOT NULL DEFAULT 1,
+  locked SMALLINT NOT NULL DEFAULT 0,
+  unlocked_until TIMESTAMPTZ,
+  locked_by TEXT,
+  locked_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (workspace_id, name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_routers_workspace ON routers(workspace_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_routers_workspace_default ON routers(workspace_id) WHERE is_default = 1;
+
+CREATE TABLE IF NOT EXISTS router_sources (
+  router_id TEXT NOT NULL REFERENCES routers(id) ON DELETE CASCADE,
+  source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (router_id, source_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_router_sources_source ON router_sources(source_id);
+
+CREATE TABLE IF NOT EXISTS router_endpoints (
+  router_id TEXT NOT NULL REFERENCES routers(id) ON DELETE CASCADE,
+  endpoint_id TEXT NOT NULL REFERENCES endpoints(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (router_id, endpoint_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_router_endpoints_endpoint ON router_endpoints(endpoint_id);
 
 -- Incoming webhook events
 CREATE TABLE IF NOT EXISTS events (
@@ -95,6 +133,7 @@ CREATE INDEX IF NOT EXISTS idx_events_type ON events(event_type);
 CREATE TABLE IF NOT EXISTS deliveries (
   id TEXT PRIMARY KEY,
   event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  router_id TEXT NOT NULL REFERENCES routers(id) ON DELETE CASCADE,
   endpoint_id TEXT NOT NULL REFERENCES endpoints(id) ON DELETE CASCADE,
   status TEXT NOT NULL DEFAULT 'pending',
   attempts INTEGER NOT NULL DEFAULT 0,
@@ -115,6 +154,7 @@ CREATE INDEX IF NOT EXISTS idx_deliveries_next_retry ON deliveries(next_retry_at
 CREATE INDEX IF NOT EXISTS idx_deliveries_due ON deliveries(status, next_retry_at, created_at);
 CREATE INDEX IF NOT EXISTS idx_deliveries_event ON deliveries(event_id);
 CREATE INDEX IF NOT EXISTS idx_deliveries_endpoint ON deliveries(endpoint_id);
+CREATE INDEX IF NOT EXISTS idx_deliveries_router ON deliveries(router_id);
 CREATE INDEX IF NOT EXISTS idx_deliveries_locked ON deliveries(locked_at) WHERE locked_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_deliveries_first_eligible ON deliveries(first_eligible_at) WHERE first_eligible_at IS NOT NULL;
 

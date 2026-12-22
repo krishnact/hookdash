@@ -8,6 +8,7 @@ import {
   serializeWorkspace,
   WORKSPACE_SLUG_REGEX,
 } from '../workspaces.js';
+import { ensureDefaultRouter } from '../default-router.js';
 
 const createWorkspaceSchema = z.object({
   slug: z
@@ -100,6 +101,7 @@ export const workspaceRoutes: FastifyPluginAsync = async (fastify) => {
          VALUES ($1, $2, $3, $4, 0)`,
         [id, slug, name, description ?? null],
       );
+      await ensureDefaultRouter(db, id);
       invalidateWorkspaceCache();
       const res = await db.query<WorkspaceCountRow>(`${WORKSPACE_SELECT_SQL} WHERE w.id = $1`, [id]);
       return reply.status(201).send(serializeWithCounts(res.rows[0]));

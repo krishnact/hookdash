@@ -501,8 +501,8 @@ export function Diagnostics({
               {worker.running ? 'Running' : 'Stopped'}
             </span>
             {rl && (
-              <span className={`badge ${rl.backend === 'redis' ? 'badge-success' : rl.redis_configured ? 'badge-pending' : 'badge-neutral'}`}>
-                RL: {rl.backend === 'redis' ? 'Redis' : rl.redis_configured ? 'Redis offline (Memory)' : 'Memory'}
+              <span className={`badge ${rl.redis_connected ? 'badge-success' : 'badge-pending'}`}>
+                RL: {rl.redis_connected ? 'Redis' : 'Redis offline'}
               </span>
             )}
           </div>

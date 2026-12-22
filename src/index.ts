@@ -3,6 +3,7 @@ import { loadConfig } from './config/loader.js';
 import { createServer } from './server.js';
 import { DeliveryWorker } from './delivery/worker.js';
 import { closeDatabase } from './db/connection.js';
+import { closeRedis } from './redis.js';
 import { runStandaloneWorker } from './worker-main.js';
 import { runStandaloneIngest } from './ingest-main.js';
 import { systemState } from './system-state.js';
@@ -136,6 +137,7 @@ program
 
         // 7. Close Fastify hooks (SSE listener, rate limiter) and PostgreSQL pool
         await app.close();
+        await closeRedis();
         await closeDatabase();
         console.log('[hookrelay] Goodbye! 👋');
         process.exit(0);

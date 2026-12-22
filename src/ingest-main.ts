@@ -2,6 +2,7 @@ import Fastify from 'fastify';
 import fastifyRawBody from 'fastify-raw-body';
 import { loadConfig } from './config/loader.js';
 import { initDatabase, closeDatabase } from './db/connection.js';
+import { initRedis, closeRedis } from './redis.js';
 import { EndpointRateLimiter } from './delivery/rate-limiter.js';
 import { normalizeHeaders } from './ingestion/parser.js';
 import { buildPayloadFromQuery } from './delivery/query-params.js';
@@ -41,6 +42,7 @@ export async function runStandaloneIngest(options: {
   const enableDrainer = process.env.WAL_ENABLE_DRAINER !== 'false';
 
   const db = await initDatabase(config);
+  await initRedis(config.redis);
   await initRuntimeLimits(db).catch(() => {});
 
   const rateLimiter = new EndpointRateLimiter(config.redis);
@@ -79,7 +81,7 @@ export async function runStandaloneIngest(options: {
   app.get('/readyz', async (_req, reply) => {
     const authPolicy = tokenCache.getHealth();
     const walStatus = wal.getStatus();
-    const ready = systemState.isReady() && !walStatus.recovery_halted && !authPolicy.stale;
+    const ready = systemState.isReady() && !walStatus.recovery_halted && !authPolicy.stale && rateLimiter.getStatus().redis_connected;
     return reply.header('Cache-Control', 'no-store').status(ready ? 200 : 503).send({
       status: systemState.getState().mode,
       ready,
@@ -243,6 +245,7 @@ export async function runStandaloneIngest(options: {
 
     wal.close();
     await rateLimiter.close();
+    await closeRedis();
     await closeDatabase();
     console.log('[hookrelay-ingest] Shutdown complete.');
     process.exit(0);

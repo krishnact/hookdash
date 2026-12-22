@@ -187,9 +187,8 @@ export function SourceList({ onSourcesChange, onCreate, onEdit, isAdmin = true }
         rate_limit_window_sec: 60,
         active: true,
       });
-      await api.createEndpoint({
+      const ordersEndpoint = await api.createEndpoint({
         url: 'http://localhost:3001/webhooks/orders',
-        source_id: orders.id,
         event_filter: ['order.*'],
         headers: { 'X-Example-Route': 'orders' },
         transform_script:
@@ -202,15 +201,37 @@ export function SourceList({ onSourcesChange, onCreate, onEdit, isAdmin = true }
         provider: 'stripe',
         active: true,
       });
-      await api.createEndpoint({
+      const paymentsEndpoint = await api.createEndpoint({
         url: 'http://localhost:3001/webhooks/payments',
-        source_id: payments.id,
         event_filter: ['payment_intent.*', 'charge.*'],
         rate_limit_count: 10,
         rate_limit_window_sec: 60,
         headers: { 'X-Example-Route': 'payments' },
         active: true,
       });
+
+      const routers = await api.getRouters();
+      const defaultRouter = (Array.isArray(routers) ? routers : []).find((router: any) => router.is_default);
+      await api.createRouter({
+        name: 'example-orders',
+        source_ids: [orders.id],
+        endpoint_ids: [ordersEndpoint.id],
+        event_filter: ['order.*'],
+        active: true,
+      });
+      await api.createRouter({
+        name: 'example-payments',
+        source_ids: [payments.id],
+        endpoint_ids: [paymentsEndpoint.id],
+        event_filter: ['payment_intent.*', 'charge.*'],
+        active: true,
+      });
+      if (defaultRouter) {
+        await api.updateRouter(defaultRouter.id, {
+          source_ids: (defaultRouter.source_ids ?? []).filter((id: string) => id !== orders.id && id !== payments.id),
+          endpoint_ids: (defaultRouter.endpoint_ids ?? []).filter((id: string) => id !== ordersEndpoint.id && id !== paymentsEndpoint.id),
+        });
+      }
 
       await fetchSources();
       onSourcesChange();
@@ -229,7 +250,7 @@ export function SourceList({ onSourcesChange, onCreate, onEdit, isAdmin = true }
   const handleDelete = async (source: SourceItem) => {
     const endpointNote =
       source.endpoint_count > 0
-        ? `\n${source.endpoint_count} linked endpoint(s) will become universal.`
+        ? `\n${source.endpoint_count} endpoint(s) currently receive events from this source through routers.`
         : '';
     if (!window.confirm(`Delete source "${source.name}"?${endpointNote}`)) return;
 

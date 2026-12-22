@@ -181,8 +181,18 @@ describe('events bulk cancel/retry API & filter builder', () => {
 
   it('replays immediately and does not re-apply the endpoint initial delay', async () => {
     dbQuery
-      .mockResolvedValueOnce({ rows: [{ id: 'evt_1', source_id: 'src_1' }] })
-      .mockResolvedValueOnce({ rows: [{ id: 'ep_delayed' }] });
+      .mockResolvedValueOnce({ rows: [{ id: 'evt_1', source_id: 'src_1', event_type: 'order.created' }] })
+      .mockResolvedValueOnce({
+        rows: [{
+          router_id: 'rtr_1',
+          router_name: 'default',
+          router_event_filter: null,
+          router_transform_script: null,
+          endpoint_id: 'ep_delayed',
+          endpoint_event_filter: null,
+          initial_delay_ms: 5000,
+        }],
+      });
     mockClientQuery.mockResolvedValue({ rows: [], rowCount: 1 });
 
     const res = await app.inject({
@@ -194,8 +204,8 @@ describe('events bulk cancel/retry API & filter builder', () => {
     expect(res.json().delivery_ids).toHaveLength(1);
     const insertSql = String(mockClientQuery.mock.calls[0][0]);
     expect(insertSql).toContain('first_eligible_at');
-    expect(insertSql).toContain('NULL');
     expect(insertSql).not.toContain('initial_delay_ms');
-    expect(mockClientQuery.mock.calls[0][1]).toHaveLength(3);
+    expect(mockClientQuery.mock.calls[0][1]).toHaveLength(5);
+    expect(mockClientQuery.mock.calls[0][1][4]).toBeNull();
   });
 });

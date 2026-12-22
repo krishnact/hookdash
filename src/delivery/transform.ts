@@ -110,6 +110,7 @@ function renderTemplate(tpl) {
   const root = {
     source: source,
     endpoint: endpoint,
+    router: router,
     workspace: workspace,
     request: request,
     event: event,
@@ -201,12 +202,14 @@ export function applyTransform(script: string, input: TransformInput): Transform
       incomingCtx.endpoint ?? {
         id: '',
         url: '',
-        source_id: null,
         drain_policy: 'fifo',
         batch_size: null,
         batch_window_ms: null,
       },
     ),
+  );
+  const safeRouter = JSON.parse(
+    JSON.stringify(incomingCtx.router ?? { id: null, name: '' }),
   );
   const safeWorkspace = JSON.parse(
     JSON.stringify(incomingCtx.workspace ?? { id: 'ws_default', slug: 'default' }),
@@ -251,6 +254,7 @@ export function applyTransform(script: string, input: TransformInput): Transform
   sandbox.source_name = input.sourceName;
   sandbox.source = safeSource;
   sandbox.endpoint = safeEndpoint;
+  sandbox.router = safeRouter;
   sandbox.workspace = safeWorkspace;
   sandbox.request = safeRequest;
   sandbox.event = safeEvent;
@@ -258,6 +262,7 @@ export function applyTransform(script: string, input: TransformInput): Transform
   sandbox.context = {
     source: safeSource,
     endpoint: safeEndpoint,
+    router: safeRouter,
     workspace: safeWorkspace,
     request: safeRequest,
     event: safeEvent,

@@ -141,7 +141,10 @@ export const statsRoutes: FastifyPluginAsync = async (fastify) => {
            s.id, s.name, s.provider, s.active,
            CASE WHEN s.signing_secret IS NOT NULL AND s.signing_secret != '' THEN 1 ELSE 0 END AS has_signing_secret,
            s.rate_limit_count, s.rate_limit_window_sec,
-           (SELECT COUNT(ep.id)::int FROM endpoints ep WHERE ep.source_id = s.id) AS endpoint_count,
+           (SELECT COUNT(DISTINCT re.endpoint_id)::int
+              FROM router_sources rs
+              JOIN router_endpoints re ON re.router_id = rs.router_id
+             WHERE rs.source_id = s.id) AS endpoint_count,
            (SELECT COUNT(sat.token_id)::int FROM source_auth_tokens sat WHERE sat.source_id = s.id) AS auth_token_count,
            COUNT(e.id)::int AS total_events,
            COUNT(CASE WHEN e.received_at >= $1::timestamptz THEN 1 END)::int AS events_today,
@@ -181,7 +184,7 @@ export const statsRoutes: FastifyPluginAsync = async (fastify) => {
       ),
       db.query(
         `SELECT
-           ep.id, ep.url, ep.name, ep.notes, ep.source_id, s.name AS source_name, ep.active,
+           ep.id, ep.url, ep.name, ep.notes, ep.active,
            ep.circuit_state, ep.drain_policy, ep.max_in_flight,
            ep.rate_limit_count, ep.rate_limit_window_sec,
            ep.batch_size, ep.batch_window_ms,
@@ -195,10 +198,9 @@ export const statsRoutes: FastifyPluginAsync = async (fastify) => {
            MAX(COALESCE(d.completed_at, d.created_at)) AS last_delivery_at,
            (SELECT d2.last_error FROM deliveries d2 WHERE d2.endpoint_id = ep.id AND d2.last_error IS NOT NULL ORDER BY COALESCE(d2.completed_at, d2.created_at) DESC LIMIT 1) AS last_error
          FROM endpoints ep
-         LEFT JOIN sources s ON ep.source_id = s.id
          LEFT JOIN deliveries d ON d.endpoint_id = ep.id
          WHERE ep.workspace_id = $2
-         GROUP BY ep.id, s.name
+         GROUP BY ep.id
          ORDER BY COUNT(d.id) DESC, ep.url ASC`,
         [last24h, ws.id],
       ),
@@ -295,8 +297,8 @@ export const statsRoutes: FastifyPluginAsync = async (fastify) => {
           url: ep.url,
           name: ep.name ?? null,
           notes: ep.notes ?? null,
-          source_id: ep.source_id ?? null,
-          source_name: ep.source_name ?? null,
+          source_id: null,
+          source_name: null,
           active: Number(ep.active) === 1,
           circuit_state: ep.circuit_state,
           drain_policy: ep.drain_policy,
@@ -395,7 +397,11 @@ export const statsRoutes: FastifyPluginAsync = async (fastify) => {
                 COUNT(CASE WHEN d.status IN ('failed', 'dead') THEN 1 END)::int AS error_count
          FROM endpoints ep
          LEFT JOIN deliveries d ON d.endpoint_id = ep.id
-         WHERE ep.source_id = $1
+         WHERE EXISTS (
+           SELECT 1 FROM router_sources rs
+           JOIN router_endpoints re ON re.router_id = rs.router_id
+           WHERE rs.source_id = $1 AND re.endpoint_id = ep.id
+         )
          GROUP BY ep.id
          ORDER BY COUNT(d.id) DESC`,
         [id],
@@ -459,9 +465,8 @@ export const statsRoutes: FastifyPluginAsync = async (fastify) => {
     const last24h = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
 
     const epRes = await db.query(
-      `SELECT ep.*, s.name AS source_name
+      `SELECT ep.*
        FROM endpoints ep
-       LEFT JOIN sources s ON ep.source_id = s.id
        WHERE ep.id = $1`,
       [id],
     );
@@ -536,8 +541,8 @@ export const statsRoutes: FastifyPluginAsync = async (fastify) => {
         url: ep.url,
         name: ep.name ?? null,
         notes: ep.notes ?? null,
-        source_id: ep.source_id ?? null,
-        source_name: ep.source_name ?? null,
+        source_id: null,
+        source_name: null,
         active: Number(ep.active) === 1,
         circuit_state: ep.circuit_state,
         drain_policy: ep.drain_policy,

@@ -9,6 +9,7 @@ import {
   PlayIcon,
   PlugIcon,
   RefreshIcon,
+  RouterIcon,
   SendIcon,
   SettingsIcon,
 } from './Icons.tsx';
@@ -65,6 +66,7 @@ const NAV_GROUPS = [
     items: [
       { id: 'sources', label: 'Sources', icon: PlugIcon },
       { id: 'tokens', label: 'Auth Tokens', icon: KeyIcon },
+      { id: 'routers', label: 'Routers', icon: RouterIcon },
       { id: 'endpoints', label: 'Endpoints', icon: SendIcon },
       { id: 'playground', label: 'Playground', icon: PlayIcon },
       { id: 'cron', label: 'Cron Jobs', icon: ClockIcon },

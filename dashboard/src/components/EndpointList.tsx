@@ -21,7 +21,7 @@ interface EndpointListProps {
 }
 
 interface RateLimiterStatus {
-  backend: 'redis' | 'memory';
+  backend: 'redis';
   redis_configured: boolean;
   redis_connected: boolean;
   key_prefix: string;
@@ -284,21 +284,9 @@ export function EndpointList({ onCreate, onEdit, isAdmin = true }: EndpointListP
               Import
             </button>
             {rateLimiterStatus && (
-              <span
-                className={`badge ${
-                  rateLimiterStatus.backend === 'redis'
-                    ? 'badge-success'
-                    : rateLimiterStatus.redis_configured
-                      ? 'badge-pending'
-                      : 'badge-neutral'
-                }`}
-              >
+              <span className={`badge ${rateLimiterStatus.redis_connected ? 'badge-success' : 'badge-pending'}`}>
                 <span className="badge-dot" />
-                {rateLimiterStatus.backend === 'redis'
-                  ? 'Redis RL'
-                  : rateLimiterStatus.redis_configured
-                    ? 'Redis offline · Memory'
-                    : 'Memory RL'}
+                {rateLimiterStatus.redis_connected ? 'Redis RL' : 'Redis offline'}
               </span>
             )}
             <span className="badge badge-neutral mono">{endpoints.length}</span>
@@ -317,7 +305,6 @@ export function EndpointList({ onCreate, onEdit, isAdmin = true }: EndpointListP
               <thead>
                 <tr>
                   <th>Endpoint</th>
-                  <th>Source</th>
                   <th>Rate Limit</th>
                   <th>Circuit</th>
                   <th>Status</th>
@@ -327,7 +314,7 @@ export function EndpointList({ onCreate, onEdit, isAdmin = true }: EndpointListP
               <tbody>
                 {endpoints.length === 0 ? (
                   <tr>
-                    <td colSpan={6}>
+                    <td colSpan={5}>
                       <div className="empty-state">
                         <span style={{ color: 'var(--text-secondary)', fontWeight: 500 }}>No endpoints yet</span>
                         <span style={{ fontSize: '12px' }}>Add a forwarding URL with New Endpoint.</span>
@@ -441,13 +428,6 @@ export function EndpointList({ onCreate, onEdit, isAdmin = true }: EndpointListP
                                 </span>
                               ))}
                             </div>
-                          )}
-                        </td>
-                        <td>
-                          {ep.source_name ? (
-                            <span className="badge badge-neutral">{ep.source_name}</span>
-                          ) : (
-                            <span style={{ color: 'var(--text-muted)', fontSize: '12px' }}>Any</span>
                           )}
                         </td>
                         <td>

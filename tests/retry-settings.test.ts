@@ -27,7 +27,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Retry Strategy & Settings API (/api/
         circuit_failure_threshold: 5,
         circuit_cooldown_ms: 60000,
       },
-      redis: { key_prefix: 'hookrelay:rl:test' },
+      redis: { url: process.env.REDIS_URL || 'redis://localhost:6379', key_prefix: 'hookrelay:rl:test' },
       retention: {
         enabled: true,
         retention_days: 30,

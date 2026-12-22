@@ -19,10 +19,10 @@ import { join, resolve } from 'node:path';
 import { nanoid } from 'nanoid';
 import { getPool, withTransaction } from '../db/connection.js';
 import { getProvider } from '../providers/registry.js';
-import { parseBodyEventType, matchesEventFilter } from './parser.js';
-import { computeFirstEligibleAt } from '../delivery/delay.js';
+import { parseBodyEventType } from './parser.js';
+import { insertRouteDeliveries, resolveEventRoutes } from '../routing.js';
 import type { SpoolEnvelope } from './spool.js';
-import type { Endpoint, Source } from '../types/index.js';
+import type { Source } from '../types/index.js';
 import type { EndpointRateLimiter } from '../delivery/rate-limiter.js';
 import { deliveryEvents } from '../delivery/worker.js';
 import { broadcastSSE } from '../api/sse.js';
@@ -1008,30 +1008,13 @@ export class SegmentedWal {
 
       if ((evInsert.rowCount ?? 0) === 0) return false;
 
-      const epRes = await client.query<Endpoint>(
-        'SELECT * FROM endpoints WHERE workspace_id = $1 AND (source_id = $2 OR source_id IS NULL) AND active = 1',
-        [workspace.id, source.id],
-      );
-
-      for (const endpoint of epRes.rows) {
-        let filterPatterns: string[] | null = null;
-        if (endpoint.event_filter) {
-          try {
-            filterPatterns = JSON.parse(endpoint.event_filter) as string[];
-          } catch {
-            // Ignore malformed filter JSON
-          }
-        }
-        if (!matchesEventFilter(eventType, filterPatterns)) continue;
-
-        const firstEligibleAt = computeFirstEligibleAt(envelope.received_at, endpoint.initial_delay_ms);
-        await client.query(
-          `INSERT INTO deliveries (id, event_id, endpoint_id, status, first_eligible_at)
-           VALUES ($1, $2, $3, 'pending', $4::timestamptz)`,
-          [nanoid(), envelope.event_id, endpoint.id, firstEligibleAt],
-        );
-        deliveryCount++;
-      }
+      const routes = await resolveEventRoutes(client, workspace.id, source.id, eventType);
+      const deliveryIds = await insertRouteDeliveries(client, {
+        eventId: envelope.event_id,
+        routes,
+        receivedAt: envelope.received_at,
+      });
+      deliveryCount = deliveryIds.length;
 
       if (deliveryCount > 0) {
         await client.query("SELECT pg_notify('hookrelay_queue_wake', $1)", [envelope.event_id]);

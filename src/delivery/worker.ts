@@ -632,6 +632,9 @@ export class DeliveryWorker {
                 e.batch_size AS endpoint_batch_size,
                 e.batch_window_ms AS endpoint_batch_window_ms,
                 e.transform_script AS endpoint_transform_script,
+                r.id AS router_id,
+                r.name AS router_name,
+                r.transform_script AS router_transform_script,
                 ev.body AS event_body, ev.headers AS event_headers,
                 ev.event_type AS event_type,
                 ev.received_at AS event_received_at,
@@ -644,6 +647,7 @@ export class DeliveryWorker {
                 COALESCE(w.slug, 'default') AS workspace_slug
          FROM claimed c
          JOIN endpoints e ON c.endpoint_id = e.id
+         JOIN routers r ON c.router_id = r.id
          JOIN events ev ON c.event_id = ev.id
          JOIN sources s ON ev.source_id = s.id
          LEFT JOIN workspaces w ON w.id = ev.workspace_id
@@ -664,9 +668,10 @@ export class DeliveryWorker {
 
     for (const d of dueDeliveries) {
       if (d.endpoint_batch_size >= 2 && d.endpoint_batch_window_ms >= 100) {
-        const list = batchedByEndpoint.get(d.endpoint_id);
+        const batchKey = `${d.endpoint_id}:${d.router_id}`;
+        const list = batchedByEndpoint.get(batchKey);
         if (list) list.push(d);
-        else batchedByEndpoint.set(d.endpoint_id, [d]);
+        else batchedByEndpoint.set(batchKey, [d]);
       } else {
         singles.push(d);
       }
@@ -897,11 +902,11 @@ export class DeliveryWorker {
       endpoint: {
         id: first.endpoint_id,
         url: first.endpoint_url,
-        source_id: first.source_id ?? null,
         drain_policy: first.endpoint_drain_policy,
         batch_size: first.endpoint_batch_size ?? null,
         batch_window_ms: first.endpoint_batch_window_ms ?? null,
       },
+      router: { id: first.router_id ?? null, name: first.router_name ?? '' },
       workspace: { id: first.workspace_id ?? 'ws_default', slug: first.workspace_slug ?? 'default' },
       requestHeaders: firstEventHeaders,
       rawBody: first.event_body,
@@ -926,18 +931,24 @@ export class DeliveryWorker {
       delete eventHeaders['host'];
       delete eventHeaders['content-length'];
 
-      if (d.endpoint_transform_script && d.endpoint_transform_script.trim().length > 0) {
+      const scripts = [
+        { script: d.router_transform_script, label: 'router' },
+        { script: d.endpoint_transform_script, label: 'endpoint' },
+      ];
+      let transformFailed = false;
+      for (const stage of scripts) {
+        if (!stage.script || !String(stage.script).trim()) continue;
         try {
           const eventCtx = buildDeliveryContext({
             source: { id: d.source_id ?? null, name: d.source_name ?? '', provider: d.source_provider ?? 'generic' },
             endpoint: {
               id: d.endpoint_id,
               url: d.endpoint_url,
-              source_id: d.source_id ?? null,
               drain_policy: d.endpoint_drain_policy,
               batch_size: d.endpoint_batch_size ?? null,
               batch_window_ms: d.endpoint_batch_window_ms ?? null,
             },
+            router: { id: d.router_id ?? null, name: d.router_name ?? '' },
             workspace: { id: d.workspace_id ?? 'ws_default', slug: d.workspace_slug ?? 'default' },
             requestHeaders: eventHeaders,
             rawBody: bodyStr,
@@ -951,7 +962,7 @@ export class DeliveryWorker {
             isBatch: true,
             batchSize: batch.length,
           });
-          const transformed = applyTransform(d.endpoint_transform_script, {
+          const transformed = applyTransform(stage.script, {
             body: bodyStr,
             headers: eventHeaders,
             eventType: d.event_type ?? null,
@@ -960,8 +971,8 @@ export class DeliveryWorker {
           });
           if (transformed.dropped) {
             const skipMsg = transformed.dropReason
-              ? `Filtered by transform: ${transformed.dropReason}`
-              : 'Filtered by transform';
+              ? `Filtered by ${stage.label} transform: ${transformed.dropReason}`
+              : `Filtered by ${stage.label} transform`;
             const completedAt = new Date().toISOString();
             const res = await this.db.query(
               `UPDATE deliveries SET status = 'dead', next_retry_at = NULL, last_status_code = NULL,
@@ -971,26 +982,27 @@ export class DeliveryWorker {
             );
             if ((res.rowCount ?? 0) === 0) {
               console.warn(`[hookrelay-worker:${this.workerId}] Ignored stale transform-drop update for delivery ${d.id}`);
-              continue;
+            } else {
+              deliveryEvents.emit('delivery:update', {
+                id: d.id,
+                event_id: d.event_id,
+                endpoint_id: d.endpoint_id,
+                endpoint_url: d.endpoint_url,
+                status: 'dead',
+                attempts: d.attempts,
+                next_retry_at: null,
+                last_status_code: null,
+                last_error: skipMsg,
+                completed_at: completedAt,
+              });
             }
-            deliveryEvents.emit('delivery:update', {
-              id: d.id,
-              event_id: d.event_id,
-              endpoint_id: d.endpoint_id,
-              endpoint_url: d.endpoint_url,
-              status: 'dead',
-              attempts: d.attempts,
-              next_retry_at: null,
-              last_status_code: null,
-              last_error: skipMsg,
-              completed_at: completedAt,
-            });
-            continue;
+            transformFailed = true;
+            break;
           }
           bodyStr = transformed.body;
           eventHeaders = transformed.headers;
         } catch (err) {
-          const errorMsg = `Transform error: ${(err as Error).message}`;
+          const errorMsg = `${stage.label} transform error: ${(err as Error).message}`;
           const attempts = d.attempts + 1;
           const completedAt = new Date().toISOString();
           const res = await this.db.query(
@@ -1004,9 +1016,11 @@ export class DeliveryWorker {
           } else {
             console.warn(`[hookrelay-worker:${this.workerId}] Ignored stale transform-error update for delivery ${d.id}`);
           }
-          continue;
+          transformFailed = true;
+          break;
         }
       }
+      if (transformFailed) continue;
 
       let payloadVal: unknown = bodyStr;
       try {
@@ -1201,11 +1215,11 @@ export class DeliveryWorker {
       endpoint: {
         id: d.endpoint_id,
         url: d.endpoint_url,
-        source_id: d.source_id ?? null,
         drain_policy: d.endpoint_drain_policy,
         batch_size: d.endpoint_batch_size ?? null,
         batch_window_ms: d.endpoint_batch_window_ms ?? null,
       },
+      router: { id: d.router_id ?? null, name: d.router_name ?? '' },
       workspace: { id: d.workspace_id ?? 'ws_default', slug: d.workspace_slug ?? 'default' },
       requestHeaders: eventHeaders,
       rawBody: d.event_body,
@@ -1246,19 +1260,24 @@ export class DeliveryWorker {
     let errorMsg: string | null = null;
     const deliveryStart = performance.now();
 
-    if (d.endpoint_transform_script && d.endpoint_transform_script.trim().length > 0) {
+    const singleScripts = [
+      { script: d.router_transform_script, label: 'router' },
+      { script: d.endpoint_transform_script, label: 'endpoint' },
+    ];
+    for (const stage of singleScripts) {
+      if (!stage.script || !String(stage.script).trim()) continue;
       try {
-        const transformed = applyTransform(d.endpoint_transform_script, {
+        const transformed = applyTransform(stage.script, {
           body: outgoingBody,
           headers: outgoingHeaders,
           eventType: d.event_type ?? null,
           sourceName: d.source_name ?? '',
-          context: { ...deliveryCtx, headers: outgoingHeaders },
+          context: { ...deliveryCtx, headers: outgoingHeaders, payload: undefined },
         });
         if (transformed.dropped) {
           const skipMsg = transformed.dropReason
-            ? `Filtered by transform: ${transformed.dropReason}`
-            : 'Filtered by transform';
+            ? `Filtered by ${stage.label} transform: ${transformed.dropReason}`
+            : `Filtered by ${stage.label} transform`;
           const completedAt = new Date().toISOString();
           const res = await this.db.query(
             `UPDATE deliveries SET status = 'dead', next_retry_at = NULL, last_status_code = NULL,
@@ -1287,7 +1306,7 @@ export class DeliveryWorker {
         outgoingBody = transformed.body;
         outgoingHeaders = transformed.headers;
       } catch (err) {
-        errorMsg = `Transform error: ${(err as Error).message}`;
+        errorMsg = `${stage.label} transform error: ${(err as Error).message}`;
         const attempts = d.attempts + 1;
         const completedAt = new Date().toISOString();
         const res = await this.db.query(

@@ -10,6 +10,8 @@ import {
 } from '../artifact-lock.js';
 import { requireWorkspace } from '../workspaces.js';
 import { parseArtifactNotes } from '../artifact-meta.js';
+import { attachSourceToDefaultRouter } from '../default-router.js';
+import { invalidateRouteCache } from '../routing.js';
 
 const createSourceSchema = z.object({
   name: z
@@ -87,7 +89,10 @@ const SOURCE_SELECT_SQL = `
     s.locked_by,
     s.locked_at,
     s.created_at,
-    (SELECT COUNT(ep.id)::text FROM endpoints ep WHERE ep.source_id = s.id) AS endpoint_count,
+    (SELECT COUNT(DISTINCT re.endpoint_id)::text
+       FROM router_sources rs
+       JOIN router_endpoints re ON re.router_id = rs.router_id
+      WHERE rs.source_id = s.id) AS endpoint_count,
     (SELECT COUNT(ev.id)::text FROM events ev WHERE ev.source_id = s.id) AS event_count,
     (SELECT COUNT(sat.token_id)::text FROM source_auth_tokens sat WHERE sat.source_id = s.id) AS auth_token_count
   FROM sources s
@@ -243,11 +248,12 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
         );
         updated++;
       } else {
+        const sourceId = `src_${nanoid(12)}`;
         await db.query(
           `INSERT INTO sources (id, workspace_id, name, notes, provider, signing_secret, rate_limit_count, rate_limit_window_sec, allow_get, active)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
           [
-            `src_${nanoid(12)}`,
+            sourceId,
             ws.id,
             s.name,
             notes.value,
@@ -259,6 +265,7 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
             s.active === false ? 0 : 1,
           ],
         );
+        await attachSourceToDefaultRouter(db, ws.id, sourceId);
         created++;
       }
     }
@@ -321,6 +328,7 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
       throw err;
     }
 
+    await attachSourceToDefaultRouter(db, ws.id, id);
     const created = await db.query<SourceRow>(`${SOURCE_SELECT_SQL} WHERE s.id = $1`, [id]);
     return reply.status(201).send(serializeSource(created.rows[0]));
   });
@@ -435,11 +443,15 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     const epCountRes = await db.query<{ count: string }>(
-      'SELECT COUNT(id)::text AS count FROM endpoints WHERE source_id = $1',
+      `SELECT COUNT(DISTINCT re.endpoint_id)::text AS count
+       FROM router_sources rs
+       JOIN router_endpoints re ON re.router_id = rs.router_id
+       WHERE rs.source_id = $1`,
       [id],
     );
 
     await db.query('DELETE FROM sources WHERE id = $1', [id]);
+    await invalidateRouteCache(ws.id);
     return {
       success: true,
       detached_endpoints: Number(epCountRes.rows[0]?.count ?? 0),

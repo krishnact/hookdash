@@ -35,7 +35,6 @@ export interface Endpoint {
   name?: string | null;
   notes?: string | null;
   http_method?: 'POST' | 'GET';
-  source_id: string | null;
   event_filter: string | null;   // JSON array of glob patterns
   headers: string | null;         // JSON object of custom headers
   timeout_ms: number;
@@ -153,7 +152,7 @@ export interface EndpointConfig {
 }
 
 export interface RedisConfig {
-  url?: string;
+  url: string;
   key_prefix: string;
 }
 

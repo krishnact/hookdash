@@ -7,10 +7,13 @@ export interface DeliveryTemplateContext {
   endpoint: {
     id: string;
     url: string;
-    source_id: string | null;
     drain_policy: string;
     batch_size: number | null;
     batch_window_ms: number | null;
+  };
+  router: {
+    id: string | null;
+    name: string;
   };
   workspace: {
     id: string;
@@ -120,6 +123,7 @@ export function renderTemplate(
   const lookupRoot: Record<string, unknown> = {
     source: ctx.source ?? {},
     endpoint: ctx.endpoint ?? {},
+    router: ctx.router ?? {},
     workspace: ctx.workspace ?? {},
     request: ctx.request ?? {},
     event: ctx.event ?? {},
@@ -128,6 +132,7 @@ export function renderTemplate(
     headers: ctx.headers ?? ctx.request?.headers ?? {},
     // Convenient flat aliases
     source_name: ctx.source?.name,
+    router_name: ctx.router?.name,
     event_type: ctx.event?.type,
     event_id: ctx.event?.id,
     endpoint_id: ctx.endpoint?.id,
@@ -190,6 +195,7 @@ export function renderHeadersTemplate(
 export function buildDeliveryContext(input: {
   source?: Partial<DeliveryTemplateContext['source']>;
   endpoint?: Partial<DeliveryTemplateContext['endpoint']>;
+  router?: Partial<DeliveryTemplateContext['router']>;
   workspace?: Partial<DeliveryTemplateContext['workspace']>;
   requestHeaders?: Record<string, string>;
   rawBody?: string;
@@ -234,10 +240,13 @@ export function buildDeliveryContext(input: {
     endpoint: {
       id: input.endpoint?.id ?? '',
       url: input.endpoint?.url ?? '',
-      source_id: input.endpoint?.source_id ?? null,
       drain_policy: input.endpoint?.drain_policy ?? 'fifo',
       batch_size: input.endpoint?.batch_size ?? null,
       batch_window_ms: input.endpoint?.batch_window_ms ?? null,
+    },
+    router: {
+      id: input.router?.id ?? null,
+      name: input.router?.name ?? '',
     },
     workspace: {
       id: input.workspace?.id ?? 'ws_default',

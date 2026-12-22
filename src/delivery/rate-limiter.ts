@@ -1,11 +1,10 @@
-import { Redis } from 'ioredis';
 import {
-  RateLimiterMemory,
   RateLimiterRedis,
   RateLimiterRes,
   type RateLimiterAbstract,
 } from 'rate-limiter-flexible';
 import type { RedisConfig } from '../types/index.js';
+import { getRedis, isRedisConnected } from '../redis.js';
 
 export interface RateLimitResult {
   allowed: boolean;
@@ -13,59 +12,29 @@ export interface RateLimitResult {
 }
 
 export interface RateLimiterStatus {
-  backend: 'redis' | 'memory';
+  backend: 'redis';
   redis_configured: boolean;
   redis_connected: boolean;
   key_prefix: string;
 }
 
 /**
- * Per-endpoint rate limiter backed by Redis (via ioredis + rate-limiter-flexible).
- * Automatically falls back to in-memory limiting via insuranceLimiter when Redis
- * is unavailable, or directly uses RateLimiterMemory when redis.url is not set.
+ * Per-endpoint rate limiter backed by Redis.
+ * Redis is required; limiter state is not kept in process memory.
  */
 export class EndpointRateLimiter {
-  private redis: Redis | null = null;
-  private redisConfigured: boolean;
-  private redisConnected = false;
   private keyPrefix: string;
   private limiters = new Map<string, RateLimiterAbstract>();
 
   constructor(config: Partial<RedisConfig> = {}) {
     this.keyPrefix = config.key_prefix || 'hookrelay:rl';
-    const redisUrl = config.url?.trim();
-    this.redisConfigured = Boolean(redisUrl);
-
-    if (redisUrl) {
-      this.redis = new Redis(redisUrl, {
-        enableOfflineQueue: false,
-        maxRetriesPerRequest: 1,
-        retryStrategy: (times) => Math.min(times * 500, 10000),
-      });
-
-      this.redis.on('ready', () => {
-        this.redisConnected = true;
-        console.log(`[hookrelay-ratelimit] Connected to Redis (${this.keyPrefix})`);
-      });
-
-      this.redis.on('close', () => {
-        this.redisConnected = false;
-      });
-
-      this.redis.on('error', (err) => {
-        this.redisConnected = false;
-        console.warn(`[hookrelay-ratelimit] Redis error (falling back to in-memory): ${err.message}`);
-      });
-    } else {
-      console.log('[hookrelay-ratelimit] REDIS_URL not set; using in-memory rate limiter');
-    }
   }
 
   getStatus(): RateLimiterStatus {
     return {
-      backend: this.redisConfigured && this.redisConnected ? 'redis' : 'memory',
-      redis_configured: this.redisConfigured,
-      redis_connected: this.redisConnected,
+      backend: 'redis',
+      redis_configured: true,
+      redis_connected: isRedisConnected(),
       key_prefix: this.keyPrefix,
     };
   }
@@ -75,26 +44,14 @@ export class EndpointRateLimiter {
     const cached = this.limiters.get(cacheKey);
     if (cached) return cached;
 
-    const memoryLimiter = new RateLimiterMemory({
+    const redisLimiter = new RateLimiterRedis({
+      storeClient: getRedis(),
       keyPrefix: this.keyPrefix,
       points: count,
       duration: windowSec,
     });
-
-    if (this.redis) {
-      const redisLimiter = new RateLimiterRedis({
-        storeClient: this.redis,
-        keyPrefix: this.keyPrefix,
-        points: count,
-        duration: windowSec,
-        insuranceLimiter: memoryLimiter,
-      });
-      this.limiters.set(cacheKey, redisLimiter);
-      return redisLimiter;
-    }
-
-    this.limiters.set(cacheKey, memoryLimiter);
-    return memoryLimiter;
+    this.limiters.set(cacheKey, redisLimiter);
+    return redisLimiter;
   }
 
   /**
@@ -111,7 +68,6 @@ export class EndpointRateLimiter {
     }
 
     const limiter = this.getLimiter(count, windowSec);
-    // Include count & windowSec in key so policy updates take effect immediately
     const key = `${endpointId}:${count}:${windowSec}`;
 
     try {
@@ -132,21 +88,12 @@ export class EndpointRateLimiter {
         };
       }
 
-      console.warn('[hookrelay-ratelimit] Unexpected limiter error; allowing delivery:', rej);
-      return { allowed: true, retryAfterMs: 0 };
+      console.warn('[hookrelay-ratelimit] Redis limiter error; deferring delivery:', rej);
+      return { allowed: false, retryAfterMs: windowSec * 1000 };
     }
   }
 
   async close(): Promise<void> {
-    if (this.redis) {
-      const client = this.redis;
-      this.redis = null;
-      this.redisConnected = false;
-      try {
-        await client.quit();
-      } catch {
-        client.disconnect();
-      }
-    }
+    this.limiters.clear();
   }
 }

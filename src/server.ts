@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import type { Pool } from 'pg';
 import type { HookRelayConfig } from './types/index.js';
 import { initDatabase, resolveDatabaseUrl, seedFromConfig } from './db/connection.js';
+import { closeRedis, initRedis } from './redis.js';
 import { RetentionCleaner } from './db/retention.js';
 import { CronScheduler } from './cron/scheduler.js';
 import { WebhookSpool } from './ingestion/spool.js';
@@ -49,6 +50,7 @@ export async function createServer(config: HookRelayConfig) {
 
   // ─── PostgreSQL ───────────────────────────────────────
   const db = await initDatabase(config);
+  await initRedis(config.redis);
   await seedFromConfig(config);
 
   const rateLimiter = new EndpointRateLimiter(config.redis);
@@ -109,6 +111,7 @@ export async function createServer(config: HookRelayConfig) {
     retentionCleaner.stop();
     await stopSsePgListener();
     await rateLimiter.close();
+    await closeRedis();
   });
 
   await startSsePgListener(resolveDatabaseUrl(config));

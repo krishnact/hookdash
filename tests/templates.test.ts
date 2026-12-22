@@ -12,11 +12,11 @@ describe('Context templates for Custom Headers & Transform Scripts', () => {
     endpoint: {
       id: 'ep_9',
       url: 'https://receiver.test/hook',
-      source_id: 'src_1',
       drain_policy: 'fifo',
       batch_size: null,
       batch_window_ms: null,
     },
+    router: { id: 'rtr_1', name: 'default' },
     workspace: { id: 'ws_prod', slug: 'billing-prod' },
     requestHeaders: {
       'content-type': 'application/json',
@@ -48,6 +48,8 @@ describe('Context templates for Custom Headers & Transform Scripts', () => {
     expect(renderTemplate('{{payload.data.object.items.0.sku}}', ctx)).toBe('PRO');
     expect(renderTemplate('{{payload.missing || "fallback-val"}}', ctx)).toBe('fallback-val');
     expect(renderTemplate('{{workspace_slug}}/{{source_name}}', ctx)).toBe('billing-prod/stripe');
+    expect(renderTemplate('{{router.name}}', ctx)).toBe('default');
+    expect(renderTemplate('{{router_name}}', ctx)).toBe('default');
   });
 
   it('blocks unsafe prototype segments and never crashes on missing paths', () => {

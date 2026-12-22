@@ -27,7 +27,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Endpoint Rate Limiting', () => {
         circuit_failure_threshold: 5,
         circuit_cooldown_ms: 60000,
       },
-      redis: { key_prefix: 'hookrelay:rl:test' },
+      redis: { url: process.env.REDIS_URL || 'redis://localhost:6379', key_prefix: 'hookrelay:rl:test' },
       retention: {
         enabled: true,
         retention_days: 30,
@@ -121,7 +121,8 @@ describe.skipIf(!process.env.DATABASE_URL)('Endpoint Rate Limiting', () => {
 
     // Health reports rate_limiter status
     const health = (await app.inject({ method: 'GET', url: '/api/health' })).json();
-    expect(health.rate_limiter.backend).toBe('memory');
-    expect(health.rate_limiter.redis_configured).toBe(false);
+    expect(health.rate_limiter.backend).toBe('redis');
+    expect(health.rate_limiter.redis_configured).toBe(true);
+    expect(health.rate_limiter.redis_connected).toBe(true);
   });
 });

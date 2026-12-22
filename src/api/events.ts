@@ -12,6 +12,7 @@ import {
   type PayloadFieldFilter,
 } from '../delivery/payload-filter.js';
 import { requireWorkspace } from '../workspaces.js';
+import { insertRouteDeliveries, resolveEventRoutes } from '../routing.js';
 
 export interface EventFilterInput {
   source?: string | string[];
@@ -428,15 +429,19 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
       //    insert fresh pending deliveries in a single set-based query for active matching endpoints.
       const insertRes = await client.query(
         `WITH target AS (${target.sql})
-         INSERT INTO deliveries (id, event_id, endpoint_id, status, attempts, first_eligible_at)
+         INSERT INTO deliveries (id, event_id, router_id, endpoint_id, status, attempts, first_eligible_at)
          SELECT 'del_' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 16),
                 t.id,
+                r.id,
                 ep.id,
                 'pending',
                 0,
                 NULL
          FROM target t
-         JOIN endpoints ep ON ep.workspace_id = t.workspace_id AND (ep.source_id = t.source_id OR ep.source_id IS NULL) AND ep.active = 1
+         JOIN router_sources rs ON rs.source_id = t.source_id
+         JOIN routers r ON r.id = rs.router_id AND r.workspace_id = t.workspace_id AND r.active = 1
+         JOIN router_endpoints re ON re.router_id = r.id
+         JOIN endpoints ep ON ep.id = re.endpoint_id AND ep.active = 1
          WHERE NOT EXISTS (
            SELECT 1 FROM deliveries d
            WHERE d.event_id = t.id
@@ -520,7 +525,7 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
     const { id } = request.params as { id: string };
 
     const eventRes = await db.query(
-      'SELECT id, source_id FROM events WHERE id = $1 AND workspace_id = $2',
+      'SELECT id, source_id, event_type FROM events WHERE id = $1 AND workspace_id = $2',
       [id, ws.id],
     );
     const event = eventRes.rows[0];
@@ -528,23 +533,17 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(404).send({ error: 'Event not found' });
     }
 
-    const epRes = await db.query<{ id: string }>(
-      'SELECT id FROM endpoints WHERE workspace_id = $1 AND (source_id = $2 OR source_id IS NULL) AND active = 1',
-      [ws.id, event.source_id],
-    );
+    const routes = await resolveEventRoutes(db, ws.id, event.source_id, event.event_type ?? null);
 
     // Manual replay delivers immediately. initial_delay_ms applies only at ingest.
-    const newDeliveryIds: string[] = [];
+    let newDeliveryIds: string[] = [];
     await withTransaction(async (client) => {
-      for (const ep of epRes.rows) {
-        const deliveryId = `del_${nanoid(12)}`;
-        await client.query(
-          `INSERT INTO deliveries (id, event_id, endpoint_id, status, attempts, first_eligible_at)
-           VALUES ($1, $2, $3, 'pending', 0, NULL)`,
-          [deliveryId, id, ep.id],
-        );
-        newDeliveryIds.push(deliveryId);
-      }
+      newDeliveryIds = await insertRouteDeliveries(client, {
+        eventId: id,
+        routes,
+        immediate: true,
+        idPrefix: 'del_',
+      });
       if (newDeliveryIds.length > 0) {
         await client.query("SELECT pg_notify('hookrelay_queue_wake', $1)", [id]);
       }

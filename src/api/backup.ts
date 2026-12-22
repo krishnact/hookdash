@@ -9,6 +9,8 @@ import { requireWorkspace } from '../workspaces.js';
 import { parseEndpointHttpSettings } from '../delivery/http-client.js';
 import { MAX_INITIAL_DELAY_MS } from '../delivery/delay.js';
 import { parseArtifactName, parseArtifactNotes } from '../artifact-meta.js';
+import { attachEndpointToDefaultRouter, attachSourceToDefaultRouter, ensureDefaultRouter } from '../default-router.js';
+import { invalidateRouteCache } from '../routing.js';
 
 function toIso(val: Date | string | null | undefined): string | null {
   if (!val) return null;
@@ -31,20 +33,19 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
     const includePending = query.include_pending_events === 'true';
     const includeSecrets = query.include_secrets === 'true';
 
-    const [sourcesRes, endpointsRes, tokensRes, settingsRes, cronRes] = await Promise.all([
+    const [sourcesRes, endpointsRes, tokensRes, settingsRes, cronRes, routersRes] = await Promise.all([
       db.query(
         `SELECT name, notes, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active
          FROM sources WHERE workspace_id = $1 ORDER BY name ASC`,
         [ws.id],
       ),
       db.query(
-        `SELECT e.url, e.name, e.notes, s.name AS source_name, e.event_filter, e.headers, e.timeout_ms,
+        `SELECT e.url, e.name, e.notes, e.event_filter, e.headers, e.timeout_ms,
                 e.connect_timeout_ms, e.allow_insecure_tls,
                 e.max_retries, e.rate_limit_count, e.rate_limit_window_sec,
                 e.max_in_flight, e.initial_delay_ms, e.drain_policy, e.batch_size, e.batch_window_ms,
                 e.transform_script, e.active
          FROM endpoints e
-         LEFT JOIN sources s ON e.source_id = s.id
          WHERE e.workspace_id = $1
          ORDER BY e.url ASC`,
         [ws.id],
@@ -70,6 +71,26 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
          FROM cron_jobs WHERE workspace_id = $1 ORDER BY name ASC`,
         [ws.id],
       ),
+      db.query(
+        `SELECT r.name, r.notes, r.event_filter, r.transform_script, r.is_default, r.active,
+                COALESCE(
+                  JSON_AGG(DISTINCT s.name) FILTER (WHERE s.name IS NOT NULL),
+                  '[]'::json
+                ) AS source_names,
+                COALESCE(
+                  JSON_AGG(DISTINCT e.url) FILTER (WHERE e.url IS NOT NULL),
+                  '[]'::json
+                ) AS endpoint_urls
+         FROM routers r
+         LEFT JOIN router_sources rs ON rs.router_id = r.id
+         LEFT JOIN sources s ON s.id = rs.source_id
+         LEFT JOIN router_endpoints re ON re.router_id = r.id
+         LEFT JOIN endpoints e ON e.id = re.endpoint_id
+         WHERE r.workspace_id = $1
+         GROUP BY r.id
+         ORDER BY r.is_default DESC, r.name ASC`,
+        [ws.id],
+      ),
     ]);
 
     let pendingEvents: any[] = [];
@@ -92,11 +113,11 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
       if (evRes.rows.length > 0) {
         const eventIds = evRes.rows.map((r: any) => r.id);
         const delRes = await db.query(
-          `SELECT d.id, d.event_id, ep.url AS endpoint_url, s.name AS endpoint_source_name,
+          `SELECT d.id, d.event_id, d.router_id, r.name AS router_name, ep.url AS endpoint_url,
                   d.status, d.attempts, d.next_retry_at, d.first_eligible_at, d.last_error, d.created_at
            FROM deliveries d
            JOIN endpoints ep ON d.endpoint_id = ep.id
-           LEFT JOIN sources s ON ep.source_id = s.id
+           LEFT JOIN routers r ON r.id = d.router_id
            WHERE d.event_id = ANY($1::text[])
              AND d.status IN ('pending', 'retrying')
            ORDER BY d.created_at ASC`,
@@ -108,7 +129,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           const item = {
             id: d.id,
             endpoint_url: d.endpoint_url,
-            endpoint_source_name: d.endpoint_source_name ?? null,
+            router_name: d.router_name ?? null,
             status: d.status,
             attempts: d.attempts,
             next_retry_at: toIso(d.next_retry_at),
@@ -159,7 +180,6 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           url: ep.url,
           name: ep.name ?? null,
           notes: ep.notes ?? null,
-          source_name: ep.source_name ?? null,
           event_filter: ep.event_filter ? JSON.parse(ep.event_filter) : null,
           headers: ep.headers ? JSON.parse(ep.headers) : null,
           timeout_ms: ep.timeout_ms,
@@ -185,6 +205,16 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           source_names: Array.isArray(t.source_names) ? t.source_names : [],
         })),
         settings: settingsRes.rows.map((s: any) => ({ key: s.key, value: s.value })),
+        routers: routersRes.rows.map((r: any) => ({
+          name: r.name,
+          notes: r.notes ?? null,
+          event_filter: r.event_filter ? JSON.parse(r.event_filter) : null,
+          transform_script: r.transform_script ?? null,
+          is_default: Number(r.is_default) === 1,
+          active: Number(r.active) === 1,
+          source_names: Array.isArray(r.source_names) ? r.source_names : [],
+          endpoint_urls: Array.isArray(r.endpoint_urls) ? r.endpoint_urls : [],
+        })),
         cron_jobs: cronRes.rows.map((c: any) => ({
           name: c.name,
           schedule: c.schedule,
@@ -221,6 +251,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
     const summary = {
       sources: 0,
       endpoints: 0,
+      routers: 0,
       auth_tokens: 0,
       settings: 0,
       cron_jobs: 0,
@@ -296,22 +327,17 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
 
       // 2. Endpoints
       const endpointByKey = new Map<string, string>();
-      const existingEps = await client.query<{ id: string; url: string; source_id: string | null }>(
-        'SELECT id, url, source_id FROM endpoints WHERE workspace_id = $1',
+      const existingEps = await client.query<{ id: string; url: string }>(
+        'SELECT id, url FROM endpoints WHERE workspace_id = $1',
         [ws.id],
       );
       for (const ep of existingEps.rows) {
-        endpointByKey.set(`${ep.source_id ?? ''}::${ep.url}`, ep.id);
+        endpointByKey.set(ep.url, ep.id);
       }
 
       for (const ep of Array.isArray(backup.endpoints) ? backup.endpoints : []) {
         if (!ep?.url) continue;
-        const resolvedSourceId = ep.source_name ? (sourceByName.get(ep.source_name) ?? null) : null;
-        if (ep.source_name && !resolvedSourceId) {
-          summary.warnings.push(`Endpoint ${ep.url}: missing source "${ep.source_name}"`);
-          continue;
-        }
-        const key = `${resolvedSourceId ?? ''}::${ep.url}`;
+        const key = ep.url;
         const existingId = endpointByKey.get(key);
         const policy =
           ep.drain_policy === undefined || ep.drain_policy === null || ep.drain_policy === ''
@@ -392,17 +418,16 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           const newId = `ep_${nanoid(12)}`;
           await client.query(
             `INSERT INTO endpoints (
-               id, workspace_id, url, name, notes, source_id, event_filter, headers, timeout_ms, max_retries,
+               id, workspace_id, url, name, notes, event_filter, headers, timeout_ms, max_retries,
                rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy,
                batch_size, batch_window_ms, transform_script, active, connect_timeout_ms, allow_insecure_tls
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
             [
               newId,
               ws.id,
               ep.url,
               endpointName.value,
               endpointNotes.value,
-              resolvedSourceId,
               ep.event_filter ? JSON.stringify(ep.event_filter) : null,
               ep.headers ? JSON.stringify(ep.headers) : null,
               http.value.timeoutMs,
@@ -423,6 +448,92 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           endpointByKey.set(key, newId);
         }
         summary.endpoints++;
+      }
+
+      const defaultRouterId = await ensureDefaultRouter(client, ws.id);
+      const routerByName = new Map<string, string>();
+      const existingRouters = await client.query<{ id: string; name: string }>(
+        'SELECT id, name FROM routers WHERE workspace_id = $1',
+        [ws.id],
+      );
+      for (const r of existingRouters.rows) routerByName.set(r.name, r.id);
+
+      const backupRouters = Array.isArray(backup.routers) ? backup.routers : [];
+      if (backupRouters.length > 0) {
+        for (const r of backupRouters) {
+          if (!r?.name) continue;
+          const notes = parseArtifactNotes(r.notes);
+          if (!notes.ok) {
+            summary.warnings.push(`Router ${r.name}: ${notes.error}`);
+            continue;
+          }
+          const isDefault = Boolean(r.is_default);
+          let routerId = isDefault ? defaultRouterId : routerByName.get(r.name);
+          if (routerId) {
+            await client.query(
+              `UPDATE routers
+               SET name = $1, notes = $2, event_filter = $3, transform_script = $4, active = $5
+               WHERE id = $6 AND workspace_id = $7`,
+              [
+                r.name,
+                notes.value,
+                r.event_filter ? JSON.stringify(r.event_filter) : null,
+                r.transform_script ?? null,
+                r.active === false ? 0 : 1,
+                routerId,
+                ws.id,
+              ],
+            );
+          } else {
+            routerId = `rtr_${nanoid(12)}`;
+            await client.query(
+              `INSERT INTO routers (id, workspace_id, name, notes, event_filter, transform_script, is_default, active)
+               VALUES ($1, $2, $3, $4, $5, $6, 0, $7)`,
+              [
+                routerId,
+                ws.id,
+                r.name,
+                notes.value,
+                r.event_filter ? JSON.stringify(r.event_filter) : null,
+                r.transform_script ?? null,
+                r.active === false ? 0 : 1,
+              ],
+            );
+          }
+          routerByName.set(r.name, routerId);
+          await client.query('DELETE FROM router_sources WHERE router_id = $1', [routerId]);
+          await client.query('DELETE FROM router_endpoints WHERE router_id = $1', [routerId]);
+          for (const sourceName of Array.isArray(r.source_names) ? r.source_names : []) {
+            const sourceId = sourceByName.get(sourceName);
+            if (!sourceId) {
+              summary.warnings.push(`Router ${r.name}: missing source "${sourceName}"`);
+              continue;
+            }
+            await client.query(
+              'INSERT INTO router_sources (router_id, source_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+              [routerId, sourceId],
+            );
+          }
+          for (const endpointUrl of Array.isArray(r.endpoint_urls) ? r.endpoint_urls : []) {
+            const endpointId = endpointByKey.get(endpointUrl);
+            if (!endpointId) {
+              summary.warnings.push(`Router ${r.name}: missing endpoint "${endpointUrl}"`);
+              continue;
+            }
+            await client.query(
+              'INSERT INTO router_endpoints (router_id, endpoint_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+              [routerId, endpointId],
+            );
+          }
+          summary.routers++;
+        }
+      } else {
+        for (const sourceId of sourceByName.values()) {
+          await attachSourceToDefaultRouter(client, ws.id, sourceId);
+        }
+        for (const endpointId of endpointByKey.values()) {
+          await attachEndpointToDefaultRouter(client, ws.id, endpointId);
+        }
       }
 
       // 3. Auth Tokens (hashed only)
@@ -551,19 +662,18 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           summary.pending_events_imported++;
 
           for (const d of pendingOnly) {
-            const epSourceId = d.endpoint_source_name ? (sourceByName.get(d.endpoint_source_name) ?? null) : null;
-            const epId =
-              endpointByKey.get(`${epSourceId ?? ''}::${d.endpoint_url}`) ??
-              endpointByKey.get(`::${d.endpoint_url}`);
+            const epId = endpointByKey.get(d.endpoint_url);
             if (!epId) continue;
+            const routerId = (d.router_name && routerByName.get(d.router_name)) || defaultRouterId;
 
             const ins = await client.query(
-              `INSERT INTO deliveries (id, event_id, endpoint_id, status, attempts, next_retry_at, first_eligible_at, last_error, created_at)
-               VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7::timestamptz, $8, COALESCE($9::timestamptz, NOW()))
+              `INSERT INTO deliveries (id, event_id, router_id, endpoint_id, status, attempts, next_retry_at, first_eligible_at, last_error, created_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8::timestamptz, $9, COALESCE($10::timestamptz, NOW()))
                ON CONFLICT (id) DO NOTHING`,
               [
                 d.id || `del_${nanoid(12)}`,
                 ev.id,
+                routerId,
                 epId,
                 d.status,
                 d.attempts ?? 0,
@@ -584,6 +694,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
     });
 
     invalidateAuthTokenCache();
+    await invalidateRouteCache(ws.id);
     if (summary.settings > 0) {
       const next = await getDeliverySettings(db, fastify.hookrelayConfig?.delivery).catch(() => null);
       if (next) settingsEvents.emit('settings:updated', next);

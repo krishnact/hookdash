@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { loadConfig } from './config/loader.js';
 import { initDatabase, closeDatabase } from './db/connection.js';
+import { initRedis, closeRedis } from './redis.js';
 import { DeliveryWorker } from './delivery/worker.js';
 import { EndpointRateLimiter } from './delivery/rate-limiter.js';
 import { initRuntimeLimits, getLiveRuntimeLimits } from './runtime-limits.js';
@@ -22,6 +23,7 @@ export async function runStandaloneWorker(options: {
   });
 
   const db = await initDatabase(config);
+  await initRedis(config.redis);
   await initRuntimeLimits(db);
   const rateLimiter = new EndpointRateLimiter(config.redis);
   const worker = new DeliveryWorker(config, rateLimiter, options.workerId);
@@ -52,14 +54,16 @@ export async function runStandaloneWorker(options: {
         return;
       }
       if (req.url === '/ready' || req.url === '/readyz') {
-        res.writeHead(isDraining ? 503 : 200, {
+        const redisOk = rateLimiter.getStatus().redis_connected;
+        const ready = !isDraining && redisOk;
+        res.writeHead(ready ? 200 : 503, {
           'content-type': 'application/json',
           'cache-control': 'no-store',
         });
         res.end(
           JSON.stringify({
-            status: isDraining ? 'draining' : 'ok',
-            ready: !isDraining,
+            status: isDraining ? 'draining' : ready ? 'ok' : 'unhealthy',
+            ready,
             worker: worker.getDiagnostics(),
             rate_limiter: rateLimiter.getStatus(),
           }),
@@ -109,6 +113,7 @@ export async function runStandaloneWorker(options: {
 
     await worker.stop();
     await rateLimiter.close();
+    await closeRedis();
     if (probeServer) {
       await new Promise<void>((resolve) => probeServer!.close(() => resolve()));
     }

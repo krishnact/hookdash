@@ -4,6 +4,7 @@ import { SCHEMA_SQL } from './schema.js';
 import type { HookRelayConfig } from '../types/index.js';
 import { parseEndpointHttpSettings } from '../delivery/http-client.js';
 import { parseArtifactName, parseArtifactNotes } from '../artifact-meta.js';
+import { attachEndpointToDefaultRouter, attachSourceToDefaultRouter, ensureDefaultRouter } from '../default-router.js';
 
 let pool: Pool | null = null;
 let lastConnectionUrl: string | null = null;
@@ -104,6 +105,7 @@ async function applySchema(pgPool: Pool): Promise<void> {
      VALUES ('ws_default', 'default', 'Default', 'Default workspace for unqualified webhooks.', 1)
      ON CONFLICT (id) DO NOTHING`,
   );
+  await ensureDefaultRouter(pgPool, 'ws_default');
 }
 
 /**
@@ -153,13 +155,16 @@ export async function seedFromConfig(config: HookRelayConfig): Promise<void> {
       );
 
       const sourceId = sourceRes.rows[0].id;
+      await attachSourceToDefaultRouter(client, 'ws_default', sourceId);
 
       for (const endpoint of source.endpoints) {
-        const existing = await client.query(
-          'SELECT id FROM endpoints WHERE url = $1 AND source_id = $2',
-          [endpoint.url, sourceId],
+        const existing = await client.query<{ id: string }>(
+          'SELECT id FROM endpoints WHERE workspace_id = $1 AND url = $2',
+          ['ws_default', endpoint.url],
         );
-        if (existing.rowCount === 0) {
+        if (existing.rows[0]) {
+          await attachEndpointToDefaultRouter(client, 'ws_default', existing.rows[0].id);
+        } else {
           const http = parseEndpointHttpSettings(
             {
               timeout_ms: endpoint.timeout_ms,
@@ -175,19 +180,19 @@ export async function seedFromConfig(config: HookRelayConfig): Promise<void> {
           if (!endpointName.ok) throw new Error(`Endpoint ${endpoint.url}: ${endpointName.error}`);
           const endpointNotes = parseArtifactNotes(endpoint.notes);
           if (!endpointNotes.ok) throw new Error(`Endpoint ${endpoint.url}: ${endpointNotes.error}`);
+          const endpointId = generateId('ep_');
           await client.query(
             `INSERT INTO endpoints (
-               id, workspace_id, url, name, notes, source_id, event_filter, headers, timeout_ms, max_retries,
+               id, workspace_id, url, name, notes, event_filter, headers, timeout_ms, max_retries,
                rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms,
                drain_policy, batch_size, batch_window_ms, transform_script,
                connect_timeout_ms, allow_insecure_tls
-             ) VALUES ($1, 'ws_default', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
+             ) VALUES ($1, 'ws_default', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
             [
-              generateId('ep_'),
+              endpointId,
               endpoint.url,
               endpointName.value,
               endpointNotes.value,
-              sourceId,
               endpoint.events ? JSON.stringify(endpoint.events) : null,
               endpoint.headers ? JSON.stringify(endpoint.headers) : null,
               http.value.timeoutMs,
@@ -204,6 +209,7 @@ export async function seedFromConfig(config: HookRelayConfig): Promise<void> {
               http.value.allowInsecureTls ? 1 : 0,
             ],
           );
+          await attachEndpointToDefaultRouter(client, 'ws_default', endpointId);
         }
       }
     }

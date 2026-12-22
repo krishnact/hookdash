@@ -2,6 +2,7 @@ export type PageId =
   | 'events'
   | 'sources'
   | 'tokens'
+  | 'routers'
   | 'endpoints'
   | 'playground'
   | 'cron'
@@ -51,6 +52,15 @@ export function parseLocation(pathname: string): ParsedRoute {
     }
     case 'tokens':
       return { page: 'tokens', eventId: null, subTab: null };
+    case 'routers': {
+      const routerKey = segments[1];
+      if (!routerKey) return { page: 'routers', eventId: null, subTab: null };
+      try {
+        return { page: 'routers', eventId: null, subTab: decodeURIComponent(routerKey) };
+      } catch {
+        return { page: 'routers', eventId: null, subTab: routerKey };
+      }
+    }
     case 'endpoints': {
       const endpointKey = segments[1];
       if (!endpointKey) return { page: 'endpoints', eventId: null, subTab: null };
@@ -112,6 +122,9 @@ export function buildPath(route: {
   }
   if (route.page === 'sources') {
     return route.subTab ? `/sources/${encodeURIComponent(route.subTab)}` : '/sources';
+  }
+  if (route.page === 'routers') {
+    return route.subTab ? `/routers/${encodeURIComponent(route.subTab)}` : '/routers';
   }
   return `/${route.page}`;
 }

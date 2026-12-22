@@ -12,6 +12,8 @@ import { SourceForm } from './components/SourceForm.tsx';
 import { AuthTokens } from './components/AuthTokens.tsx';
 import { EndpointList } from './components/EndpointList.tsx';
 import { EndpointForm } from './components/EndpointForm.tsx';
+import { RouterList } from './components/RouterList.tsx';
+import { RouterForm } from './components/RouterForm.tsx';
 import { Playground } from './components/Playground.tsx';
 import { CronJobs } from './components/CronJobs.tsx';
 import { Diagnostics } from './components/Diagnostics.tsx';
@@ -61,6 +63,18 @@ const PAGE_META: Record<string, { title: string; subtitle: string }> = {
   tokens: {
     title: 'Auth Tokens',
     subtitle: 'Create named bearer/API tokens and share them across multiple sources',
+  },
+  routers: {
+    title: 'Routers',
+    subtitle: 'Map sources to endpoints and apply the first payload transform',
+  },
+  'router-new': {
+    title: 'New Router',
+    subtitle: 'Choose sources, endpoints, filters, and an optional transform',
+  },
+  'router-edit': {
+    title: 'Edit Router',
+    subtitle: 'Update membership, filters, and the router transform',
   },
   endpoints: {
     title: 'Endpoints',
@@ -469,6 +483,7 @@ export default function App() {
 
   const endpointFormKey = !selectedEventId && currentPage === 'endpoints' ? subTab : null;
   const sourceFormKey = !selectedEventId && currentPage === 'sources' ? subTab : null;
+  const routerFormKey = !selectedEventId && currentPage === 'routers' ? subTab : null;
   const activeKey = selectedEventId
     ? 'event-detail'
     : endpointFormKey === 'new'
@@ -479,7 +494,11 @@ export default function App() {
           ? 'source-new'
           : sourceFormKey
             ? 'source-edit'
-            : currentPage;
+            : routerFormKey === 'new'
+              ? 'router-new'
+              : routerFormKey
+                ? 'router-edit'
+                : currentPage;
   const meta = PAGE_META[activeKey] ?? PAGE_META.events;
 
   return (
@@ -551,6 +570,23 @@ export default function App() {
         <AuthTokens key={activeWorkspaceSlug} sources={sources} onChanged={loadSharedData} />
       )}
 
+      {!selectedEventId && currentPage === 'routers' && !routerFormKey && (
+        <RouterList
+          key={activeWorkspaceSlug}
+          onCreate={() => navigate({ page: 'routers', subTab: 'new' })}
+          onEdit={(id) => navigate({ page: 'routers', subTab: id })}
+          isAdmin={!authEnabled || currentUser?.role === 'admin'}
+        />
+      )}
+
+      {!selectedEventId && currentPage === 'routers' && routerFormKey && (
+        <RouterForm
+          key={`${activeWorkspaceSlug}:${routerFormKey}`}
+          routerId={routerFormKey === 'new' ? null : routerFormKey}
+          onBack={() => navigate({ page: 'routers', subTab: null })}
+        />
+      )}
+
       {!selectedEventId && currentPage === 'endpoints' && !endpointFormKey && (
         <EndpointList
           key={activeWorkspaceSlug}
@@ -564,9 +600,7 @@ export default function App() {
         <EndpointForm
           key={`${activeWorkspaceSlug}:${endpointFormKey}`}
           endpointId={endpointFormKey === 'new' ? null : endpointFormKey}
-          sources={sources}
           onBack={() => navigate({ page: 'endpoints', subTab: null })}
-          onNavigateToSources={() => handleNavigate('sources')}
         />
       )}
 

@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { firstEligibleDueSql, retryBackoffDueSql } from '../delivery/delay.js';
+import { isRedisConnected } from '../redis.js';
 import { systemState, type SystemStateSnapshot } from '../system-state.js';
 import { getBuildInfo, type BuildInfo } from '../version.js';
 
@@ -53,9 +54,9 @@ export interface ReadinessCheckResult {
 export async function evaluateReadiness(fastify: FastifyInstance): Promise<ReadinessCheckResult> {
   const sys = systemState.getState();
   const rl = fastify.rateLimiter?.getStatus() ?? {
-    backend: 'memory',
-    redis_configured: false,
-    redis_connected: false,
+    backend: 'redis' as const,
+    redis_configured: true,
+    redis_connected: isRedisConnected(),
     key_prefix: 'hookrelay:rl',
   };
   const spoolStatus = fastify.webhookSpool?.getStatus();
@@ -79,13 +80,14 @@ export async function evaluateReadiness(fastify: FastifyInstance): Promise<Readi
     pgError = 'Database not initialized';
   }
 
-  const ready = sys.mode === 'up' && pgOk;
+  const redisOk = Boolean(rl.redis_connected);
+  const ready = sys.mode === 'up' && pgOk && redisOk;
   let status: 'ok' | 'draining' | 'shutting_down' | 'unhealthy';
   if (sys.mode === 'shutting_down') {
     status = 'shutting_down';
   } else if (sys.mode === 'draining') {
     status = 'draining';
-  } else if (!pgOk) {
+  } else if (!pgOk || !redisOk) {
     status = 'unhealthy';
   } else {
     status = 'ok';

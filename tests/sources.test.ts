@@ -27,7 +27,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Sources API (/api/sources)', () => {
         circuit_failure_threshold: 5,
         circuit_cooldown_ms: 60000,
       },
-      redis: { key_prefix: 'hookrelay:rl:test' },
+      redis: { url: process.env.REDIS_URL || 'redis://localhost:6379', key_prefix: 'hookrelay:rl:test' },
       retention: {
         enabled: true,
         retention_days: 30,
@@ -200,7 +200,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Sources API (/api/sources)', () => {
     expect(blockedDelete.statusCode).toBe(409);
   });
 
-  it('deletes a source without events and detaches linked endpoints', async () => {
+  it('deletes a source without events and reports linked endpoints', async () => {
     const created = (
       await app.inject({
         method: 'POST',
@@ -209,14 +209,11 @@ describe.skipIf(!process.env.DATABASE_URL)('Sources API (/api/sources)', () => {
       })
     ).json();
 
-    const ep = (
-      await app.inject({
-        method: 'POST',
-        url: '/api/endpoints',
-        payload: { url: 'http://localhost:3000/hook', source_id: created.id },
-      })
-    ).json();
-    expect(ep.source_id).toBe(created.id);
+    await app.inject({
+      method: 'POST',
+      url: '/api/endpoints',
+      payload: { url: 'http://localhost:3000/hook' },
+    });
 
     const delRes = await app.inject({
       method: 'DELETE',
@@ -226,6 +223,6 @@ describe.skipIf(!process.env.DATABASE_URL)('Sources API (/api/sources)', () => {
     expect(delRes.json()).toEqual({ success: true, detached_endpoints: 1 });
 
     const endpoints = (await app.inject({ method: 'GET', url: '/api/endpoints' })).json();
-    expect(endpoints[0].source_id).toBeNull();
+    expect(endpoints[0].url).toBe('http://localhost:3000/hook');
   });
 });

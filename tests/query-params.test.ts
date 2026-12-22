@@ -115,6 +115,8 @@ describe('GET query-param payload flattening & construction', () => {
         id: 'del_get_1',
         event_id: 'evt_get_1',
         endpoint_id: 'ep_get_1',
+        router_id: 'rtr_1',
+        router_name: 'default',
         endpoint_url: 'https://receiver.test/notify?token=abc',
         endpoint_http_method: 'GET',
         endpoint_headers: JSON.stringify({ 'x-src': '{{source.name}}' }),
