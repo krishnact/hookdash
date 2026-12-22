@@ -167,7 +167,7 @@ With `format: pretty`, stdout is the one-line form above. The rotating file is s
 | `POSTGRES_DB` | `hookrelay` | PostgreSQL container database name (`docker-compose.yml`). |
 | `REDIS_URL` | *(unset)* | Optional Redis URL (e.g. `redis://redis:6379` or `rediss://...`). |
 | `DATA_DIR` | `./data` | Base local folder for `postgres/`, `redis/`, and `spool/` bind mounts. |
-| `PUID` / `PGID` | `1000` / `1000` | Non-root UID/GID used by the `hookrelay` and `worker` containers (`USER node`) so bind-mounted files (such as `data/spool`) are owned by your host user instead of `root`. |
+| `PUID` / `PGID` | `1000` / `1000` | Linux uid/gid for every Compose service. `scripts/init-env.sh` and `scripts/init-env.ps1` set these from the current user so Postgres, Redis, the API, ingest, and workers all write bind-mounted data as the same user. |
 | `SPOOL_DIR` | `./data/spool` (`/app/spool` in Compose) | Directory for durable write-ahead disk spool (`pending/`, `rejected/`, `recycle-bin/`, `.tmp/`). |
 | `INGEST_PORT` | `9092` | Listening port for the isolated `hookrelay ingest` service (`dist/ingest.js`). |
 | `INGEST_HOST` | `0.0.0.0` | Bind host for the isolated `hookrelay ingest` service. |
@@ -432,10 +432,10 @@ Endpoint, cron, and playground custom headers are stored as **plain JSON in Post
 |---|---|---|
 | `./data/postgres` | `/var/lib/postgresql` | PostgreSQL 19 cluster data (PG 19 requires mounting `/var/lib/postgresql`, **not** `/var/lib/postgresql/data`) |
 | `./data/redis` | `/data` | Redis append-only file (`appendonly yes`) |
-| `./data/spool` | `/app/spool` | Durable write-ahead disk spool (`pending/`, `rejected/`, `recycle-bin/`, `.tmp/`) — owned by `PUID:PGID` (`1000:1000` default) |
+| `./data/spool` | `/app/spool` | Durable write-ahead disk spool (`pending/`, `rejected/`, `recycle-bin/`, `.tmp/`) — owned by `PUID:PGID`, the same user as Postgres, Redis, ingest, and the workers |
 | `./data/wal` | `/app/wal` | Segmented append-only WAL used exclusively by the isolated `ingest` service (`wal-*.log`, `wal.checkpoint`, `auth-snapshot.json`, `rejected.log`, `recycle-bin.log`) |
 
-> **Upgrading from an older `root`-run container:** Run `sudo chown -R "$(id -u):$(id -g)" ./data/spool` once before restarting so the non-root `node` user can write to existing spool directories.
+> **Upgrading data written by another uid:** Run `scripts/init-env.sh` (or `scripts/init-env.ps1` on Windows). It records the current user's `PUID`/`PGID` and, on Linux, gives `./data` to that user. If ownership cannot be changed, run `sudo chown -R "$(id -u):$(id -g)" ./data` once before `docker compose up`.
 
 **Backup PostgreSQL (online, consistent):**
 

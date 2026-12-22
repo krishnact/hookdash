@@ -1,14 +1,20 @@
 services:
   postgres:
     image: postgres:19
+    # Root only long enough for scripts/postgres-as-user.sh to drop to PUID:PGID.
+    user: "0:0"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-hookrelay}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hookrelay}
       POSTGRES_DB: ${POSTGRES_DB:-hookrelay}
+      HOST_UID: ${PUID:-1000}
+      HOST_GID: ${PGID:-1000}
+    entrypoint: ["/bin/sh", "/usr/local/bin/postgres-as-user.sh"]
     volumes:
       - ${DATA_DIR:-./data}/postgres:/var/lib/postgresql
+      - ./scripts/postgres-as-user.sh:/usr/local/bin/postgres-as-user.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-hookrelay} -d $${POSTGRES_DB:-hookrelay}"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER:-hookrelay} -d $${POSTGRES_DB:-hookrelay}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -16,6 +22,7 @@ services:
 
   redis:
     image: redis:7-alpine
+    user: "${PUID:-1000}:${PGID:-1000}"
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - ${DATA_DIR:-./data}/redis:/data

@@ -10,6 +10,7 @@ import { EventDetail } from './components/EventDetail.tsx';
 import { SourceList } from './components/SourceList.tsx';
 import { AuthTokens } from './components/AuthTokens.tsx';
 import { EndpointList } from './components/EndpointList.tsx';
+import { EndpointForm } from './components/EndpointForm.tsx';
 import { Playground } from './components/Playground.tsx';
 import { CronJobs } from './components/CronJobs.tsx';
 import { Diagnostics } from './components/Diagnostics.tsx';
@@ -55,6 +56,14 @@ const PAGE_META: Record<string, { title: string; subtitle: string }> = {
   endpoints: {
     title: 'Endpoints',
     subtitle: 'Manage targets, event filters, rate limits, batching, and payload transforms',
+  },
+  'endpoint-new': {
+    title: 'New Endpoint',
+    subtitle: 'Route webhooks to an HTTP target',
+  },
+  'endpoint-edit': {
+    title: 'Edit Endpoint',
+    subtitle: 'Update the destination, HTTP client, and delivery behavior',
   },
   playground: {
     title: 'Playground',
@@ -449,7 +458,14 @@ export default function App() {
     return <LoginPage onSuccess={handleLoginSuccess} />;
   }
 
-  const activeKey = selectedEventId ? 'event-detail' : currentPage;
+  const endpointFormKey = !selectedEventId && currentPage === 'endpoints' ? subTab : null;
+  const activeKey = selectedEventId
+    ? 'event-detail'
+    : endpointFormKey === 'new'
+      ? 'endpoint-new'
+      : endpointFormKey
+        ? 'endpoint-edit'
+        : currentPage;
   const meta = PAGE_META[activeKey] ?? PAGE_META.events;
 
   return (
@@ -510,12 +526,22 @@ export default function App() {
         <AuthTokens key={activeWorkspaceSlug} sources={sources} onChanged={loadSharedData} />
       )}
 
-      {!selectedEventId && currentPage === 'endpoints' && (
+      {!selectedEventId && currentPage === 'endpoints' && !endpointFormKey && (
         <EndpointList
           key={activeWorkspaceSlug}
-          sources={sources}
-          onNavigateToSources={() => handleNavigate('sources')}
+          onCreate={() => navigate({ page: 'endpoints', subTab: 'new' })}
+          onEdit={(id) => navigate({ page: 'endpoints', subTab: id })}
           isAdmin={!authEnabled || currentUser?.role === 'admin'}
+        />
+      )}
+
+      {!selectedEventId && currentPage === 'endpoints' && endpointFormKey && (
+        <EndpointForm
+          key={`${activeWorkspaceSlug}:${endpointFormKey}`}
+          endpointId={endpointFormKey === 'new' ? null : endpointFormKey}
+          sources={sources}
+          onBack={() => navigate({ page: 'endpoints', subTab: null })}
+          onNavigateToSources={() => handleNavigate('sources')}
         />
       )}
 
