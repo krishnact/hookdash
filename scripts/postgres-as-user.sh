@@ -2,7 +2,14 @@
 # Start official Postgres as HOST_UID:HOST_GID.
 # The image entrypoint only drops to its built-in postgres user when launched as
 # root, and initdb refuses a uid that has no passwd entry. This wrapper adds
-# that entry, then execs the real entrypoint as the host user.
+# that entry, gives the socket directory to the host user, then execs the real
+# entrypoint as that user.
+#
+# Do not override unix_socket_directories. During first init the official
+# entrypoint runs pg_ctl and psql against the default socket path
+# (/run/postgresql). Moving the socket to /tmp lets initdb finish and then
+# skips CREATE DATABASE, so later starts fail with:
+#   FATAL: database "hookrelay" does not exist
 set -eu
 
 uid="${HOST_UID:-1000}"
@@ -14,7 +21,7 @@ if ! printf '%s' "$uid$gid" | grep -Eq '^[0-9]+$'; then
 fi
 
 if [ "$(id -u)" != "0" ]; then
-  exec docker-entrypoint.sh postgres -c unix_socket_directories=/tmp
+  exec docker-entrypoint.sh postgres
 fi
 
 has_id() {
@@ -30,9 +37,11 @@ if ! has_id /etc/passwd "$uid"; then
   useradd -u "$uid" -g "$gid" -M -d /var/lib/postgresql -s /usr/sbin/nologin hookrelay
 fi
 
-mkdir -p /var/lib/postgresql
+mkdir -p /var/lib/postgresql /run/postgresql
 chown -R "$uid:$gid" /var/lib/postgresql
+# The image creates /run/postgresql as postgres:postgres. The host uid must own
+# it so the entrypoint chmod succeeds and Postgres can create its socket there.
+chown "$uid:$gid" /run/postgresql
+chmod 3777 /run/postgresql
 
-# /tmp is writable by any uid. The image's /var/run/postgresql is owned by the
-# built-in postgres user, so a host uid cannot create a socket there.
-exec gosu "$uid:$gid" docker-entrypoint.sh postgres -c unix_socket_directories=/tmp
+exec gosu "$uid:$gid" docker-entrypoint.sh postgres
