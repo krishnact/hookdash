@@ -40,8 +40,15 @@ export function parseLocation(pathname: string): ParsedRoute {
     case 'analytics':
     case 'stats':
       return { page: 'stats', eventId: null, subTab: null };
-    case 'sources':
-      return { page: 'sources', eventId: null, subTab: null };
+    case 'sources': {
+      const sourceKey = segments[1];
+      if (!sourceKey) return { page: 'sources', eventId: null, subTab: null };
+      try {
+        return { page: 'sources', eventId: null, subTab: decodeURIComponent(sourceKey) };
+      } catch {
+        return { page: 'sources', eventId: null, subTab: sourceKey };
+      }
+    }
     case 'tokens':
       return { page: 'tokens', eventId: null, subTab: null };
     case 'endpoints': {
@@ -102,6 +109,9 @@ export function buildPath(route: {
   }
   if (route.page === 'endpoints') {
     return route.subTab ? `/endpoints/${encodeURIComponent(route.subTab)}` : '/endpoints';
+  }
+  if (route.page === 'sources') {
+    return route.subTab ? `/sources/${encodeURIComponent(route.subTab)}` : '/sources';
   }
   return `/${route.page}`;
 }

@@ -8,6 +8,7 @@ import {
 } from './components/EventList.tsx';
 import { EventDetail } from './components/EventDetail.tsx';
 import { SourceList } from './components/SourceList.tsx';
+import { SourceForm } from './components/SourceForm.tsx';
 import { AuthTokens } from './components/AuthTokens.tsx';
 import { EndpointList } from './components/EndpointList.tsx';
 import { EndpointForm } from './components/EndpointForm.tsx';
@@ -48,6 +49,14 @@ const PAGE_META: Record<string, { title: string; subtitle: string }> = {
   sources: {
     title: 'Sources',
     subtitle: 'Create and configure webhook ingestion sources without YAML editing',
+  },
+  'source-new': {
+    title: 'New Source',
+    subtitle: 'Create a webhook ingestion source',
+  },
+  'source-edit': {
+    title: 'Edit Source',
+    subtitle: 'Update the provider, signing, and ingestion settings',
   },
   tokens: {
     title: 'Auth Tokens',
@@ -459,13 +468,18 @@ export default function App() {
   }
 
   const endpointFormKey = !selectedEventId && currentPage === 'endpoints' ? subTab : null;
+  const sourceFormKey = !selectedEventId && currentPage === 'sources' ? subTab : null;
   const activeKey = selectedEventId
     ? 'event-detail'
     : endpointFormKey === 'new'
       ? 'endpoint-new'
       : endpointFormKey
         ? 'endpoint-edit'
-        : currentPage;
+        : sourceFormKey === 'new'
+          ? 'source-new'
+          : sourceFormKey
+            ? 'source-edit'
+            : currentPage;
   const meta = PAGE_META[activeKey] ?? PAGE_META.events;
 
   return (
@@ -514,11 +528,22 @@ export default function App() {
         </>
       )}
 
-      {!selectedEventId && currentPage === 'sources' && (
+      {!selectedEventId && currentPage === 'sources' && !sourceFormKey && (
         <SourceList
           key={activeWorkspaceSlug}
           onSourcesChange={loadSharedData}
+          onCreate={() => navigate({ page: 'sources', subTab: 'new' })}
+          onEdit={(id) => navigate({ page: 'sources', subTab: id })}
           isAdmin={!authEnabled || currentUser?.role === 'admin'}
+        />
+      )}
+
+      {!selectedEventId && currentPage === 'sources' && sourceFormKey && (
+        <SourceForm
+          key={`${activeWorkspaceSlug}:${sourceFormKey}`}
+          sourceId={sourceFormKey === 'new' ? null : sourceFormKey}
+          onBack={() => navigate({ page: 'sources', subTab: null })}
+          onSaved={loadSharedData}
         />
       )}
 
