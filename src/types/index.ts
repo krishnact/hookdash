@@ -120,6 +120,7 @@ export interface SourceConfig {
   provider: string;
   signing_secret?: string;
   rate_limit?: RateLimitConfig;
+  allow_get?: boolean;
   endpoints: EndpointConfig[];
 }
 
@@ -149,6 +150,18 @@ export interface EndpointConfig {
   drain_policy?: DrainPolicy;
   batch?: BatchConfig;
   transform?: string;
+  http_method?: 'POST' | 'GET';
+}
+
+export interface RouterConfig {
+  name: string;
+  notes?: string;
+  events?: string[];
+  transform?: string;
+  sources: string[];
+  endpoints: string[];
+  active?: boolean;
+  is_default?: boolean;
 }
 
 export interface RedisConfig {
@@ -209,6 +222,8 @@ export interface HookRelayConfig {
   retention: RetentionConfig;
   logging?: LoggingConfig;
   sources: SourceConfig[];
+  endpoints: EndpointConfig[];
+  routers: RouterConfig[];
 }
 
 // ─── Provider Interface ─────────────────────────────────────────

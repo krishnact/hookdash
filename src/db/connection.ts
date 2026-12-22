@@ -1,7 +1,8 @@
 import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from 'pg';
 import { randomBytes } from 'node:crypto';
 import { SCHEMA_SQL } from './schema.js';
-import type { HookRelayConfig } from '../types/index.js';
+import type { EndpointConfig, HookRelayConfig } from '../types/index.js';
+import { validateTransformScript } from '../delivery/transform.js';
 import { parseEndpointHttpSettings } from '../delivery/http-client.js';
 import { parseArtifactName, parseArtifactNotes } from '../artifact-meta.js';
 import { attachEndpointToDefaultRouter, attachSourceToDefaultRouter, ensureDefaultRouter } from '../default-router.js';
@@ -120,28 +121,93 @@ export async function closeDatabase(): Promise<void> {
   }
 }
 
+async function seedEndpoint(
+  client: Pool | PoolClient,
+  config: HookRelayConfig,
+  endpoint: EndpointConfig,
+): Promise<void> {
+  const existing = await client.query<{ id: string }>(
+    'SELECT id FROM endpoints WHERE workspace_id = $1 AND url = $2',
+    ['ws_default', endpoint.url],
+  );
+  if (existing.rows[0]) {
+    await attachEndpointToDefaultRouter(client, 'ws_default', existing.rows[0].id);
+    return;
+  }
+  const http = parseEndpointHttpSettings(
+    {
+      timeout_ms: endpoint.timeout_ms,
+      connect_timeout_ms: endpoint.connect_timeout_ms,
+      allow_insecure_tls: endpoint.allow_insecure_tls,
+    },
+    { defaultTimeoutMs: config.delivery.default_timeout },
+  );
+  if (!http.ok) {
+    throw new Error(`Endpoint ${endpoint.url}: ${http.error}`);
+  }
+  const endpointName = parseArtifactName(endpoint.name);
+  if (!endpointName.ok) throw new Error(`Endpoint ${endpoint.url}: ${endpointName.error}`);
+  const endpointNotes = parseArtifactNotes(endpoint.notes);
+  if (!endpointNotes.ok) throw new Error(`Endpoint ${endpoint.url}: ${endpointNotes.error}`);
+  const endpointId = generateId('ep_');
+  await client.query(
+    `INSERT INTO endpoints (
+       id, workspace_id, url, name, notes, http_method, event_filter, headers, timeout_ms, max_retries,
+       rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms,
+       drain_policy, batch_size, batch_window_ms, transform_script,
+       connect_timeout_ms, allow_insecure_tls
+     ) VALUES ($1, 'ws_default', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
+    [
+      endpointId,
+      endpoint.url,
+      endpointName.value,
+      endpointNotes.value,
+      endpoint.http_method === 'GET' ? 'GET' : 'POST',
+      endpoint.events ? JSON.stringify(endpoint.events) : null,
+      endpoint.headers ? JSON.stringify(endpoint.headers) : null,
+      http.value.timeoutMs,
+      endpoint.max_retries ?? config.delivery.default_max_retries,
+      endpoint.rate_limit?.count ?? null,
+      endpoint.rate_limit?.window_sec ?? null,
+      endpoint.max_in_flight ?? null,
+      endpoint.initial_delay_ms ?? 0,
+      endpoint.drain_policy ?? 'fifo',
+      endpoint.batch?.size ?? null,
+      endpoint.batch?.window_ms ?? null,
+      endpoint.transform ?? null,
+      http.value.connectTimeoutMs,
+      http.value.allowInsecureTls ? 1 : 0,
+    ],
+  );
+  await attachEndpointToDefaultRouter(client, 'ws_default', endpointId);
+}
+
 /**
- * Seed sources and endpoints defined in YAML config into PostgreSQL.
+ * Seed sources, endpoints, and routers defined in YAML config into PostgreSQL.
  */
 export async function seedFromConfig(config: HookRelayConfig): Promise<void> {
-  if (config.sources.length === 0) {
+  const sources = config.sources ?? [];
+  const topEndpoints = config.endpoints ?? [];
+  const routers = config.routers ?? [];
+  if (sources.length === 0 && topEndpoints.length === 0 && routers.length === 0) {
     console.log('[hookrelay] Seeded 0 source(s) from config');
     return;
   }
 
   await withTransaction(async (client) => {
-    for (const source of config.sources) {
+    for (const source of sources) {
       const sourceNotes = parseArtifactNotes(source.notes);
       if (!sourceNotes.ok) throw new Error(`Source ${source.name}: ${sourceNotes.error}`);
       const sourceRes = await client.query<{ id: string }>(
-        `INSERT INTO sources (id, workspace_id, name, notes, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active)
-         VALUES ($1, 'ws_default', $2, $3, $4, $5, $6, $7, 1)
+        `INSERT INTO sources (id, workspace_id, name, notes, provider, signing_secret, rate_limit_count, rate_limit_window_sec, allow_get, active)
+         VALUES ($1, 'ws_default', $2, $3, $4, $5, $6, $7, $8, 1)
          ON CONFLICT (workspace_id, name) DO UPDATE SET
            notes = EXCLUDED.notes,
            provider = EXCLUDED.provider,
            signing_secret = EXCLUDED.signing_secret,
            rate_limit_count = EXCLUDED.rate_limit_count,
-           rate_limit_window_sec = EXCLUDED.rate_limit_window_sec
+           rate_limit_window_sec = EXCLUDED.rate_limit_window_sec,
+           allow_get = EXCLUDED.allow_get
          RETURNING id`,
         [
           generateId('src_'),
@@ -151,69 +217,126 @@ export async function seedFromConfig(config: HookRelayConfig): Promise<void> {
           source.signing_secret ?? null,
           source.rate_limit?.count ?? null,
           source.rate_limit?.window_sec ?? null,
+          source.allow_get ? 1 : 0,
         ],
       );
 
       const sourceId = sourceRes.rows[0].id;
       await attachSourceToDefaultRouter(client, 'ws_default', sourceId);
 
-      for (const endpoint of source.endpoints) {
-        const existing = await client.query<{ id: string }>(
-          'SELECT id FROM endpoints WHERE workspace_id = $1 AND url = $2',
-          ['ws_default', endpoint.url],
-        );
-        if (existing.rows[0]) {
-          await attachEndpointToDefaultRouter(client, 'ws_default', existing.rows[0].id);
-        } else {
-          const http = parseEndpointHttpSettings(
-            {
-              timeout_ms: endpoint.timeout_ms,
-              connect_timeout_ms: endpoint.connect_timeout_ms,
-              allow_insecure_tls: endpoint.allow_insecure_tls,
-            },
-            { defaultTimeoutMs: config.delivery.default_timeout },
-          );
-          if (!http.ok) {
-            throw new Error(`Endpoint ${endpoint.url}: ${http.error}`);
-          }
-          const endpointName = parseArtifactName(endpoint.name);
-          if (!endpointName.ok) throw new Error(`Endpoint ${endpoint.url}: ${endpointName.error}`);
-          const endpointNotes = parseArtifactNotes(endpoint.notes);
-          if (!endpointNotes.ok) throw new Error(`Endpoint ${endpoint.url}: ${endpointNotes.error}`);
-          const endpointId = generateId('ep_');
-          await client.query(
-            `INSERT INTO endpoints (
-               id, workspace_id, url, name, notes, event_filter, headers, timeout_ms, max_retries,
-               rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms,
-               drain_policy, batch_size, batch_window_ms, transform_script,
-               connect_timeout_ms, allow_insecure_tls
-             ) VALUES ($1, 'ws_default', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
-            [
-              endpointId,
-              endpoint.url,
-              endpointName.value,
-              endpointNotes.value,
-              endpoint.events ? JSON.stringify(endpoint.events) : null,
-              endpoint.headers ? JSON.stringify(endpoint.headers) : null,
-              http.value.timeoutMs,
-              endpoint.max_retries ?? config.delivery.default_max_retries,
-              endpoint.rate_limit?.count ?? null,
-              endpoint.rate_limit?.window_sec ?? null,
-              endpoint.max_in_flight ?? null,
-              endpoint.initial_delay_ms ?? 0,
-              endpoint.drain_policy ?? 'fifo',
-              endpoint.batch?.size ?? null,
-              endpoint.batch?.window_ms ?? null,
-              endpoint.transform ?? null,
-              http.value.connectTimeoutMs,
-              http.value.allowInsecureTls ? 1 : 0,
-            ],
-          );
-          await attachEndpointToDefaultRouter(client, 'ws_default', endpointId);
-        }
+      for (const endpoint of source.endpoints ?? []) {
+        await seedEndpoint(client, config, endpoint);
       }
+    }
+
+    for (const endpoint of topEndpoints) {
+      await seedEndpoint(client, config, endpoint);
+    }
+
+    const defaultRouterId = await ensureDefaultRouter(client, 'ws_default');
+    const claimedSourceIds = new Set<string>();
+    const claimedEndpointIds = new Set<string>();
+
+    for (const router of routers) {
+      const notes = parseArtifactNotes(router.notes);
+      if (!notes.ok) throw new Error(`Router ${router.name}: ${notes.error}`);
+      const transform =
+        typeof router.transform === 'string' && router.transform.trim() ? router.transform : null;
+      if (transform) {
+        const syntaxError = validateTransformScript(transform);
+        if (syntaxError) throw new Error(`Router ${router.name}: ${syntaxError}`);
+      }
+
+      const isDefault = Boolean(router.is_default) || router.name === 'default';
+      let routerId = isDefault ? defaultRouterId : null;
+      if (!routerId) {
+        const existing = await client.query<{ id: string }>(
+          'SELECT id FROM routers WHERE workspace_id = $1 AND name = $2',
+          ['ws_default', router.name],
+        );
+        routerId = existing.rows[0]?.id ?? null;
+      }
+
+      if (routerId) {
+        await client.query(
+          `UPDATE routers
+           SET name = $1, notes = $2, event_filter = $3, transform_script = $4, active = $5
+           WHERE id = $6 AND workspace_id = $7`,
+          [
+            isDefault ? 'default' : router.name,
+            notes.value,
+            router.events ? JSON.stringify(router.events) : null,
+            transform,
+            router.active === false ? 0 : 1,
+            routerId,
+            'ws_default',
+          ],
+        );
+      } else {
+        routerId = generateId('rtr_');
+        await client.query(
+          `INSERT INTO routers (id, workspace_id, name, notes, event_filter, transform_script, is_default, active)
+           VALUES ($1, 'ws_default', $2, $3, $4, $5, 0, $6)`,
+          [
+            routerId,
+            router.name,
+            notes.value,
+            router.events ? JSON.stringify(router.events) : null,
+            transform,
+            router.active === false ? 0 : 1,
+          ],
+        );
+      }
+
+      await client.query('DELETE FROM router_sources WHERE router_id = $1', [routerId]);
+      await client.query('DELETE FROM router_endpoints WHERE router_id = $1', [routerId]);
+
+      for (const sourceName of router.sources ?? []) {
+        const sourceRes = await client.query<{ id: string }>(
+          'SELECT id FROM sources WHERE workspace_id = $1 AND name = $2',
+          ['ws_default', sourceName],
+        );
+        if (!sourceRes.rows[0]) {
+          throw new Error(`Router ${router.name}: missing source "${sourceName}"`);
+        }
+        await client.query(
+          'INSERT INTO router_sources (router_id, source_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+          [routerId, sourceRes.rows[0].id],
+        );
+        if (!isDefault) claimedSourceIds.add(sourceRes.rows[0].id);
+      }
+
+      for (const endpointUrl of router.endpoints ?? []) {
+        const endpointRes = await client.query<{ id: string }>(
+          'SELECT id FROM endpoints WHERE workspace_id = $1 AND url = $2',
+          ['ws_default', endpointUrl],
+        );
+        if (!endpointRes.rows[0]) {
+          throw new Error(`Router ${router.name}: missing endpoint "${endpointUrl}"`);
+        }
+        await client.query(
+          'INSERT INTO router_endpoints (router_id, endpoint_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+          [routerId, endpointRes.rows[0].id],
+        );
+        if (!isDefault) claimedEndpointIds.add(endpointRes.rows[0].id);
+      }
+    }
+
+    for (const sourceId of claimedSourceIds) {
+      await client.query('DELETE FROM router_sources WHERE router_id = $1 AND source_id = $2', [
+        defaultRouterId,
+        sourceId,
+      ]);
+    }
+    for (const endpointId of claimedEndpointIds) {
+      await client.query('DELETE FROM router_endpoints WHERE router_id = $1 AND endpoint_id = $2', [
+        defaultRouterId,
+        endpointId,
+      ]);
     }
   });
 
-  console.log(`[hookrelay] Seeded ${config.sources.length} source(s) from config`);
+  console.log(
+    `[hookrelay] Seeded ${sources.length} source(s), ${topEndpoints.length} top-level endpoint(s), ${routers.length} router(s) from config`,
+  );
 }

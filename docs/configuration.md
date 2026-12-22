@@ -17,7 +17,7 @@ Strings in YAML support `${ENV_VAR}` interpolation.
 
 `hookrelay.config.yml` is **strictly optional** — normal configuration, sources, endpoints, users, SSO providers, and live runtime limits are all managed via `.env` and the Web UI (persisted in PostgreSQL).
 
-If you prefer declarative GitOps seeding of starter sources and endpoints, an example file is available at [`examples/hookrelay.config.example.yml`](../examples/hookrelay.config.example.yml). To opt in under Docker Compose, uncomment the `./hookrelay.config.yml:/app/hookrelay.config.yml:ro` mount in `docker-compose.yml`.
+If you prefer declarative GitOps seeding of starter sources, endpoints, and routers, an example file is available at [`examples/hookrelay.config.example.yml`](../examples/hookrelay.config.example.yml). To opt in under Docker Compose, uncomment the `./hookrelay.config.yml:/app/hookrelay.config.yml:ro` mount in `docker-compose.yml`. Nested `sources[].endpoints` still seed onto the default router. Top-level `endpoints` and `routers` describe n×n mapping explicitly.
 
 ```yaml
 server:
@@ -41,9 +41,9 @@ delivery:
   circuit_failure_threshold: 5   # consecutive failures to open circuit (1-100, default: 5)
   circuit_cooldown_ms: 60000     # open circuit cooldown in ms (1000-3600000, default: 60000)
 
-# Optional Redis for distributed rate limiting (falls back to memory if unreachable)
+# Redis is required for routing cache and distributed rate limiting
 redis:
-  url: ${REDIS_URL}
+  url: ${REDIS_URL}              # default: redis://localhost:6379
   key_prefix: hookrelay:rl        # default: hookrelay:rl
 
 # Automatic PostgreSQL event retention cleanup
@@ -54,7 +54,7 @@ retention:
   cleanup_interval_minutes: 60   # 5-1440, default: 60
   batch_size: 500                # 50-5000, default: 500
 
-# Optional seeded sources (can also be managed completely in the Dashboard UI)
+# Optional seeded sources, endpoints, and routers (can also be managed completely in the Dashboard UI)
 sources:
   - name: stripe                 # lowercase alphanumeric + hyphens only
     provider: stripe             # stripe | github | twilio | shopify | generic
@@ -62,32 +62,41 @@ sources:
     rate_limit:
       count: 100                 # max incoming events per window (1-100000)
       window_sec: 60             # window duration in seconds (1-86400)
-    endpoints:
-      - url: https://api.example.com/webhooks/stripe
-        events: ["payment_intent.*", "charge.*"]
-        headers:
-          X-Custom-Source: hookrelay
-        timeout_ms: 15000        # total HTTP timeout, 1000-120000 (default 30000)
-        connect_timeout_ms: 5000 # TCP/TLS handshake timeout, 100-120000, must be <= timeout_ms (default min(10000, timeout_ms))
-        allow_insecure_tls: false # accept self-signed certificates for this endpoint only (default false)
-        max_retries: 8
-        max_in_flight: 10        # optional per-endpoint override (1-500)
-        initial_delay_ms: 0      # optional delay after receipt time in ms (0-86400000; 0 = immediate)
-        drain_policy: fifo       # fifo (default) | lifo | random
-        rate_limit:
-          count: 5               # max outbound deliveries per window
-          window_sec: 60
-        batch:
-          size: 10               # 2-500 events per batched POST
-          window_ms: 2000        # 100-300000 ms max wait before flushing partial batch
-        transform: |
-          if (matchField('data.object.currency', 'neq', 'usd')) {
-            return { drop: true, reason: 'non-USD event skipped' };
-          }
-          return {
-            payload: { type: event_type, id: payload.id, amount: getField('data.object.amount', 0) },
-            headers: { ...headers, 'x-transformed': 'true' }
-          };
+
+endpoints:
+  - url: https://api.example.com/webhooks/stripe
+    events: ["payment_intent.*", "charge.*"]
+    headers:
+      X-Custom-Source: hookrelay
+    timeout_ms: 15000            # total HTTP timeout, 1000-120000 (default 30000)
+    connect_timeout_ms: 5000     # TCP/TLS handshake timeout, 100-120000, must be <= timeout_ms (default min(10000, timeout_ms))
+    allow_insecure_tls: false    # accept self-signed certificates for this endpoint only (default false)
+    max_retries: 8
+    max_in_flight: 10            # optional per-endpoint override (1-500)
+    initial_delay_ms: 0          # optional delay after receipt time in ms (0-86400000; 0 = immediate)
+    drain_policy: fifo           # fifo (default) | lifo | random
+    rate_limit:
+      count: 5                   # max outbound deliveries per window
+      window_sec: 60
+    batch:
+      size: 10                   # 2-500 events per batched POST
+      window_ms: 2000            # 100-300000 ms max wait before flushing partial batch
+    transform: |
+      if (matchField('data.object.currency', 'neq', 'usd')) {
+        return { drop: true, reason: 'non-USD event skipped' };
+      }
+      return {
+        payload: { type: event_type, id: payload.id, amount: getField('data.object.amount', 0), router: router.name },
+        headers: { ...headers, 'x-transformed': 'true' }
+      };
+
+routers:
+  - name: stripe-payments
+    sources: [stripe]
+    endpoints: [https://api.example.com/webhooks/stripe]
+    events: ["payment_intent.*", "charge.*"]
+    transform: |
+      return { ...payload, routed_by: router.name };
 ```
 
 > **Note:** Retry, delivery, `default_max_in_flight`, and retention settings edited in the Dashboard (**Operations → Settings**) are persisted in PostgreSQL (`settings` table) and override YAML defaults at runtime without restarting. Disabling a YAML-seeded source in the UI also persists across restarts.
@@ -165,7 +174,7 @@ With `format: pretty`, stdout is the one-line form above. The rotating file is s
 | `POSTGRES_USER` | `hookrelay` | PostgreSQL container user (`docker-compose.yml`). |
 | `POSTGRES_PASSWORD` | `hookrelay` | PostgreSQL container password (`docker-compose.yml`). |
 | `POSTGRES_DB` | `hookrelay` | PostgreSQL container database name (`docker-compose.yml`). |
-| `REDIS_URL` | *(unset)* | Optional Redis URL (e.g. `redis://redis:6379` or `rediss://...`). |
+| `REDIS_URL` | `redis://localhost:6379` | Required Redis URL (e.g. `redis://redis:6379` or `rediss://...`). Used for the routing cache and distributed rate limits. |
 | `DATA_DIR` | `./data` | Base local folder for `postgres/`, `redis/`, and `spool/` bind mounts. |
 | `PUID` / `PGID` | `1000` / `1000` | Linux uid/gid for every Compose service. `scripts/init-env.sh` and `scripts/init-env.ps1` set these from the current user so Postgres, Redis, the API, ingest, and workers all write bind-mounted data as the same user. |
 | `SPOOL_DIR` | `./data/spool` (`/app/spool` in Compose) | Directory for durable write-ahead disk spool (`pending/`, `rejected/`, `recycle-bin/`, `.tmp/`). |
@@ -213,7 +222,16 @@ To prevent runaway floods from filling the disk or stalling `/api/health` and th
 
 ### Prometheus Telemetry & Alerting
 
-`GET /metrics` exposes spool warning and recycle-bin gauges/counters:
+`GET /metrics` exposes queue, artifact, Redis, and spool gauges/counters. Redis is required; `hookrelay_redis_connected` and `hookrelay_rate_limiter_redis_connected` are `1` when the shared Redis client is connected.
+
+| Metric | Type | Description |
+|---|---|---|
+| `hookrelay_sources_active` | gauge | Active sources |
+| `hookrelay_routers_active` | gauge | Active routers |
+| `hookrelay_endpoints_active` | gauge | Active endpoints |
+| `hookrelay_redis_connected` | gauge | `1` if the required Redis client is connected |
+
+Spool warning and recycle-bin metrics:
 
 | Metric | Type | Description |
 |---|---|---|
@@ -342,14 +360,15 @@ Both Endpoint **Custom Headers (JSON)** (`{{path}}` / `{{path || "fallback"}}`) 
 | Variable / Path | Example | Description |
 |---|---|---|
 | `source.id`, `source.name`, `source.provider` | `{{source.name}}` | Source ID, slug name, and provider (`stripe`, `github`, etc.) |
-| `endpoint.id`, `endpoint.url`, `endpoint.source_id`, `endpoint.drain_policy`, `endpoint.batch_size`, `endpoint.batch_window_ms` | `{{endpoint.id}}` | Target endpoint metadata |
+| `endpoint.id`, `endpoint.url`, `endpoint.drain_policy`, `endpoint.batch_size`, `endpoint.batch_window_ms` | `{{endpoint.id}}` | Target endpoint metadata |
+| `router.id`, `router.name` | `{{router.name}}` | Router that selected this delivery |
 | `workspace.id`, `workspace.slug` | `{{workspace.slug}}` | Active workspace/project namespace |
 | `request.headers.<name>` | `{{request.headers.x-github-event}}` | Incoming request headers (lowercased) |
 | `request.content_type`, `request.received_at`, `request.raw_body`, `request.signature_valid` | `{{request.signature_valid}}` | Incoming HTTP request metadata |
 | `event.id`, `event.type`, `event.received_at`, `event.content_type`, `event.signature_valid` | `{{event.type \|\| "unknown"}}` | Persisted event metadata |
 | `delivery.id`, `delivery.attempt`, `delivery.attempts`, `delivery.is_batch`, `delivery.batch_size` | `{{delivery.attempt}}` | Delivery attempt metadata (`attempt` is 1-indexed) |
 | `payload.<path>` | `{{payload.data.object.id}}` | Parsed JSON payload fields (dot-notation & array indices like `payload.items.0.sku`) |
-| Flat aliases | `{{source_name}}`, `{{event_type}}`, `{{event_id}}`, `{{endpoint_id}}`, `{{workspace_slug}}`, `{{delivery_id}}` | Shorthand aliases for common fields |
+| Flat aliases | `{{source_name}}`, `{{router_name}}`, `{{event_type}}`, `{{event_id}}`, `{{endpoint_id}}`, `{{workspace_slug}}`, `{{delivery_id}}` | Shorthand aliases for common fields |
 
 **Example — Endpoint Custom Headers (JSON) with context templates:**
 
@@ -478,6 +497,6 @@ sh scripts/import-data.sh hookrelay-migration-*.tar.gz
 
 ### One-Click Config Backup (UI & API)
 
-In **Operations → Settings → Backup & Restore** (or via `/api/backup/export` & `/api/backup/import`), download a portable `hookrelay-backup-YYYY-MM-DD.json` containing all sources, endpoints, hashed auth tokens, settings, and cron jobs.
+In **Operations → Settings → Backup & Restore** (or via `/api/backup/export` & `/api/backup/import`), download a portable `hookrelay-backup-YYYY-MM-DD.json` containing all sources, endpoints, routers, hashed auth tokens, settings, and cron jobs.
 - Optionally check **Include pending & retrying events** to carry over queued work.
 - **Delivered (`success`) events are never exported or imported.**

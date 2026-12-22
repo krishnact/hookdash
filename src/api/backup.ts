@@ -21,7 +21,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
   const { db } = fastify;
 
   // GET /api/backup/export?include_pending_events=false&include_secrets=false
-  // Exports workspace configuration (sources, endpoints, auth_tokens hashes, settings, cron_jobs).
+  // Exports workspace configuration (sources, endpoints, routers, auth_tokens hashes, settings, cron_jobs).
   // Optionally exports ONLY pending/retrying events — NEVER delivered ('success') events.
   fastify.get('/export', async (request, reply) => {
     const ws = await requireWorkspace(request, reply, db);
@@ -35,12 +35,12 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
 
     const [sourcesRes, endpointsRes, tokensRes, settingsRes, cronRes, routersRes] = await Promise.all([
       db.query(
-        `SELECT name, notes, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active
+        `SELECT name, notes, provider, signing_secret, rate_limit_count, rate_limit_window_sec, allow_get, active
          FROM sources WHERE workspace_id = $1 ORDER BY name ASC`,
         [ws.id],
       ),
       db.query(
-        `SELECT e.url, e.name, e.notes, e.event_filter, e.headers, e.timeout_ms,
+        `SELECT e.url, e.name, e.notes, e.http_method, e.event_filter, e.headers, e.timeout_ms,
                 e.connect_timeout_ms, e.allow_insecure_tls,
                 e.max_retries, e.rate_limit_count, e.rate_limit_window_sec,
                 e.max_in_flight, e.initial_delay_ms, e.drain_policy, e.batch_size, e.batch_window_ms,
@@ -174,12 +174,14 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           ...(includeSecrets && r.signing_secret ? { signing_secret: r.signing_secret } : {}),
           rate_limit_count: r.rate_limit_count ?? null,
           rate_limit_window_sec: r.rate_limit_window_sec ?? null,
+          allow_get: Number(r.allow_get) === 1,
           active: Number(r.active) === 1,
         })),
         endpoints: endpointsRes.rows.map((ep: any) => ({
           url: ep.url,
           name: ep.name ?? null,
           notes: ep.notes ?? null,
+          http_method: ep.http_method === 'GET' ? 'GET' : 'POST',
           event_filter: ep.event_filter ? JSON.parse(ep.event_filter) : null,
           headers: ep.headers ? JSON.parse(ep.headers) : null,
           timeout_ms: ep.timeout_ms,
@@ -289,14 +291,16 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
                  signing_secret = COALESCE($2, signing_secret),
                  rate_limit_count = $3,
                  rate_limit_window_sec = $4,
-                 active = $5,
-                 notes = $6
-             WHERE id = $7 AND workspace_id = $8`,
+                 allow_get = $5,
+                 active = $6,
+                 notes = $7
+             WHERE id = $8 AND workspace_id = $9`,
             [
               s.provider || 'generic',
               s.signing_secret ?? null,
               s.rate_limit_count ?? null,
               s.rate_limit_window_sec ?? null,
+              s.allow_get ? 1 : 0,
               s.active === false ? 0 : 1,
               sourceNotes.value,
               existingId,
@@ -306,8 +310,8 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
         } else {
           const newId = `src_${nanoid(12)}`;
           await client.query(
-            `INSERT INTO sources (id, workspace_id, name, notes, provider, signing_secret, rate_limit_count, rate_limit_window_sec, active)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+            `INSERT INTO sources (id, workspace_id, name, notes, provider, signing_secret, rate_limit_count, rate_limit_window_sec, allow_get, active)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
             [
               newId,
               ws.id,
@@ -317,6 +321,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
               s.signing_secret ?? null,
               s.rate_limit_count ?? null,
               s.rate_limit_window_sec ?? null,
+              s.allow_get ? 1 : 0,
               s.active === false ? 0 : 1,
             ],
           );
@@ -382,18 +387,24 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           summary.warnings.push(`Endpoint ${ep.url}: ${endpointNotes.error}`);
           continue;
         }
+        const httpMethod = ep.http_method === 'GET' ? 'GET' : 'POST';
+        if (ep.http_method != null && ep.http_method !== '' && ep.http_method !== 'GET' && ep.http_method !== 'POST') {
+          summary.warnings.push(`Endpoint ${ep.url}: http_method must be POST or GET.`);
+          continue;
+        }
 
         if (existingId) {
           await client.query(
             `UPDATE endpoints
-             SET event_filter = $1, headers = $2, timeout_ms = $3, max_retries = $4,
-                 rate_limit_count = $5, rate_limit_window_sec = $6, max_in_flight = $7,
-                 initial_delay_ms = $8, drain_policy = $9, batch_size = $10, batch_window_ms = $11,
-                 transform_script = $12, active = $13,
-                 connect_timeout_ms = $14, allow_insecure_tls = $15,
-                 name = $16, notes = $17
-             WHERE id = $18`,
+             SET http_method = $1, event_filter = $2, headers = $3, timeout_ms = $4, max_retries = $5,
+                 rate_limit_count = $6, rate_limit_window_sec = $7, max_in_flight = $8,
+                 initial_delay_ms = $9, drain_policy = $10, batch_size = $11, batch_window_ms = $12,
+                 transform_script = $13, active = $14,
+                 connect_timeout_ms = $15, allow_insecure_tls = $16,
+                 name = $17, notes = $18
+             WHERE id = $19`,
             [
+              httpMethod,
               ep.event_filter ? JSON.stringify(ep.event_filter) : null,
               ep.headers ? JSON.stringify(ep.headers) : null,
               http.value.timeoutMs,
@@ -418,16 +429,17 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           const newId = `ep_${nanoid(12)}`;
           await client.query(
             `INSERT INTO endpoints (
-               id, workspace_id, url, name, notes, event_filter, headers, timeout_ms, max_retries,
+               id, workspace_id, url, name, notes, http_method, event_filter, headers, timeout_ms, max_retries,
                rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy,
                batch_size, batch_window_ms, transform_script, active, connect_timeout_ms, allow_insecure_tls
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
             [
               newId,
               ws.id,
               ep.url,
               endpointName.value,
               endpointNotes.value,
+              httpMethod,
               ep.event_filter ? JSON.stringify(ep.event_filter) : null,
               ep.headers ? JSON.stringify(ep.headers) : null,
               http.value.timeoutMs,

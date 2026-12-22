@@ -450,9 +450,11 @@ function checkAuthorization(
     path === '/api/sources/import' ||
     path === '/api/endpoints/export' ||
     path === '/api/endpoints/import' ||
+    path === '/api/routers/export' ||
+    path === '/api/routers/import' ||
     path === '/api/backup/export' ||
     path === '/metrics' ||
-    /^\/api\/(sources|endpoints)\/[^/]+\/(lock|unlock)$/.test(path)
+    /^\/api\/(sources|endpoints|routers)\/[^/]+\/(lock|unlock)$/.test(path)
   ) {
     if (user.role !== 'admin') {
       return { ok: false, error: 'Admin role required.' };

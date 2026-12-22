@@ -100,12 +100,14 @@ export async function renderPrometheusMetrics(ctx: MetricsSnapshotContext): Prom
       events_stored: string;
       active_sources: string;
       active_endpoints: string;
+      active_routers: string;
       open_circuits: string;
     }>(`
       SELECT
         (SELECT COUNT(id)::text FROM events) AS events_stored,
         (SELECT COUNT(id)::text FROM sources WHERE active = 1) AS active_sources,
         (SELECT COUNT(id)::text FROM endpoints WHERE active = 1) AS active_endpoints,
+        (SELECT COUNT(id)::text FROM routers WHERE active = 1) AS active_routers,
         (SELECT COUNT(id)::text FROM endpoints WHERE circuit_state = 'open') AS open_circuits
     `),
   ]);
@@ -140,6 +142,10 @@ export async function renderPrometheusMetrics(ctx: MetricsSnapshotContext): Prom
   lines.push('# TYPE hookrelay_endpoints_active gauge');
   lines.push(`hookrelay_endpoints_active ${Number(c?.active_endpoints ?? 0)}`);
 
+  lines.push('# HELP hookrelay_routers_active Number of active routers.');
+  lines.push('# TYPE hookrelay_routers_active gauge');
+  lines.push(`hookrelay_routers_active ${Number(c?.active_routers ?? 0)}`);
+
   lines.push('# HELP hookrelay_endpoints_circuit_open Number of endpoints with open circuit breakers.');
   lines.push('# TYPE hookrelay_endpoints_circuit_open gauge');
   lines.push(`hookrelay_endpoints_circuit_open ${Number(c?.open_circuits ?? 0)}`);
@@ -154,9 +160,13 @@ export async function renderPrometheusMetrics(ctx: MetricsSnapshotContext): Prom
     lines.push(`hookrelay_db_size_bytes ${ctx.dbSizeBytes}`);
   }
 
-  lines.push('# HELP hookrelay_rate_limiter_redis_connected Whether the Redis rate limiter client is connected (1=yes, 0=no).');
+  lines.push('# HELP hookrelay_rate_limiter_redis_connected Whether the required Redis client is connected (1=yes, 0=no).');
   lines.push('# TYPE hookrelay_rate_limiter_redis_connected gauge');
   lines.push(`hookrelay_rate_limiter_redis_connected ${ctx.redisConnected ? 1 : 0}`);
+
+  lines.push('# HELP hookrelay_redis_connected Whether the required Redis client is connected (1=yes, 0=no).');
+  lines.push('# TYPE hookrelay_redis_connected gauge');
+  lines.push(`hookrelay_redis_connected ${ctx.redisConnected ? 1 : 0}`);
 
   if (ctx.spoolPendingFiles !== undefined) {
     lines.push('# HELP hookrelay_spool_pending_files Number of incoming webhook files waiting in the disk write-ahead spool.');

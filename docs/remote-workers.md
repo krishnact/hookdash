@@ -2,7 +2,7 @@
 
 [← Back to README](../README.md) · [Security Guide](./security.md) · [Configuration](./configuration.md)
 
-You can add outgoing webhook delivery workers on **any** extra VPS, bare-metal box, or office server — no shared filesystem required. Remote workers only need network access to **PostgreSQL 19** (and optionally **Redis**) on the primary server.
+You can add outgoing webhook delivery workers on **any** extra VPS, bare-metal box, or office server — no shared filesystem required. Remote workers need network access to **PostgreSQL 19** and **Redis** on the primary server.
 
 ---
 
@@ -12,7 +12,7 @@ You can add outgoing webhook delivery workers on **any** extra VPS, bare-metal b
 - **Slow-receiver isolation:** Each worker tracks `inFlightByEndpoint` against `max_in_flight` (default `5` per receiver via `default_max_in_flight`) and excludes saturated endpoint IDs directly in SQL (`NOT (d.endpoint_id = ANY($6::text[]))`) so a slow destination cannot starve healthy receivers.
 - **Instant wake-up:** When an API node drains an event into PostgreSQL, it emits `pg_notify('hookrelay_queue_wake', ...)`. All connected local and remote workers wake up immediately (`poll_interval` is only a fallback).
 - **Live settings sync:** Updating retry/concurrency settings in the Dashboard emits `pg_notify('hookrelay_settings_updated', ...)` so remote workers reload automatically.
-- **Shared rate limits:** With `REDIS_URL` pointing at the primary Redis instance, per-endpoint rate limits (e.g. `5 / 60s`) are enforced **globally across all machines**.
+- **Shared rate limits:** Point `REDIS_URL` at the primary Redis instance so per-endpoint rate limits (e.g. `5 / 60s`) are enforced **globally across all machines**. Redis is required.
 - **Heartbeats & crash recovery:** Each worker upserts a row in `worker_heartbeats` every 10 seconds (visible in **Operations → Diagnostics → Workers & Spool → Active Worker Pods**). On graceful `SIGTERM`, workers drain in-flight requests and immediately release any remaining locks; if a remote machine dies abruptly, locks older than 5 minutes are reclaimed automatically.
 
 ---

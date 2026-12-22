@@ -26,7 +26,7 @@ export function BackupSettings() {
         : '';
       setFeedback({
         type: 'success',
-        message: `Downloaded ${filename} (${data.sources?.length ?? 0} sources, ${data.endpoints?.length ?? 0} endpoints, ${data.auth_tokens?.length ?? 0} tokens, ${data.cron_jobs?.length ?? 0} cron jobs${pendingNote}). Delivered events are excluded.`,
+        message: `Downloaded ${filename} (${data.sources?.length ?? 0} sources, ${data.endpoints?.length ?? 0} endpoints, ${data.routers?.length ?? 0} routers, ${data.auth_tokens?.length ?? 0} tokens, ${data.cron_jobs?.length ?? 0} cron jobs${pendingNote}). Delivered events are excluded.`,
       });
     } catch (err: any) {
       setFeedback({ type: 'error', message: `Backup failed: ${err.message}` });
@@ -61,7 +61,7 @@ export function BackupSettings() {
           : '';
       setFeedback({
         type: 'success',
-        message: `Restored: ${res.sources} sources, ${res.endpoints} endpoints, ${res.auth_tokens} tokens, ${res.settings} settings, ${res.cron_jobs} cron jobs${pendingNote}${skippedNote}.`,
+        message: `Restored: ${res.sources} sources, ${res.endpoints} endpoints, ${res.routers ?? 0} routers, ${res.auth_tokens} tokens, ${res.settings} settings, ${res.cron_jobs} cron jobs${pendingNote}${skippedNote}.`,
       });
     } catch (err: any) {
       setFeedback({ type: 'error', message: `Restore failed: ${err.message}` });
@@ -86,7 +86,7 @@ export function BackupSettings() {
           <div>
             <h2 className="card-title">One-Click Backup</h2>
             <p className="card-subtitle">
-              Exports all sources, endpoints, auth token hashes, settings, and cron jobs. Delivered events are never exported.
+              Exports all sources, endpoints, routers, auth token hashes, settings, and cron jobs. Delivered events are never exported.
             </p>
           </div>
         </div>

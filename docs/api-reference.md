@@ -21,7 +21,7 @@ Accepted token headers: `Authorization: Bearer <token>`, `X-API-Key: <token>`, o
 | Method | Endpoint | Auth | Description |
 |---|---|---|---|
 | `GET` | `/healthz` | Public | Liveness probe (always `200` while process is alive) |
-| `GET` | `/readyz` | Public | Readiness probe for Caddy / K8s (`200` when `up` + PG healthy, `503` otherwise) |
+| `GET` | `/readyz` | Public | Readiness probe for Caddy / K8s (`200` when `up` + PostgreSQL healthy + Redis connected, `503` otherwise) |
 | `GET` | `/api/health` | Public | Detailed readiness check including `checks.postgres`, `checks.redis`, `checks.spool`, and `rate_limiter` (`200` or `503`) |
 | `GET` | `/api/system/status` | Session/Basic | System mode (`up` / `draining` / `shutting_down`), dependency checks, spool & queue counts (always `200`) |
 | `POST` | `/api/system/drain` | Admin | Mark instance down (`{ "reason": "maintenance" }`); health & ingestion immediately return `503` |
@@ -100,6 +100,25 @@ Supported payload field operators (`op`): `eq`, `neq`, `contains`, `exists`, `no
 
 ---
 
+## Routers
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/routers` | List routers with `source_ids`, `endpoint_ids`, `is_default`, and lock state |
+| `GET` | `/api/routers/:id` | Get router detail |
+| `POST` | `/api/routers` | Create router (`admin` only). Body: `{ name, notes?, event_filter?, transform_script?, source_ids?, endpoint_ids?, active? }` |
+| `PUT` | `/api/routers/:id` | Update router (`admin` only; returns `423 Locked` if locked). The default router can be edited but not deleted |
+| `DELETE` | `/api/routers/:id` | Delete router (`admin` only; `409` for the default router, `423` if locked) |
+| `POST` | `/api/routers/:id/lock` | Lock router so nobody can edit/delete it (`admin` only) |
+| `POST` | `/api/routers/:id/unlock` | Temporarily unlock (`{ duration_hours?: 4 }`, `0.25–168`, or `{ permanent: true }`; `admin` only) |
+| `GET` | `/api/routers/export` | Download `hookrelay-routers-YYYY-MM-DD.json` (`admin` only). Membership is exported as `source_names` and `endpoint_urls` |
+| `POST` | `/api/routers/import` | Idempotently upsert unlocked routers by `name` (skips locked; `admin` only). Import sources and endpoints first |
+| `POST` | `/api/routers/transform/preview` | Validate a router transform script (`admin` only) |
+
+A workspace always has a default router named `default`. New sources and endpoints join it automatically. One delivery is created per matching `(event, router, endpoint)`. Router transform runs before the endpoint transform. Transform and header context include `router.id` and `router.name`.
+
+---
+
 ## Auth Tokens (Many-to-Many with Sources)
 
 | Method | Endpoint | Description |
@@ -122,8 +141,8 @@ Supported payload field operators (`op`): `eq`, `neq`, `contains`, `exists`, `no
 | `DELETE` | `/api/endpoints/:id` | Delete endpoint (`operator` + `admin`; returns `423 Locked` if locked) |
 | `POST` | `/api/endpoints/:id/lock` | Lock endpoint so nobody can edit/delete it (`admin` only) |
 | `POST` | `/api/endpoints/:id/unlock` | Temporarily unlock (`{ duration_hours?: 4 }`, `0.25–168`, or `{ permanent: true }`; `admin` only) |
-| `GET` | `/api/endpoints/export` | Download `hookrelay-endpoints-YYYY-MM-DD.json` (linked by `source_name`; `admin` only) |
-| `POST` | `/api/endpoints/import` | Idempotently upsert unlocked endpoints by `(url, source_id)` (skips locked; `admin` only) |
+| `GET` | `/api/endpoints/export` | Download `hookrelay-endpoints-YYYY-MM-DD.json` (`admin` only). Endpoints are identified by URL |
+| `POST` | `/api/endpoints/import` | Idempotently upsert unlocked endpoints by `(workspace_id, url)` (skips locked; `admin` only). New endpoints join the default router |
 | `POST` | `/api/endpoints/:id/test` | Send test ping (returns response body + copyable `curl` on failure; `operator` + `admin`) |
 | `POST` | `/api/endpoints/transform/preview` | Preview a JS transform/filter (`operator` + `admin`) |
 | `POST` | `/api/playground/send` | Send auto-signed test webhook through live ingestion (`admin` only) |
@@ -146,7 +165,7 @@ Supported payload field operators (`op`): `eq`, `neq`, `contains`, `exists`, `no
 
 ### Transform Script Sandbox Helpers
 
-Available inside `transform_script`: `payload`, `headers`, `event_type`, `source_name`, plus:
+Available inside `transform_script`: `payload`, `headers`, `event_type`, `source_name`, `router_name`, `router`, plus:
 - `getField(path, fallback?)` — safely read nested JSON fields (`'data.object.currency'`, `'items.0.sku'`)
 - `matchField(path, opOrValue, value?)` — match using `eq` (default), `neq`, `contains`, `exists`, `not_exists`, `gt`, `gte`, `lt`, `lte`
 - Return `{ drop: true, reason?: string }` (or `{ skip: true }`) to skip forwarding cleanly without consuming retries or opening the circuit breaker.
@@ -180,7 +199,7 @@ See [Cron Jobs & Troubleshooting](./cron-and-troubleshooting.md) for copy-paste 
 | `POST` | `/api/diagnostics/wake` | Force immediate worker dispatch |
 | `POST` | `/api/diagnostics/endpoints/:id/reset-circuit` | Close an open circuit breaker and wake workers |
 | `POST` | `/api/diagnostics/release-deferred` | Clear deferral timers on pending rows |
-| `GET` | `/api/backup/export` | Download `hookrelay-backup-YYYY-MM-DD.json` (all config; `?include_pending_events=true` & `?include_secrets=true` optional; never exports delivered events) |
+| `GET` | `/api/backup/export` | Download `hookrelay-backup-YYYY-MM-DD.json` (sources, endpoints, routers, tokens, settings, cron; `?include_pending_events=true` & `?include_secrets=true` optional; never exports delivered events) |
 | `POST` | `/api/backup/import` | Restore config idempotently (`{ backup, import_pending_events }`; strictly ignores any delivered/`success` rows) |
 | `GET` | `/api/stats` | Aggregate metrics & 24h volume |
 | `GET` | `/api/stream` | SSE real-time coalesced updates (5s batch) |

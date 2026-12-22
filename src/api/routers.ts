@@ -124,6 +124,209 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
     );
   });
 
+  // GET /api/routers/export — download portable routers JSON
+  fastify.get('/export', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
+    await ensureDefaultRouter(db, ws.id);
+    const res = await db.query(
+      `SELECT r.name, r.notes, r.event_filter, r.transform_script, r.is_default, r.active,
+              COALESCE(
+                JSON_AGG(DISTINCT s.name) FILTER (WHERE s.name IS NOT NULL),
+                '[]'::json
+              ) AS source_names,
+              COALESCE(
+                JSON_AGG(DISTINCT e.url) FILTER (WHERE e.url IS NOT NULL),
+                '[]'::json
+              ) AS endpoint_urls
+       FROM routers r
+       LEFT JOIN router_sources rs ON rs.router_id = r.id
+       LEFT JOIN sources s ON s.id = rs.source_id
+       LEFT JOIN router_endpoints re ON re.router_id = r.id
+       LEFT JOIN endpoints e ON e.id = re.endpoint_id
+       WHERE r.workspace_id = $1
+       GROUP BY r.id
+       ORDER BY r.is_default DESC, r.name ASC`,
+      [ws.id],
+    );
+    const routers = res.rows.map((r: any) => ({
+      name: r.name,
+      notes: r.notes ?? null,
+      event_filter: r.event_filter ? JSON.parse(r.event_filter) : null,
+      transform_script: r.transform_script ?? null,
+      is_default: Number(r.is_default) === 1,
+      active: Number(r.active) === 1,
+      source_names: Array.isArray(r.source_names) ? r.source_names : [],
+      endpoint_urls: Array.isArray(r.endpoint_urls) ? r.endpoint_urls : [],
+    }));
+
+    const dateTag = new Date().toISOString().slice(0, 10);
+    return reply
+      .header('Content-Type', 'application/json; charset=utf-8')
+      .header('Content-Disposition', `attachment; filename="hookrelay-routers-${ws.slug}-${dateTag}.json"`)
+      .send({
+        format: 'hookrelay-routers',
+        version: 1,
+        workspace: ws.slug,
+        exported_at: new Date().toISOString(),
+        routers,
+      });
+  });
+
+  // POST /api/routers/import — idempotent upsert by (workspace_id, name)
+  fastify.post('/import', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
+    const raw = request.body as any;
+    const list: unknown[] = Array.isArray(raw)
+      ? raw
+      : Array.isArray(raw?.routers)
+        ? raw.routers
+        : [];
+    if (list.length === 0) {
+      return reply.status(400).send({ error: 'No routers found in import payload. Expected { routers: [...] }.' });
+    }
+
+    const defaultRouterId = await ensureDefaultRouter(db, ws.id);
+    let created = 0;
+    let updated = 0;
+    let skipped = 0;
+    const errors: string[] = [];
+
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i] as any;
+      const name = typeof item?.name === 'string' ? item.name.trim() : '';
+      if (!ROUTER_NAME_REGEX.test(name) || name.length > 120) {
+        skipped++;
+        errors.push(`Item #${i + 1}: router name must be lowercase alphanumeric with hyphens.`);
+        continue;
+      }
+      const notes = parseArtifactNotes(item.notes);
+      if (!notes.ok) {
+        skipped++;
+        errors.push(`Item #${i + 1}: ${notes.error}`);
+        continue;
+      }
+      const transform =
+        typeof item.transform_script === 'string' && item.transform_script.trim()
+          ? item.transform_script
+          : null;
+      if (transform) {
+        const syntaxError = validateTransformScript(transform);
+        if (syntaxError) {
+          skipped++;
+          errors.push(`Item #${i + 1}: ${syntaxError}`);
+          continue;
+        }
+      }
+
+      const isDefault = Boolean(item.is_default) || name === 'default';
+      const existing = isDefault
+        ? await db.query<{ id: string; locked: number; unlocked_until: Date | string | null }>(
+            'SELECT id, locked, unlocked_until FROM routers WHERE id = $1 AND workspace_id = $2',
+            [defaultRouterId, ws.id],
+          )
+        : await db.query<{ id: string; locked: number; unlocked_until: Date | string | null }>(
+            'SELECT id, locked, unlocked_until FROM routers WHERE workspace_id = $1 AND name = $2',
+            [ws.id, name],
+          );
+
+      if (existing.rows[0] && isArtifactLocked(existing.rows[0])) {
+        skipped++;
+        errors.push(`Item #${i + 1}: router "${name}" is locked; temporarily unlock it first.`);
+        continue;
+      }
+
+      const sourceNames: string[] = Array.isArray(item.source_names)
+        ? item.source_names
+        : Array.isArray(item.sources)
+          ? item.sources
+          : [];
+      const endpointUrls: string[] = Array.isArray(item.endpoint_urls)
+        ? item.endpoint_urls
+        : Array.isArray(item.endpoints)
+          ? item.endpoints
+          : [];
+
+      const sourceIds: string[] = [];
+      let membershipError: string | null = null;
+      for (const sourceName of sourceNames) {
+        const sourceRes = await db.query<{ id: string }>(
+          'SELECT id FROM sources WHERE workspace_id = $1 AND name = $2',
+          [ws.id, sourceName],
+        );
+        if (!sourceRes.rows[0]) {
+          membershipError = `missing source "${sourceName}"`;
+          break;
+        }
+        sourceIds.push(sourceRes.rows[0].id);
+      }
+      const endpointIds: string[] = [];
+      if (!membershipError) {
+        for (const endpointUrl of endpointUrls) {
+          const endpointRes = await db.query<{ id: string }>(
+            'SELECT id FROM endpoints WHERE workspace_id = $1 AND url = $2',
+            [ws.id, endpointUrl],
+          );
+          if (!endpointRes.rows[0]) {
+            membershipError = `missing endpoint "${endpointUrl}"`;
+            break;
+          }
+          endpointIds.push(endpointRes.rows[0].id);
+        }
+      }
+      if (membershipError) {
+        skipped++;
+        errors.push(`Item #${i + 1}: ${membershipError}`);
+        continue;
+      }
+
+      let routerId = existing.rows[0]?.id ?? null;
+      if (routerId) {
+        await db.query(
+          `UPDATE routers
+           SET name = $1, notes = $2, event_filter = $3, transform_script = $4, active = $5
+           WHERE id = $6 AND workspace_id = $7`,
+          [
+            isDefault ? 'default' : name,
+            notes.value,
+            item.event_filter ? JSON.stringify(item.event_filter) : null,
+            transform,
+            item.active === false ? 0 : 1,
+            routerId,
+            ws.id,
+          ],
+        );
+        updated++;
+      } else {
+        routerId = `rtr_${nanoid(12)}`;
+        await db.query(
+          `INSERT INTO routers (id, workspace_id, name, notes, event_filter, transform_script, is_default, active)
+           VALUES ($1, $2, $3, $4, $5, $6, 0, $7)`,
+          [
+            routerId,
+            ws.id,
+            name,
+            notes.value,
+            item.event_filter ? JSON.stringify(item.event_filter) : null,
+            transform,
+            item.active === false ? 0 : 1,
+          ],
+        );
+        created++;
+      }
+
+      const replaceError = await replaceMembership(db, ws.id, routerId, sourceIds, endpointIds);
+      if (replaceError) {
+        skipped++;
+        errors.push(`Item #${i + 1}: ${replaceError}`);
+      }
+    }
+
+    await invalidateRouteCache(ws.id);
+    return { success: true, created, updated, skipped, errors };
+  });
+
   fastify.get('/:id', async (request, reply) => {
     const ws = await requireWorkspace(request, reply, db);
     if (!ws) return;

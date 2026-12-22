@@ -205,6 +205,9 @@ export const api = {
   lockRouter: (id: string) => request(`/api/routers/${id}/lock`, { method: 'POST' }),
   unlockRouter: (id: string, data: { duration_hours?: number; permanent?: boolean } = { duration_hours: 4 }) =>
     request(`/api/routers/${id}/unlock`, { method: 'POST', body: JSON.stringify(data) }),
+  exportRouters: () => request('/api/routers/export'),
+  importRouters: (data: unknown) =>
+    request('/api/routers/import', { method: 'POST', body: JSON.stringify(data) }),
 
   // Endpoints
   getEndpoints: () => request('/api/endpoints'),

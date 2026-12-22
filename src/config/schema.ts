@@ -30,6 +30,7 @@ const endpointConfigSchema = z.object({
   drain_policy: z.enum(DRAIN_POLICIES).default('fifo').optional(),
   batch: batchConfigSchema.optional(),
   transform: z.string().max(10000).optional(),
+  http_method: z.enum(['POST', 'GET']).optional(),
 });
 
 const sourceConfigSchema = z.object({
@@ -38,7 +39,23 @@ const sourceConfigSchema = z.object({
   provider: z.enum(SUPPORTED_PROVIDERS).default('generic'),
   signing_secret: z.string().optional(),
   rate_limit: rateLimitSchema.optional(),
-  endpoints: z.array(endpointConfigSchema).min(1),
+  allow_get: z.boolean().optional(),
+  endpoints: z.array(endpointConfigSchema).default([]),
+});
+
+const routerConfigSchema = z.object({
+  name: z
+    .string()
+    .min(1)
+    .max(120)
+    .regex(SOURCE_NAME_REGEX, 'Router name must be lowercase alphanumeric with hyphens'),
+  notes: z.string().max(4000).optional(),
+  events: z.array(z.string()).optional(),
+  transform: z.string().max(10000).optional(),
+  sources: z.array(z.string().min(1)).default([]),
+  endpoints: z.array(z.string().url()).default([]),
+  active: z.boolean().optional(),
+  is_default: z.boolean().optional(),
 });
 
 export const deliverySettingsBaseSchema = z.object({
@@ -110,18 +127,26 @@ export const configSchema = z.object({
   logging: loggingSchema.default({}),
 
   sources: z.array(sourceConfigSchema).default([]),
+  endpoints: z.array(endpointConfigSchema).default([]),
+  routers: z.array(routerConfigSchema).default([]),
 }).superRefine((cfg, ctx) => {
+  const checkTimeout = (endpoint: { timeout_ms?: number; connect_timeout_ms?: number }, path: (string | number)[]) => {
+    const total = endpoint.timeout_ms ?? cfg.delivery.default_timeout;
+    if (endpoint.connect_timeout_ms != null && endpoint.connect_timeout_ms > total) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [...path, 'connect_timeout_ms'],
+        message: `connect_timeout_ms must be less than or equal to timeout_ms (${total})`,
+      });
+    }
+  };
   cfg.sources.forEach((source, sourceIndex) => {
     source.endpoints.forEach((endpoint, endpointIndex) => {
-      const total = endpoint.timeout_ms ?? cfg.delivery.default_timeout;
-      if (endpoint.connect_timeout_ms != null && endpoint.connect_timeout_ms > total) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['sources', sourceIndex, 'endpoints', endpointIndex, 'connect_timeout_ms'],
-          message: `connect_timeout_ms must be less than or equal to timeout_ms (${total})`,
-        });
-      }
+      checkTimeout(endpoint, ['sources', sourceIndex, 'endpoints', endpointIndex]);
     });
+  });
+  cfg.endpoints.forEach((endpoint, endpointIndex) => {
+    checkTimeout(endpoint, ['endpoints', endpointIndex]);
   });
 });
 

@@ -49,8 +49,8 @@ Webhook Providers / Senders (Stripe, GitHub, Twilio, Shopify, Generic)
         ┌──────────────────┘          └──────────────────┐
         ▼                                                ▼
 ┌───────────────────┐                          ┌──────────────────-─┐
-│  Redis 7 (opt.)   │◄────────────────────────►│  Worker Pods 1..N  │
-│  Distributed RL   │                          │  (local or remote) │
+│  Redis 7          │◄────────────────────────►│  Worker Pods 1..N  │
+│  Routing + RL     │                          │  (local or remote) │
 └───────────────────┘                          │  per-ep in-flight  │
                                                └─────────┬─────────-┘
                                                          ▼
@@ -68,15 +68,16 @@ Webhook Providers / Senders (Stripe, GitHub, Twilio, Shopify, Generic)
 - **Zero-Loss Disk Spool (WAL) & Recycle Bin** — `fsync` + atomic rename + SHA-256 read-back before returning `202 Accepted`, non-blocking capped `opendir` scans, `409` self-loop guard, and non-destructive `spool/recycle-bin/` with persistent dashboard & Prometheus warnings
 - **Multi-Provider Signatures & Named Auth Tokens** — HMAC verification for Stripe, GitHub, Twilio, Shopify, Generic **plus** hashed many-to-many Bearer/API auth tokens (multiple tokens per source, shared across sources, expiry, rotation)
 - **Local Users, Roles (**`operator` **/** `admin`**) & OIDC SSO** — PostgreSQL-backed users (`bcryptjs` + `HttpOnly` cookie sessions + CLI password reset script), env super-admin (`HOOKRELAY_USERNAME`) for user & SSO management, and `openid-client` **v6** (PKCE `S256`) login for **Zitadel**, Authentik, Keycloak, Google, Microsoft Entra ID, Okta, Auth0, GitLab, and generic OIDC
-- **Artifact Locking (Mistake Prevention)** — Admins can lock critical Sources and Endpoints (`HTTP 423 Locked` blocks edits/deletes for **everyone**, including admins) and temporarily unlock them (default **4 hours**, auto-relocks)
+- **Routers (n×n mapping)** — Sources receive events, routers map any set of sources to any set of endpoints and apply the first transform/filter, then endpoints apply receiver settings and a second transform. A default router is created per workspace and new sources/endpoints join it automatically
+- **Artifact Locking (Mistake Prevention)** — Admins can lock critical Sources, Routers, and Endpoints (`HTTP 423 Locked` blocks edits/deletes for **everyone**, including admins) and temporarily unlock them (default **4 hours**, auto-relocks)
 - **PostgreSQL 19 Storage, Multi-Select & Saved Filters** — Filter events (and bulk cancel/retry off-page matches) by **multiple sources, endpoints, and statuses**, arrival presets (`Yesterday`, `Older than 90m`, etc.), and nested JSONB payload fields — filters persist across navigation and can be saved per user
 - **Live DB-Persisted Runtime Limits** — Env vars (`SPOOL_`*, `SHUTDOWN_*`, `ALLOW_WEBHOOK_LOOPS`, `HOOKRELAY_METRICS_PUBLIC`) serve as starting defaults only; override them live in **Settings → Limits** without restarting
 - **Sandboxed Transforms & Studio IDE** — CodeMirror 6 JS editor with maximize mode, live sample payload picker, drag-and-drop field tree, `getField()`, `matchField()`, and `{ drop: true, reason }` to skip forwarding cleanly
-- **Rate Limiting, Batching, In-Flight Caps & Drain Policy** — Redis-backed per-source/per-endpoint rate limits (memory fallback), batched delivery, per-receiver `max_in_flight` protection, and per-endpoint `FIFO` / `LIFO` / `RANDOM` queue drain policies
-- **Export / Import, Backup & Migration** — Portable JSON export/import for Sources & Endpoints, one-click full configuration backup/restore (optional pending events only; **never** delivered events), and full server migration scripts (`scripts/export-data.`* / `scripts/import-data.*`)
+- **Rate Limiting, Batching, In-Flight Caps & Drain Policy** — Redis-backed per-source/per-endpoint rate limits and routing cache (Redis is required), batched delivery, per-receiver `max_in_flight` protection, and per-endpoint `FIFO` / `LIFO` / `RANDOM` queue drain policies
+- **Export / Import, Backup & Migration** — Portable JSON export/import for Sources, Routers, and Endpoints, one-click full configuration backup/restore (optional pending events only; **never** delivered events), and full server migration scripts (`scripts/export-data.`* / `scripts/import-data.*`)
 - **Scalable Workers & Cron Jobs** — `FOR UPDATE SKIP LOCKED` + `LISTEN/NOTIFY` workers, heartbeats, non-root Docker containers (`USER node` / `PUID` & `PGID`), and scheduled `http` / `webhook` / `sql` cron jobs
 - **Caddy Health Checks & Graceful Shutdown** — `/healthz`, `/readyz`, `/api/health`, UI + API drain mode (`503` + `Retry-After: 5`), and queue-draining `SIGTERM` shutdown
-- **Real-Time Dashboard & Observability** — Clean URL routing (`/events/:id`, `/diagnostics/:tab`, `/settings/:tab`), grouped sidebar, full-width tables with portaled Create/Edit drawers, tabbed Diagnostics, **Settings → About** with git commit hash & Node.js runtime, 5s batched SSE (with Pause/Resume), Playground, curl export on failed tests, and Prometheus `/metrics`
+- **Real-Time Dashboard & Observability** — Clean URL routing (`/events/:id`, `/sources/new`, `/routers/:id`, `/endpoints/:id`, `/diagnostics/:tab`, `/settings/:tab`), grouped sidebar, full-page create/edit forms, tabbed Diagnostics, **Settings → About** with git commit hash & Node.js runtime, 5s batched SSE (with Pause/Resume), Playground, curl export on failed tests, and Prometheus `/metrics`
 
 ---
 
@@ -107,13 +108,14 @@ Open `http://127.0.0.1:9090` and sign in with `HOOKRELAY_USERNAME` / `HOOKRELAY_
 
 ### Standalone Node.js
 
-Requires **Node.js ≥ 26** (Active LTS) and **PostgreSQL 19** (Redis optional):
+Requires **Node.js ≥ 26** (Active LTS), **PostgreSQL 19**, and **Redis 7**:
 
 ```bash
 npm ci && npm run build:server
 npm --prefix dashboard ci && npm --prefix dashboard run build
 
 export DATABASE_URL="postgres://hookrelay:your-password@127.0.0.1:5432/hookrelay"
+export REDIS_URL="redis://127.0.0.1:6379"
 node dist/index.js init
 node dist/index.js start               # add --no-worker to run `node dist/worker.js` separately
 ```
@@ -130,7 +132,7 @@ node dist/index.js start               # add --no-worker to run `node dist/worke
 | [Putting hookrelay Behind Caddy](./docs/deployment-caddy.md) | Single-instance & load-balanced Caddyfiles, SSE `flush_interval -1`, drain mode, zero-downtime deploys |
 | [Deploying in Dokploy](./docs/deployment-dokploy.md) | Dokploy-ready Compose stack (no port conflicts) & separate managed PG/Redis + App + Worker setup |
 | [Adding Workers on Remote Machines](./docs/remote-workers.md) | `SKIP LOCKED` coordination, firewall/Tailscale setup, Docker Compose / CLI / `systemd` workers, connection budgeting |
-| [API Reference](./docs/api-reference.md) | Ingestion, health/drain, events + JSONB payload filters + bulk actions, sources, auth tokens, endpoints, transforms, metrics |
+| [API Reference](./docs/api-reference.md) | Ingestion, health/drain, events + JSONB payload filters + bulk actions, sources, routers, auth tokens, endpoints, transforms, metrics |
 | [Cron Jobs, Retries & Troubleshooting](./docs/cron-and-troubleshooting.md) | Example SQL cleanup cron jobs (yesterday / >90m), retry backoff, circuit breaker, common fixes |
 
 ---
@@ -140,8 +142,8 @@ node dist/index.js start               # add --no-worker to run `node dist/worke
 - **Two working example sources & destinations:** 
   - Start [`examples/receiver.mjs`](./examples/receiver.mjs) (`node examples/receiver.mjs`), 
   - then click **Load 2 Examples** in **Routing & Automation → Sources** (or optionally seed via [`examples/hookrelay.config.example.yml`](./examples/hookrelay.config.example.yml)).
-    - `example-orders` (`generic`) → `http://localhost:3001/webhooks/orders` (with payload filter & transform)
-    - `example-payments` (`stripe`) → `http://localhost:3001/webhooks/payments` (with event filter & rate limit)
+    - source `example-orders` (`generic`) → router `example-orders` → endpoint `http://localhost:3001/webhooks/orders` (payload filter & transform)
+    - source `example-payments` (`stripe`) → router `example-payments` → endpoint `http://localhost:3001/webhooks/payments` (event filter & rate limit)
 - **Stress test & latency benchmarking:** See [`examples/stressTest/README.md`](./examples/stressTest/README.md) for the Python `aiohttp` load generator + callback receiver.
 
 ---

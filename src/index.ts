@@ -262,44 +262,57 @@ retention:
   cleanup_interval_minutes: 60
   batch_size: 500
 
-# Optional Redis for distributed per-endpoint/per-source rate limiting
-# redis:
-#   url: \${REDIS_URL}
-#   key_prefix: hookrelay:rl
+# Redis is required for routing cache and distributed rate limiting
+redis:
+  url: \${REDIS_URL}
+  key_prefix: hookrelay:rl
 
-# Two working example sources & destinations (start receiver with: node examples/receiver.mjs)
+# Two working example sources, destinations, and routers (start receiver with: node examples/receiver.mjs)
 sources:
   - name: example-orders
     provider: generic
     rate_limit:
       count: 60
       window_sec: 60
-    endpoints:
-      - url: http://localhost:3001/webhooks/orders
-        events: ["order.*"]
-        headers:
-          X-Example-Route: orders
-        transform: |
-          if (matchField('status', 'cancelled')) {
-            return { drop: true, reason: 'Cancelled order skipped' };
-          }
-          return {
-            ...payload,
-            forwarded_from: source_name,
-            order_total: getField('total', 0),
-          };
 
   - name: example-payments
     provider: stripe
     # signing_secret: \${STRIPE_WEBHOOK_SECRET}
-    endpoints:
-      - url: http://localhost:3001/webhooks/payments
-        events: ["payment_intent.*", "charge.*"]
-        rate_limit:
-          count: 10
-          window_sec: 60
-        headers:
-          X-Example-Route: payments
+
+endpoints:
+  - url: http://localhost:3001/webhooks/orders
+    events: ["order.*"]
+    headers:
+      X-Example-Route: orders
+    transform: |
+      if (matchField('status', 'cancelled')) {
+        return { drop: true, reason: 'Cancelled order skipped' };
+      }
+      return {
+        ...payload,
+        forwarded_from: source_name,
+        routed_by: router_name,
+        order_total: getField('total', 0),
+      };
+
+  - url: http://localhost:3001/webhooks/payments
+    events: ["payment_intent.*", "charge.*"]
+    rate_limit:
+      count: 10
+      window_sec: 60
+    headers:
+      X-Example-Route: payments
+
+routers:
+  - name: example-orders
+    sources: [example-orders]
+    endpoints: [http://localhost:3001/webhooks/orders]
+    events: ["order.*"]
+
+  - name: example-payments
+    sources: [example-payments]
+    endpoints: [http://localhost:3001/webhooks/payments]
+    events: ["payment_intent.*", "charge.*"]
 `;
 
     writeFileSync(configPath, exampleConfig);

@@ -16,19 +16,20 @@ hookrelay supports **three layers of authentication** working together through `
 
 | Action | Env Admin (`HOOKRELAY_USERNAME`) | DB User (`admin`) | DB User (`operator`) |
 | --- | :---: | :---: | :---: |
-| View Events, Analytics, Sources, Endpoints, Diagnostics, Settings | ✅ | ✅ | ✅ |
+| View Events, Analytics, Sources, Routers, Endpoints, Diagnostics, Settings | ✅ | ✅ | ✅ |
 | Manage own Saved Event Log Filters | ✅ | ✅ | ✅ |
 | Change own password | Via `.env` | Local users only | Local users only |
 | Replay events, Bulk Retry / Cancel, Test endpoint, Transform preview | ✅ | ✅ | ✅ |
 | Create/edit/delete **unlocked** Sources & Endpoints | ✅ | ✅ | ✅ |
-| Modify/delete a **locked** Source or Endpoint | ❌ (`423` until unlocked) | ❌ (`423` until unlocked) | ❌ (`423` until unlocked) |
-| **Lock** or **temporarily unlock** (e.g. 4h) Sources & Endpoints | ✅ | ✅ | ❌ (`403`) |
+| Create/edit/delete **unlocked** Routers | ✅ | ✅ | ❌ (`403`) |
+| Modify/delete a **locked** Source, Router, or Endpoint | ❌ (`423` until unlocked) | ❌ (`423` until unlocked) | ❌ (`423` until unlocked) |
+| **Lock** or **temporarily unlock** (e.g. 4h) Sources, Routers & Endpoints | ✅ | ✅ | ❌ (`403`) |
 | Auth Tokens, Cron Jobs, Settings, Limits, Retention, Backup/Restore, Drain, Spool cleanup | ✅ | ✅ | ❌ (`403`) |
-| Secrets-bearing exports/imports (`/sources/export`, `/endpoints/export`, `/backup/export`, `/metrics`) | ✅ | ✅ | ❌ (`403`) |
+| Secrets-bearing exports/imports (`/sources/export`, `/routers/export`, `/endpoints/export`, `/backup/export`, `/metrics`) | ✅ | ✅ | ❌ (`403`) |
 | Create/edit/disable/delete **Local Users** (`/api/users*`) | **✅ (exclusive)** | ❌ (`403`) | ❌ (`403`) |
 | Create/edit/delete/test **SSO / OIDC Providers** (`/api/oidc-providers*`) | **✅ (exclusive)** | ❌ (`403`) | ❌ (`403`) |
 
-> **Artifact Locking:** Admins can lock any critical Source or Endpoint to prevent accidental edits or deletions. While locked, **no one — not even admins — can edit or delete it (`HTTP 423 Locked`)**. Admins can temporarily unlock it (default **4 hours**, range `0.25–168` hours), after which it automatically re-locks.
+> **Artifact Locking:** Admins can lock any critical Source, Router, or Endpoint to prevent accidental edits or deletions. While locked, **no one — not even admins — can edit or delete it (`HTTP 423 Locked`)**. Admins can temporarily unlock it (default **4 hours**, range `0.25–168` hours), after which it automatically re-locks.
 
 > **Zero-config local dev:** If `HOOKRELAY_USERNAME`/`HOOKRELAY_PASSWORD` are unset **and** there are no DB users and no enabled OIDC providers, authentication stays disabled. As soon as any of the three is configured, login is enforced automatically.
 

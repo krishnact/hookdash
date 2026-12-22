@@ -129,7 +129,7 @@ After exceeding `default_max_retries` (default `8`), deliveries move to the **de
 | Events stuck in `pending` with 0 deliveries | Open **Operations → Diagnostics**: check `Active Worker Pods`, disabled endpoint (`active = 0`), circuit-open, `In-flight cap`, or deferred timer. Click **Wake Worker** or **Release Deferred**. |
 | One slow receiver delays healthy receivers | Lower **Max In-Flight Requests** on the slow endpoint (or lower `default_max_in_flight` in **Settings → Worker**). |
 | `spool.pending_files` growing | PostgreSQL is unreachable or in maintenance. Events are **safe on disk**; check **Diagnostics → Workers & Spool** `last_drain_error` and restore PG connectivity. |
-| Rate limiter shows `Redis offline (Memory)` | Verify `REDIS_URL` and Redis health. Rate limiting continues per-process in memory until Redis recovers. |
+| Rate limiter shows `Redis offline` or `/readyz` returns `503` | Redis is required. Verify `REDIS_URL` / `redis.url` and Redis health. Rate limiting and the routing cache stop until Redis recovers. |
 | Remote worker fails with `too many clients already` | Lower `database.pool_size` per worker or raise PostgreSQL `max_connections`. |
 | Dashboard shows no live updates behind Caddy | Add `flush_interval -1` inside Caddy's `reverse_proxy` block so SSE `/api/stream` is not buffered. |
 | Copy button fails over `http://` LAN IP | Uses an automatic offscreen textarea fallback; HTTPS (via Caddy/Dokploy) also enables native `navigator.clipboard`. |

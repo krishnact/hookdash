@@ -1,10 +1,14 @@
-# hookrelay configuration example (PostgreSQL 19)
+# hookrelay configuration example (PostgreSQL 19 + Redis)
 #
 # Quick try with the bundled working receiver:
 #   1. cp examples/hookrelay.config.example.yml hookrelay.config.yml
 #   2. Terminal 1: node examples/receiver.mjs
 #   3. Terminal 2: hookrelay start
 #   4. Send test webhooks via Dashboard -> Playground (or curl to /webhook/example-orders & /webhook/example-payments)
+#
+# Routing model: sources receive events, routers map sources to endpoints, endpoints deliver.
+# Import or seed every artifact in this file together. Nested sources[].endpoints still attach
+# to the default router when a routers block is omitted.
 
 server:
   port: 9090
@@ -35,10 +39,10 @@ delivery:
   circuit_failure_threshold: 5   # consecutive failures to open circuit
   circuit_cooldown_ms: 60000     # open circuit cooldown (ms)
 
-# Optional Redis for distributed per-endpoint / per-source rate limiting
-# redis:
-#   url: ${REDIS_URL}
-#   key_prefix: hookrelay:rl
+# Redis is required for routing cache and distributed rate limiting
+redis:
+  url: ${REDIS_URL}
+  key_prefix: hookrelay:rl
 
 retention:
   enabled: true
@@ -47,45 +51,60 @@ retention:
   cleanup_interval_minutes: 60
   batch_size: 500
 
-# Two working example sources and destinations matching `examples/receiver.mjs`.
+# Two working example sources, destinations, and routers matching `examples/receiver.mjs`.
 # Note: in Docker, use http://host.docker.internal:3001 instead of http://localhost:3001.
 sources:
-  # Example 1: Generic orders webhook with payload transform & filter
+  # Example 1: Generic orders webhook
   - name: example-orders
     # notes: Orders from the storefront
     provider: generic
     rate_limit:
       count: 60
       window_sec: 60
-    endpoints:
-      - url: http://localhost:3001/webhooks/orders
-        # name: Orders receiver
-        # notes: Local example receiver
-        events: ["order.*"]
-        headers:
-          X-Example-Route: orders
-        transform: |
-          if (matchField('status', 'cancelled')) {
-            return { drop: true, reason: 'Cancelled order skipped' };
-          }
-          return {
-            ...payload,
-            forwarded_from: source_name,
-            order_total: getField('total', 0),
-          };
 
-  # Example 2: Stripe-style payments webhook with endpoint rate limiting
+  # Example 2: Stripe-style payments webhook
   - name: example-payments
     provider: stripe
     # Set signing_secret in production: signing_secret: ${STRIPE_WEBHOOK_SECRET}
-    endpoints:
-      - url: http://localhost:3001/webhooks/payments
-        events: ["payment_intent.*", "charge.*"]
-        rate_limit:
-          count: 10
-          window_sec: 60
-        headers:
-          X-Example-Route: payments
-        # timeout_ms: 15000
-        # connect_timeout_ms: 5000
-        # allow_insecure_tls: false
+
+endpoints:
+  - url: http://localhost:3001/webhooks/orders
+    # name: Orders receiver
+    # notes: Local example receiver
+    events: ["order.*"]
+    headers:
+      X-Example-Route: orders
+    transform: |
+      if (matchField('status', 'cancelled')) {
+        return { drop: true, reason: 'Cancelled order skipped' };
+      }
+      return {
+        ...payload,
+        forwarded_from: source_name,
+        routed_by: router_name,
+        order_total: getField('total', 0),
+      };
+
+  - url: http://localhost:3001/webhooks/payments
+    events: ["payment_intent.*", "charge.*"]
+    rate_limit:
+      count: 10
+      window_sec: 60
+    headers:
+      X-Example-Route: payments
+    # timeout_ms: 15000
+    # connect_timeout_ms: 5000
+    # allow_insecure_tls: false
+
+routers:
+  - name: example-orders
+    notes: Routes example-orders to the local orders receiver
+    sources: [example-orders]
+    endpoints: [http://localhost:3001/webhooks/orders]
+    events: ["order.*"]
+
+  - name: example-payments
+    notes: Routes example-payments to the local payments receiver
+    sources: [example-payments]
+    endpoints: [http://localhost:3001/webhooks/payments]
+    events: ["payment_intent.*", "charge.*"]

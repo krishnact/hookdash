@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { api } from '../api/client.ts';
+import { downloadJsonFile, todayDateTag } from '../utils/download.ts';
 import {
   EditIcon,
   LockIcon,
@@ -38,6 +39,38 @@ export function RouterList({ onCreate, onEdit, isAdmin = true }: RouterListProps
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleExportRouters = async () => {
+    try {
+      setFeedback(null);
+      const data = await api.exportRouters();
+      const filename = `hookrelay-routers-${todayDateTag()}.json`;
+      downloadJsonFile(data, filename);
+      setFeedback({ type: 'success', message: `Exported ${data.routers?.length ?? 0} router(s) to ${filename}.` });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: `Export failed: ${err.message}` });
+    }
+  };
+
+  const handleImportRoutersFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      setFeedback(null);
+      const parsed = JSON.parse(await file.text());
+      const res = await api.importRouters(parsed);
+      await fetchRouters();
+      const errNote = res.errors?.length ? ` (${res.errors.length} error(s): ${res.errors.slice(0, 2).join('; ')})` : '';
+      setFeedback({
+        type: res.skipped > 0 && res.created === 0 && res.updated === 0 ? 'error' : 'success',
+        message: `Imported routers: ${res.created} created, ${res.updated} updated, ${res.skipped} skipped${errNote}.`,
+      });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: `Import failed: ${err.message}` });
+    }
+  };
 
   const fetchRouters = async () => {
     try {
@@ -147,6 +180,23 @@ export function RouterList({ onCreate, onEdit, isAdmin = true }: RouterListProps
             <p className="card-subtitle">Map sources to endpoints and apply the first transform</p>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <input
+              ref={importInputRef}
+              type="file"
+              accept="application/json,.json"
+              style={{ display: 'none' }}
+              onChange={handleImportRoutersFile}
+            />
+            {isAdmin && (
+              <>
+                <button type="button" className="btn btn-secondary btn-xs" onClick={handleExportRouters}>
+                  Export
+                </button>
+                <button type="button" className="btn btn-secondary btn-xs" onClick={() => importInputRef.current?.click()}>
+                  Import
+                </button>
+              </>
+            )}
             <span className="badge badge-neutral mono">{routers.length} total</span>
             <button type="button" className="btn btn-primary btn-xs" onClick={onCreate}>
               + New Router
