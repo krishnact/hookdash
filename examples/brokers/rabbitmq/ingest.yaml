@@ -1,0 +1,29 @@
+# RabbitMQ queue -> hookrelay source `rabbit-orders`
+# Create that source in the dashboard before starting the override.
+
+input:
+  amqp_0_9:
+    urls:
+      - ${RABBITMQ_URL:amqp://hookrelay:hookrelay@rabbitmq:5672/}
+    queue: ${RABBITMQ_INGEST_QUEUE:hookrelay.inbound}
+    queue_declare:
+      enabled: true
+      durable: true
+    bindings_declare:
+      - exchange: ${RABBITMQ_EXCHANGE:hookrelay}
+        key: ${RABBITMQ_INGEST_KEY:inbound}
+    prefetch_count: 10
+
+pipeline:
+  processors:
+    - mapping: |
+        root = if this.type() == "object" { this } else { {"type": "broker.message", "payload": content().string()} }
+
+output:
+  http_client:
+    url: ${HOOKRELAY_INGEST_URL:http://ingest:9092/webhook/rabbit-orders}
+    verb: POST
+    headers:
+      Content-Type: application/json
+    timeout: 10s
+    retries: 5

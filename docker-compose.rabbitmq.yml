@@ -1,0 +1,44 @@
+# Optional override: RabbitMQ + Redpanda Connect beside the hookrelay stack.
+#   docker compose -f docker-compose.yml -f docker-compose.rabbitmq.yml up -d
+#
+# Create source `rabbit-orders` first. See docs/event-brokers.md.
+
+services:
+  rabbitmq:
+    image: rabbitmq:4.1-management-alpine
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-hookrelay}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-hookrelay}
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+    volumes:
+      - ${DATA_DIR:-./data}/rabbitmq:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+    restart: unless-stopped
+
+  rabbit-connect:
+    image: docker.redpanda.com/redpandadata/connect:latest
+    command: ["streams", "/streams/ingest.yaml", "/streams/egress.yaml"]
+    environment:
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-hookrelay}:${RABBITMQ_PASSWORD:-hookrelay}@rabbitmq:5672/
+      RABBITMQ_EXCHANGE: ${RABBITMQ_EXCHANGE:-hookrelay}
+      RABBITMQ_INGEST_QUEUE: ${RABBITMQ_INGEST_QUEUE:-hookrelay.inbound}
+      RABBITMQ_INGEST_KEY: ${RABBITMQ_INGEST_KEY:-inbound}
+      RABBITMQ_EGRESS_KEY: ${RABBITMQ_EGRESS_KEY:-deliveries}
+      HOOKRELAY_INGEST_URL: ${HOOKRELAY_INGEST_URL:-http://ingest:9092/webhook/rabbit-orders}
+    volumes:
+      - ./examples/brokers/rabbitmq:/streams:ro
+    ports:
+      - "127.0.0.1:4196:4195"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      ingest:
+        condition: service_started
+    restart: unless-stopped

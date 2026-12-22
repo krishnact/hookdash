@@ -1,0 +1,21 @@
+# hookrelay endpoint -> RabbitMQ exchange
+# Point a hookrelay endpoint at http://rabbit-connect:4195/from-hookrelay
+
+input:
+  http_server:
+    path: /from-hookrelay
+    allowed_verbs: ["POST"]
+    timeout: 30s
+
+output:
+  amqp_0_9:
+    urls:
+      - ${RABBITMQ_URL:amqp://hookrelay:hookrelay@rabbitmq:5672/}
+    exchange: ${RABBITMQ_EXCHANGE:hookrelay}
+    key: ${RABBITMQ_EGRESS_KEY:deliveries}
+    exchange_declare:
+      enabled: true
+      type: topic
+      durable: true
+    content_type: application/json
+    persistent: true

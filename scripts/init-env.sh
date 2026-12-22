@@ -116,7 +116,8 @@ set_env_assignment PGID "$PGID" "$ENV_FILE"
 
 mkdir -p "$REPO_ROOT/data/postgres" "$REPO_ROOT/data/redis" "$REPO_ROOT/data/wal" \
   "$REPO_ROOT/data/spool/pending" "$REPO_ROOT/data/spool/rejected" \
-  "$REPO_ROOT/data/spool/recycle-bin" "$REPO_ROOT/data/spool/.tmp"
+  "$REPO_ROOT/data/spool/recycle-bin" "$REPO_ROOT/data/spool/.tmp" \
+  "$REPO_ROOT/data/kafka" "$REPO_ROOT/data/rabbitmq"
 
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*)

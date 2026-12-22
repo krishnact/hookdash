@@ -1,0 +1,15 @@
+# hookrelay endpoint -> Kafka / Redpanda topic
+# Point a hookrelay endpoint at http://kafka-connect:4195/from-hookrelay
+
+input:
+  http_server:
+    path: /from-hookrelay
+    allowed_verbs: ["POST"]
+    timeout: 30s
+
+output:
+  redpanda:
+    seed_brokers:
+      - ${KAFKA_BROKER:kafka:9092}
+    topic: ${KAFKA_EGRESS_TOPIC:hookrelay.deliveries}
+    key: ${! json("id").or(json("event_id")).or("") }

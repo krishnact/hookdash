@@ -1,0 +1,56 @@
+# Optional override: Apache Kafka + Redpanda Connect beside the hookrelay stack.
+#   docker compose -f docker-compose.yml -f docker-compose.kafka.yml up -d
+#
+# Create source `kafka-orders` first. See docs/event-brokers.md.
+
+services:
+  kafka:
+    image: apache/kafka:4.1.0
+    hostname: kafka
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: CONTROLLER://:29093,PLAINTEXT_HOST://:9092,PLAINTEXT://:19092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT_HOST://localhost:9092,PLAINTEXT://kafka:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+      CLUSTER_ID: hookrelay-kafka-example01
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    ports:
+      - "127.0.0.1:9092:9092"
+    volumes:
+      - ${DATA_DIR:-./data}/kafka:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+    restart: unless-stopped
+
+  kafka-connect:
+    image: docker.redpanda.com/redpandadata/connect:latest
+    command: ["streams", "/streams/ingest.yaml", "/streams/egress.yaml"]
+    environment:
+      KAFKA_BROKER: kafka:19092
+      KAFKA_INGEST_TOPIC: ${KAFKA_INGEST_TOPIC:-hookrelay.inbound}
+      KAFKA_EGRESS_TOPIC: ${KAFKA_EGRESS_TOPIC:-hookrelay.deliveries}
+      KAFKA_CONSUMER_GROUP: ${KAFKA_CONSUMER_GROUP:-hookrelay-ingest}
+      HOOKRELAY_INGEST_URL: ${HOOKRELAY_INGEST_URL:-http://ingest:9092/webhook/kafka-orders}
+    volumes:
+      - ./examples/brokers/kafka:/streams:ro
+    ports:
+      - "127.0.0.1:4195:4195"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      ingest:
+        condition: service_started
+    restart: unless-stopped

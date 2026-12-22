@@ -102,7 +102,9 @@ foreach ($sub in @(
     'spool\pending',
     'spool\rejected',
     'spool\recycle-bin',
-    'spool\.tmp'
+    'spool\.tmp',
+    'kafka',
+    'rabbitmq'
 )) {
     $dir = Join-Path $RepoRoot (Join-Path 'data' $sub)
     if (-not (Test-Path -LiteralPath $dir)) {
@@ -115,7 +117,7 @@ if ($createdEnv) {
 } else {
     Write-Output "Updated $EnvFile so Compose runs as $($ids.PUID):$($ids.PGID). Other values were left unchanged."
 }
-Write-Output "Created local data directories under $RepoRoot\data\{postgres,redis,wal,spool}."
+Write-Output "Created local data directories under $RepoRoot\data\{postgres,redis,wal,spool,kafka,rabbitmq}."
 Write-Output "Compose services (postgres, redis, hookrelay, ingest, worker) run as $($ids.PUID):$($ids.PGID) ($($ids.Source))."
 Write-Output "Tip: manage sources, endpoints, users, SSO, and limits directly in the Web UI (no YAML config required)."
 Write-Output "Reminder: set SERVER_BIND_IP in $EnvFile to your host IP (not 127.0.0.1 or 0.0.0.0)."

@@ -132,6 +132,7 @@ node dist/index.js start               # add --no-worker to run `node dist/worke
 | [Putting hookrelay Behind Caddy](./docs/deployment-caddy.md) | Single-instance & load-balanced Caddyfiles, SSE `flush_interval -1`, drain mode, zero-downtime deploys |
 | [Deploying in Dokploy](./docs/deployment-dokploy.md) | Dokploy-ready Compose stack (no port conflicts) & separate managed PG/Redis + App + Worker setup |
 | [Adding Workers on Remote Machines](./docs/remote-workers.md) | `SKIP LOCKED` coordination, firewall/Tailscale setup, Docker Compose / CLI / `systemd` workers, connection budgeting |
+| [Kafka, RabbitMQ & Other Event Brokers](./docs/event-brokers.md) | Optional Compose overrides that bridge Kafka and RabbitMQ into hookrelay HTTP sources and endpoints |
 | [API Reference](./docs/api-reference.md) | Ingestion, health/drain, events + JSONB payload filters + bulk actions, sources, routers, auth tokens, endpoints, transforms, metrics |
 | [Cron Jobs, Retries & Troubleshooting](./docs/cron-and-troubleshooting.md) | Example SQL cleanup cron jobs (yesterday / >90m), retry backoff, circuit breaker, common fixes |
 
@@ -145,6 +146,7 @@ node dist/index.js start               # add --no-worker to run `node dist/worke
     - source `example-orders` (`generic`) → router `example-orders` → endpoint `http://localhost:3001/webhooks/orders` (payload filter & transform)
     - source `example-payments` (`stripe`) → router `example-payments` → endpoint `http://localhost:3001/webhooks/payments` (event filter & rate limit)
 - **Importable example sets:** [`examples/import/README.md`](./examples/import/README.md) documents six sets (`set-basic`, `set-fanout`, `set-join`, `set-nxn`, `set-transform`, `set-delivery`). Each set’s sources, endpoints, and routers share that prefix and must be imported together.
+- **Kafka & RabbitMQ bridges:** [`docs/event-brokers.md`](./docs/event-brokers.md) shows optional Compose overrides (`docker-compose.kafka.yml`, `docker-compose.rabbitmq.yml`) that run Redpanda Connect beside this stack.
 - **Stress test & latency benchmarking:** See [`examples/stressTest/README.md`](./examples/stressTest/README.md) for the Python `aiohttp` load generator + callback receiver.
 
 ---

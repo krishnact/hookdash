@@ -1,0 +1,24 @@
+# Kafka / Redpanda topic -> hookrelay source `kafka-orders`
+# Create that source in the dashboard before starting the override.
+
+input:
+  redpanda:
+    seed_brokers:
+      - ${KAFKA_BROKER:kafka:9092}
+    topics:
+      - ${KAFKA_INGEST_TOPIC:hookrelay.inbound}
+    consumer_group: ${KAFKA_CONSUMER_GROUP:hookrelay-ingest}
+
+pipeline:
+  processors:
+    - mapping: |
+        root = if this.type() == "object" { this } else { {"type": "broker.message", "payload": content().string()} }
+
+output:
+  http_client:
+    url: ${HOOKRELAY_INGEST_URL:http://ingest:9092/webhook/kafka-orders}
+    verb: POST
+    headers:
+      Content-Type: application/json
+    timeout: 10s
+    retries: 5
