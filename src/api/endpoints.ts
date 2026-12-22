@@ -113,16 +113,16 @@ function serializeEndpoint(ep: any) {
     ...ep,
     name: ep.name ?? null,
     notes: ep.notes ?? null,
-    http_method: String(ep.http_method || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST',
+    http_method: ep.http_method === 'GET' ? 'GET' : 'POST',
     event_filter: ep.event_filter ? JSON.parse(ep.event_filter) : null,
     headers: ep.headers ? JSON.parse(ep.headers) : null,
     rate_limit_count: ep.rate_limit_count ?? null,
     rate_limit_window_sec: ep.rate_limit_window_sec ?? null,
     max_in_flight: ep.max_in_flight ?? null,
-    initial_delay_ms: Number(ep.initial_delay_ms ?? 0),
-    connect_timeout_ms: Number(ep.connect_timeout_ms ?? 10000),
+    initial_delay_ms: Number(ep.initial_delay_ms),
+    connect_timeout_ms: Number(ep.connect_timeout_ms),
     allow_insecure_tls: Number(ep.allow_insecure_tls) === 1,
-    drain_policy: (ep.drain_policy ?? 'fifo') as DrainPolicy,
+    drain_policy: ep.drain_policy as DrainPolicy,
     batch_size: ep.batch_size ?? null,
     batch_window_ms: ep.batch_window_ms ?? null,
     transform_script: ep.transform_script ?? null,
@@ -169,19 +169,19 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       url: ep.url,
       name: ep.name ?? null,
       notes: ep.notes ?? null,
-      http_method: String(ep.http_method || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST',
+      http_method: ep.http_method === 'GET' ? 'GET' : 'POST',
       source_name: ep.source_name ?? null,
       event_filter: ep.event_filter ? JSON.parse(ep.event_filter) : null,
       headers: ep.headers ? JSON.parse(ep.headers) : null,
       timeout_ms: ep.timeout_ms,
-      connect_timeout_ms: Number(ep.connect_timeout_ms ?? 10000),
+      connect_timeout_ms: Number(ep.connect_timeout_ms),
       allow_insecure_tls: Number(ep.allow_insecure_tls) === 1,
       max_retries: ep.max_retries,
       rate_limit_count: ep.rate_limit_count ?? null,
       rate_limit_window_sec: ep.rate_limit_window_sec ?? null,
       max_in_flight: ep.max_in_flight ?? null,
-      initial_delay_ms: Number(ep.initial_delay_ms ?? 0),
-      drain_policy: ep.drain_policy ?? 'fifo',
+      initial_delay_ms: Number(ep.initial_delay_ms),
+      drain_policy: ep.drain_policy,
       batch_size: ep.batch_size ?? null,
       batch_window_ms: ep.batch_window_ms ?? null,
       transform_script: ep.transform_script ?? null,
@@ -351,9 +351,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
                initial_delay_ms = $9, drain_policy = $10, batch_size = $11, batch_window_ms = $12,
                transform_script = $13, active = $14,
                connect_timeout_ms = $15, allow_insecure_tls = $16,
-               name = CASE WHEN $17 THEN $18 ELSE name END,
-               notes = CASE WHEN $19 THEN $20 ELSE notes END
-           WHERE id = $21`,
+               name = $17, notes = $18
+           WHERE id = $19`,
           [
             httpMethod.value,
             eventFilter,
@@ -371,9 +370,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
             activeInt,
             http.value.connectTimeoutMs,
             allowInsecure,
-            item.name !== undefined,
             endpointName.value,
-            item.notes !== undefined,
             endpointNotes.value,
             existing.rows[0].id,
           ],
@@ -623,7 +620,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       nextMaxInFlight = parsedMax.value;
     }
 
-    let nextDrainPolicy: DrainPolicy = (existing.drain_policy ?? 'fifo') as DrainPolicy;
+    let nextDrainPolicy: DrainPolicy = existing.drain_policy as DrainPolicy;
     if ('drain_policy' in body) {
       const parsedPolicy = parseDrainPolicy(body.drain_policy);
       if (!parsedPolicy.ok) return reply.status(400).send({ error: parsedPolicy.error });
@@ -651,8 +648,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     const nextUrl = body.url !== undefined ? body.url : existing.url;
-    let nextHttpMethod: 'POST' | 'GET' =
-      String(existing.http_method || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST';
+    let nextHttpMethod: 'POST' | 'GET' = existing.http_method === 'GET' ? 'GET' : 'POST';
     if ('http_method' in body) {
       const parsedMethod = parseHttpMethod(body.http_method);
       if (!parsedMethod.ok) return reply.status(400).send({ error: parsedMethod.error });
@@ -689,7 +685,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     // Snapshotted onto new deliveries as first_eligible_at. Does not rewrite queued rows.
-    let nextInitialDelayMs = Number(existing.initial_delay_ms ?? 0);
+    let nextInitialDelayMs = Number(existing.initial_delay_ms);
     if ('initial_delay_ms' in body) {
       const parsedDelay = parseInitialDelayMs(body.initial_delay_ms);
       if (!parsedDelay.ok) return reply.status(400).send({ error: parsedDelay.error });
@@ -821,7 +817,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(404).send({ error: 'Endpoint not found' });
     }
 
-    const httpMethod = String(ep.http_method || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST';
+    const httpMethod = ep.http_method === 'GET' ? 'GET' : 'POST';
     const rawCustomHeaders = ep.headers ? JSON.parse(ep.headers) : {};
     const http = parseEndpointHttpSettings(
       {
@@ -829,7 +825,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         connect_timeout_ms: ep.connect_timeout_ms,
         allow_insecure_tls: ep.allow_insecure_tls,
       },
-      { defaultTimeoutMs: ep.timeout_ms || 30000 },
+      { defaultTimeoutMs: ep.timeout_ms },
     );
     if (!http.ok) return reply.status(500).send({ error: http.error });
     const insecureFlag = http.value.allowInsecureTls ? '-k ' : '';
@@ -851,7 +847,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         id: ep.id,
         url: ep.url,
         source_id: ep.source_id ?? null,
-        drain_policy: ep.drain_policy ?? 'fifo',
+        drain_policy: ep.drain_policy,
         batch_size: ep.batch_size ?? null,
         batch_window_ms: ep.batch_window_ms ?? null,
       },

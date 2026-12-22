@@ -26,10 +26,6 @@ function asInt(raw: unknown): number | null {
   return null;
 }
 
-function clampInt(n: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, n));
-}
-
 export function parseEndpointHttpSettings(
   input: {
     timeout_ms?: unknown;
@@ -38,13 +34,8 @@ export function parseEndpointHttpSettings(
   },
   opts: {
     defaultTimeoutMs: number;
-    fallbackConnectMs?: number | null;
-    fallbackAllowInsecure?: boolean;
-    /** Backup restore clamps out-of-range values. API create/update stays strict. */
-    clamp?: boolean;
   },
 ): { ok: true; value: EndpointHttpSettings } | { ok: false; error: string } {
-  const clamp = opts.clamp === true;
   const rangeError = `timeout_ms must be an integer between ${MIN_TOTAL_TIMEOUT_MS} and ${MAX_TOTAL_TIMEOUT_MS}.`;
   const connectError = `connect_timeout_ms must be an integer between ${MIN_CONNECT_TIMEOUT_MS} and ${MAX_CONNECT_TIMEOUT_MS}, and must not exceed timeout_ms.`;
 
@@ -54,61 +45,41 @@ export function parseEndpointHttpSettings(
   } else {
     const n = asInt(input.timeout_ms);
     if (n === null || n < MIN_TOTAL_TIMEOUT_MS || n > MAX_TOTAL_TIMEOUT_MS) {
-      if (!clamp || n === null) {
-        if (n === null && clamp) timeoutMs = opts.defaultTimeoutMs;
-        else if (!clamp) return { ok: false, error: rangeError };
-        else timeoutMs = clampInt(n as number, MIN_TOTAL_TIMEOUT_MS, MAX_TOTAL_TIMEOUT_MS);
-      } else {
-        timeoutMs = clampInt(n, MIN_TOTAL_TIMEOUT_MS, MAX_TOTAL_TIMEOUT_MS);
-      }
-    } else {
-      timeoutMs = n;
+      return { ok: false, error: rangeError };
     }
+    timeoutMs = n;
   }
   if (timeoutMs < MIN_TOTAL_TIMEOUT_MS || timeoutMs > MAX_TOTAL_TIMEOUT_MS) {
-    if (!clamp) return { ok: false, error: rangeError };
-    timeoutMs = clampInt(timeoutMs, MIN_TOTAL_TIMEOUT_MS, MAX_TOTAL_TIMEOUT_MS);
+    return { ok: false, error: rangeError };
   }
 
   let connectTimeoutMs: number;
   if (omitted(input.connect_timeout_ms)) {
-    const fallback = opts.fallbackConnectMs;
-    connectTimeoutMs = fallback != null && Number.isInteger(fallback)
-      ? fallback
-      : defaultConnectTimeoutMs(timeoutMs);
+    connectTimeoutMs = defaultConnectTimeoutMs(timeoutMs);
   } else {
     const n = asInt(input.connect_timeout_ms);
     if (n === null || n < MIN_CONNECT_TIMEOUT_MS || n > MAX_CONNECT_TIMEOUT_MS) {
-      if (!clamp) return { ok: false, error: connectError };
-      connectTimeoutMs = n === null
-        ? defaultConnectTimeoutMs(timeoutMs)
-        : clampInt(n, MIN_CONNECT_TIMEOUT_MS, Math.min(MAX_CONNECT_TIMEOUT_MS, timeoutMs));
-    } else {
-      connectTimeoutMs = n;
+      return { ok: false, error: connectError };
     }
+    connectTimeoutMs = n;
   }
 
   if (connectTimeoutMs > timeoutMs) {
-    if (!clamp) {
-      return {
-        ok: false,
-        error: `connect_timeout_ms (${connectTimeoutMs}) must be less than or equal to timeout_ms (${timeoutMs}).`,
-      };
-    }
-    connectTimeoutMs = timeoutMs;
+    return {
+      ok: false,
+      error: `connect_timeout_ms (${connectTimeoutMs}) must be less than or equal to timeout_ms (${timeoutMs}).`,
+    };
   }
   if (connectTimeoutMs < MIN_CONNECT_TIMEOUT_MS) {
-    if (!clamp) return { ok: false, error: connectError };
-    connectTimeoutMs = Math.min(timeoutMs, MIN_CONNECT_TIMEOUT_MS);
+    return { ok: false, error: connectError };
   }
 
-  let allowInsecureTls = opts.fallbackAllowInsecure ?? false;
+  let allowInsecureTls = false;
   if (!omitted(input.allow_insecure_tls)) {
     const raw = input.allow_insecure_tls;
     if (raw === true || raw === 1 || raw === '1' || raw === 'true') allowInsecureTls = true;
     else if (raw === false || raw === 0 || raw === '0' || raw === 'false') allowInsecureTls = false;
-    else if (!clamp) return { ok: false, error: 'allow_insecure_tls must be a boolean.' };
-    else allowInsecureTls = false;
+    else return { ok: false, error: 'allow_insecure_tls must be a boolean.' };
   }
 
   return { ok: true, value: { timeoutMs, connectTimeoutMs, allowInsecureTls } };

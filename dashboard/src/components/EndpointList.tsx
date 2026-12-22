@@ -374,14 +374,14 @@ export function EndpointList({ onCreate, onEdit, isAdmin = true }: EndpointListP
                           </div>
                           <div className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                             <span
-                              className={`badge mono ${String(ep.http_method || 'POST').toUpperCase() === 'GET' ? 'badge-accent' : 'badge-neutral'}`}
+                              className={`badge mono ${ep.http_method === 'GET' ? 'badge-accent' : 'badge-neutral'}`}
                               style={{ fontSize: '10px', padding: '0px 6px' }}
                               title="Outbound HTTP method"
                             >
-                              {String(ep.http_method || 'POST').toUpperCase()}
+                              {ep.http_method}
                             </span>
-                            <span>{ep.timeout_ms}ms total · {ep.connect_timeout_ms ?? Math.min(10000, ep.timeout_ms)}ms connect · {ep.max_retries} retries</span>
-                            {(ep.allow_insecure_tls === true || Number(ep.allow_insecure_tls) === 1) && (
+                            <span>{ep.timeout_ms}ms total · {ep.connect_timeout_ms}ms connect · {ep.max_retries} retries</span>
+                            {ep.allow_insecure_tls === true && (
                               <span
                                 className="badge badge-failed mono"
                                 style={{ fontSize: '10px', padding: '0px 6px' }}
@@ -395,7 +395,7 @@ export function EndpointList({ onCreate, onEdit, isAdmin = true }: EndpointListP
                               style={{ fontSize: '10px', padding: '0px 6px', textTransform: 'uppercase' }}
                               title="Queue drain policy"
                             >
-                              {ep.drain_policy ?? 'fifo'}
+                              {ep.drain_policy}
                             </span>
                             <span
                               className="badge badge-neutral mono"

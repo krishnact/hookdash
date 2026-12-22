@@ -50,18 +50,6 @@ describe('parseEndpointHttpSettings', () => {
     expect(on.ok && on.value.allowInsecureTls).toBe(true);
     expect(off.ok && off.value.allowInsecureTls).toBe(false);
   });
-
-  it('clamps backup values that fall outside the API bounds', () => {
-    const parsed = parseEndpointHttpSettings(
-      { timeout_ms: 10, connect_timeout_ms: 999999, allow_insecure_tls: 'yes' },
-      { defaultTimeoutMs: 30000, clamp: true },
-    );
-    expect(parsed.ok && parsed.value).toEqual({
-      timeoutMs: 1000,
-      connectTimeoutMs: 1000,
-      allowInsecureTls: false,
-    });
-  });
 });
 
 describe('deliverHttp', () => {

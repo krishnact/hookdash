@@ -455,7 +455,7 @@ export function SourceForm({ sourceId, onBack, onSaved }: SourceFormProps) {
                 disabled={locked}
                 onChange={(e) => setActive(e.target.checked)}
               />
-              Active (accept incoming webhooks)
+              Enabled (accept incoming webhooks)
             </label>
           </div>
         </section>

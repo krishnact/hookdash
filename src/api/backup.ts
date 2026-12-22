@@ -7,6 +7,7 @@ import { deliveryEvents } from '../delivery/worker.js';
 import { computeNextRun, validateCronExpression } from '../cron/scheduler.js';
 import { requireWorkspace } from '../workspaces.js';
 import { parseEndpointHttpSettings } from '../delivery/http-client.js';
+import { MAX_INITIAL_DELAY_MS } from '../delivery/delay.js';
 import { parseArtifactName, parseArtifactNotes } from '../artifact-meta.js';
 
 function toIso(val: Date | string | null | undefined): string | null {
@@ -162,14 +163,14 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           event_filter: ep.event_filter ? JSON.parse(ep.event_filter) : null,
           headers: ep.headers ? JSON.parse(ep.headers) : null,
           timeout_ms: ep.timeout_ms,
-          connect_timeout_ms: Number(ep.connect_timeout_ms ?? 10000),
+          connect_timeout_ms: Number(ep.connect_timeout_ms),
           allow_insecure_tls: Number(ep.allow_insecure_tls) === 1,
           max_retries: ep.max_retries,
           rate_limit_count: ep.rate_limit_count ?? null,
           rate_limit_window_sec: ep.rate_limit_window_sec ?? null,
           max_in_flight: ep.max_in_flight ?? null,
-          initial_delay_ms: Number(ep.initial_delay_ms ?? 0),
-          drain_policy: ep.drain_policy ?? 'fifo',
+          initial_delay_ms: Number(ep.initial_delay_ms),
+          drain_policy: ep.drain_policy,
           batch_size: ep.batch_size ?? null,
           batch_window_ms: ep.batch_window_ms ?? null,
           transform_script: ep.transform_script ?? null,
@@ -258,15 +259,14 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
                  rate_limit_count = $3,
                  rate_limit_window_sec = $4,
                  active = $5,
-                 notes = CASE WHEN $6 THEN $7 ELSE notes END
-             WHERE id = $8 AND workspace_id = $9`,
+                 notes = $6
+             WHERE id = $7 AND workspace_id = $8`,
             [
               s.provider || 'generic',
               s.signing_secret ?? null,
               s.rate_limit_count ?? null,
               s.rate_limit_window_sec ?? null,
               s.active === false ? 0 : 1,
-              s.notes !== undefined,
               sourceNotes.value,
               existingId,
               ws.id,
@@ -314,14 +314,32 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
         const key = `${resolvedSourceId ?? ''}::${ep.url}`;
         const existingId = endpointByKey.get(key);
         const policy =
-          ep.drain_policy === 'lifo' || ep.drain_policy === 'random' ? ep.drain_policy : 'fifo';
+          ep.drain_policy === undefined || ep.drain_policy === null || ep.drain_policy === ''
+            ? 'fifo'
+            : ep.drain_policy === 'fifo' || ep.drain_policy === 'lifo' || ep.drain_policy === 'random'
+              ? ep.drain_policy
+              : null;
+        if (!policy) {
+          summary.warnings.push(`Endpoint ${ep.url}: drain_policy must be one of: fifo, lifo, random.`);
+          continue;
+        }
+        const initialDelayMs =
+          ep.initial_delay_ms === undefined || ep.initial_delay_ms === null || ep.initial_delay_ms === ''
+            ? 0
+            : Number(ep.initial_delay_ms);
+        if (!Number.isInteger(initialDelayMs) || initialDelayMs < 0 || initialDelayMs > MAX_INITIAL_DELAY_MS) {
+          summary.warnings.push(
+            `Endpoint ${ep.url}: initial_delay_ms must be an integer between 0 and ${MAX_INITIAL_DELAY_MS} (24 hours).`,
+          );
+          continue;
+        }
         const http = parseEndpointHttpSettings(
           {
             timeout_ms: ep.timeout_ms,
             connect_timeout_ms: ep.connect_timeout_ms,
             allow_insecure_tls: ep.allow_insecure_tls,
           },
-          { defaultTimeoutMs: defaults.default_timeout, clamp: true },
+          { defaultTimeoutMs: defaults.default_timeout },
         );
         if (!http.ok) {
           summary.warnings.push(`Endpoint ${ep.url}: ${http.error}`);
@@ -347,9 +365,8 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
                  initial_delay_ms = $8, drain_policy = $9, batch_size = $10, batch_window_ms = $11,
                  transform_script = $12, active = $13,
                  connect_timeout_ms = $14, allow_insecure_tls = $15,
-                 name = CASE WHEN $16 THEN $17 ELSE name END,
-                 notes = CASE WHEN $18 THEN $19 ELSE notes END
-             WHERE id = $20`,
+                 name = $16, notes = $17
+             WHERE id = $18`,
             [
               ep.event_filter ? JSON.stringify(ep.event_filter) : null,
               ep.headers ? JSON.stringify(ep.headers) : null,
@@ -358,7 +375,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
               ep.rate_limit_count ?? null,
               ep.rate_limit_window_sec ?? null,
               ep.max_in_flight ?? null,
-              Math.max(0, Math.min(86400000, Math.floor(Number(ep.initial_delay_ms ?? 0) || 0))),
+              initialDelayMs,
               policy,
               ep.batch_size ?? null,
               ep.batch_window_ms ?? null,
@@ -366,9 +383,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
               ep.active === false ? 0 : 1,
               http.value.connectTimeoutMs,
               allowInsecure,
-              ep.name !== undefined,
               endpointName.value,
-              ep.notes !== undefined,
               endpointNotes.value,
               existingId,
             ],
@@ -395,7 +410,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
               ep.rate_limit_count ?? null,
               ep.rate_limit_window_sec ?? null,
               ep.max_in_flight ?? null,
-              Math.max(0, Math.min(86400000, Math.floor(Number(ep.initial_delay_ms ?? 0) || 0))),
+              initialDelayMs,
               policy,
               ep.batch_size ?? null,
               ep.batch_window_ms ?? null,

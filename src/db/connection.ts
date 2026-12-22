@@ -87,7 +87,6 @@ export async function initDatabase(config?: HookRelayConfig): Promise<Pool> {
     console.error('[hookrelay-db] Unexpected PostgreSQL pool error:', err.message);
   });
 
-  // Apply schema idempotently
   await applySchema(pool);
 
   const safeDisplay = url.replace(/:\/\/([^:]+):[^@]+@/, '://$1:***@');

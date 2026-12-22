@@ -39,6 +39,7 @@ export function EndpointForm({ endpointId, sources, onBack, onNavigateToSources 
   const [batchSizeStr, setBatchSizeStr] = useState('');
   const [batchWindowMsStr, setBatchWindowMsStr] = useState('');
   const [transformScript, setTransformScript] = useState('');
+  const [active, setActive] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -86,22 +87,23 @@ export function EndpointForm({ endpointId, sources, onBack, onNavigateToSources 
         setUrl(ep.url || '');
         setName(ep.name || '');
         setNotes(ep.notes || '');
-        setHttpMethod(String(ep.http_method || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST');
+        setHttpMethod(ep.http_method === 'GET' ? 'GET' : 'POST');
         setSourceId(ep.source_id || '');
         setEventFilterStr(Array.isArray(ep.event_filter) ? ep.event_filter.join(', ') : '');
         setHeadersStr(ep.headers ? JSON.stringify(ep.headers, null, 2) : '');
-        setTimeoutMs(ep.timeout_ms ?? timeout);
-        setConnectTimeoutMs(ep.connect_timeout_ms ?? Math.min(10000, ep.timeout_ms ?? timeout));
-        setAllowInsecureTls(ep.allow_insecure_tls === true || Number(ep.allow_insecure_tls) === 1);
-        setMaxRetries(ep.max_retries ?? retries);
+        setTimeoutMs(ep.timeout_ms);
+        setConnectTimeoutMs(ep.connect_timeout_ms);
+        setAllowInsecureTls(ep.allow_insecure_tls === true);
+        setMaxRetries(ep.max_retries);
         setRateLimitCountStr(ep.rate_limit_count ? String(ep.rate_limit_count) : '');
         setRateLimitWindowStr(ep.rate_limit_window_sec ? String(ep.rate_limit_window_sec) : '');
         setMaxInFlightStr(ep.max_in_flight ? String(ep.max_in_flight) : '');
         setInitialDelaySecStr(ep.initial_delay_ms > 0 ? String(Math.round(ep.initial_delay_ms / 1000 * 1000) / 1000) : '');
-        setDrainPolicy(ep.drain_policy === 'lifo' || ep.drain_policy === 'random' ? ep.drain_policy : 'fifo');
+        setDrainPolicy(ep.drain_policy);
         setBatchSizeStr(ep.batch_size ? String(ep.batch_size) : '');
         setBatchWindowMsStr(ep.batch_window_ms ? String(ep.batch_window_ms) : '');
         setTransformScript(ep.transform_script || '');
+        setActive(ep.active === true || Number(ep.active) === 1);
       } catch (err: any) {
         if (!cancelled) setLoadError(err.message || 'Failed to load endpoint');
       } finally {
@@ -234,6 +236,7 @@ export function EndpointForm({ endpointId, sources, onBack, onNavigateToSources 
       batch_size,
       batch_window_ms,
       transform_script: transformScript.trim() ? transformScript : null,
+      active,
     };
 
     try {
@@ -388,6 +391,15 @@ export function EndpointForm({ endpointId, sources, onBack, onNavigateToSources 
                 </span>
               )}
             </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: 'var(--text-secondary)', cursor: locked ? 'default' : 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={active}
+                disabled={locked}
+                onChange={(e) => setActive(e.target.checked)}
+              />
+              Enabled (deliver matching webhooks to this endpoint)
+            </label>
             <div className="field">
               <label className="field-label">Event Filters (comma separated)</label>
               <input

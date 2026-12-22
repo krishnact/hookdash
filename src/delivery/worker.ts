@@ -11,7 +11,7 @@ import { EndpointRateLimiter } from './rate-limiter.js';
 import { applyTransform } from './transform.js';
 import { buildDeliveryContext, renderHeadersTemplate } from './templates.js';
 import { appendQueryParamsToUrl, flattenObjectToQueryParams } from './query-params.js';
-import { defaultConnectTimeoutMs, deliverHttp } from './http-client.js';
+import { deliverHttp } from './http-client.js';
 import { metrics } from '../metrics.js';
 import { firstEligibleDueSql } from './delay.js';
 
@@ -898,7 +898,7 @@ export class DeliveryWorker {
         id: first.endpoint_id,
         url: first.endpoint_url,
         source_id: first.source_id ?? null,
-        drain_policy: first.endpoint_drain_policy ?? 'fifo',
+        drain_policy: first.endpoint_drain_policy,
         batch_size: first.endpoint_batch_size ?? null,
         batch_window_ms: first.endpoint_batch_window_ms ?? null,
       },
@@ -934,7 +934,7 @@ export class DeliveryWorker {
               id: d.endpoint_id,
               url: d.endpoint_url,
               source_id: d.source_id ?? null,
-              drain_policy: d.endpoint_drain_policy ?? 'fifo',
+              drain_policy: d.endpoint_drain_policy,
               batch_size: d.endpoint_batch_size ?? null,
               batch_window_ms: d.endpoint_batch_window_ms ?? null,
             },
@@ -1029,8 +1029,8 @@ export class DeliveryWorker {
 
     if (eventsEnvelope.length === 0) return true;
 
-    const timeout = first.endpoint_timeout || settings.default_timeout;
-    const connectTimeout = Number(first.endpoint_connect_timeout) || defaultConnectTimeoutMs(timeout);
+    const timeout = first.endpoint_timeout;
+    const connectTimeout = Number(first.endpoint_connect_timeout);
     const allowInsecureTls = Number(first.endpoint_allow_insecure_tls) === 1;
 
     let status: Delivery['status'] = 'failed';
@@ -1040,7 +1040,7 @@ export class DeliveryWorker {
     const deliveryStart = performance.now();
 
     try {
-      const httpMethod = String(first.endpoint_http_method || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST';
+      const httpMethod = first.endpoint_http_method === 'GET' ? 'GET' : 'POST';
       const batchPayload = {
         batch: true,
         count: eventsEnvelope.length,
@@ -1202,7 +1202,7 @@ export class DeliveryWorker {
         id: d.endpoint_id,
         url: d.endpoint_url,
         source_id: d.source_id ?? null,
-        drain_policy: d.endpoint_drain_policy ?? 'fifo',
+        drain_policy: d.endpoint_drain_policy,
         batch_size: d.endpoint_batch_size ?? null,
         batch_window_ms: d.endpoint_batch_window_ms ?? null,
       },
@@ -1234,8 +1234,8 @@ export class DeliveryWorker {
     delete headers['host'];
     delete headers['content-length'];
 
-    const timeout = d.endpoint_timeout || settings.default_timeout;
-    const connectTimeout = Number(d.endpoint_connect_timeout) || defaultConnectTimeoutMs(timeout);
+    const timeout = d.endpoint_timeout;
+    const connectTimeout = Number(d.endpoint_connect_timeout);
     const allowInsecureTls = Number(d.endpoint_allow_insecure_tls) === 1;
 
     let outgoingBody: string = d.event_body;
@@ -1318,7 +1318,7 @@ export class DeliveryWorker {
     }
 
     try {
-      const httpMethod = String(d.endpoint_http_method || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST';
+      const httpMethod = d.endpoint_http_method === 'GET' ? 'GET' : 'POST';
       let targetUrl: string = d.endpoint_url;
       let requestHeaders = outgoingHeaders;
       let requestBody: string | undefined = outgoingBody;

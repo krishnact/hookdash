@@ -192,7 +192,7 @@ export function AuthTokens({ sources, onChanged }: AuthTokensProps) {
         type: 'success',
         message: !tok.active
           ? `Token "${tok.name}" enabled.`
-          : `Token "${tok.name}" revoked (requests using it will return 401).`,
+          : `Token "${tok.name}" disabled (requests using it will return 401).`,
       });
     } catch (err: any) {
       setFeedback({ type: 'error', message: err.message || 'Failed to update token status.' });
@@ -388,13 +388,13 @@ export function AuthTokens({ sources, onChanged }: AuthTokensProps) {
                               type="button"
                               onClick={() => handleToggleActive(tok)}
                               className={`toggle-pill ${tok.active ? 'toggle-pill-active' : ''}`}
-                              title={tok.active ? 'Click to revoke/disable token' : 'Click to enable token'}
+                              title={tok.active ? 'Click to disable token' : 'Click to enable token'}
                             >
                               <span
                                 className="badge-dot"
                                 style={{ background: tok.active ? 'var(--success-color)' : '#71717a' }}
                               />
-                              {tok.active ? 'Enabled' : 'Revoked'}
+                              {tok.active ? 'Enabled' : 'Disabled'}
                             </button>
                           )}
                         </td>
@@ -572,7 +572,7 @@ export function AuthTokens({ sources, onChanged }: AuthTokensProps) {
                 checked={active}
                 onChange={(e) => setActive(e.target.checked)}
               />
-              Enabled
+              Enabled (accept requests that present this token)
             </label>
 
             <div style={{ display: 'flex', gap: '8px', paddingTop: '8px' }}>

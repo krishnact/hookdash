@@ -119,6 +119,7 @@ describe('GET query-param payload flattening & construction', () => {
         endpoint_http_method: 'GET',
         endpoint_headers: JSON.stringify({ 'x-src': '{{source.name}}' }),
         endpoint_timeout: 5000,
+        endpoint_connect_timeout: 5000,
         endpoint_max_retries: 3,
         endpoint_transform_script: `return { id: payload.user.id, src: source.name };`,
         event_body: JSON.stringify({ user: { id: 99 }, extra: 'drop-me' }),

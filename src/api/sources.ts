@@ -106,7 +106,7 @@ function serializeSource(row: SourceRow) {
     has_signing_secret: Number(row.has_signing_secret) === 1,
     rate_limit_count: row.rate_limit_count ?? null,
     rate_limit_window_sec: row.rate_limit_window_sec ?? null,
-    allow_get: Number(row.allow_get ?? 0) === 1,
+    allow_get: Number(row.allow_get) === 1,
     active: Number(row.active),
     ...serializeLockFields(row),
     created_at: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
@@ -157,7 +157,7 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
       ...(includeSecrets && r.signing_secret ? { signing_secret: r.signing_secret } : {}),
       rate_limit_count: r.rate_limit_count ?? null,
       rate_limit_window_sec: r.rate_limit_window_sec ?? null,
-      allow_get: Number(r.allow_get ?? 0) === 1,
+      allow_get: Number(r.allow_get) === 1,
       active: Number(r.active) === 1,
     }));
 
@@ -227,11 +227,9 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
           s.signing_secret !== undefined ? (s.signing_secret || null) : existing.rows[0].signing_secret;
         await db.query(
           `UPDATE sources
-           SET notes = CASE WHEN $1 THEN $2 ELSE notes END,
-               provider = $3, signing_secret = $4, rate_limit_count = $5, rate_limit_window_sec = $6, allow_get = $7, active = $8
-           WHERE id = $9 AND workspace_id = $10`,
+           SET notes = $1, provider = $2, signing_secret = $3, rate_limit_count = $4, rate_limit_window_sec = $5, allow_get = $6, active = $7
+           WHERE id = $8 AND workspace_id = $9`,
           [
-            s.notes !== undefined,
             notes.value,
             s.provider,
             nextSecret,
@@ -365,7 +363,7 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
       nextNotes = parsedNotes.value;
     }
     const nextProvider = provider ?? existing.provider;
-    const nextAllowGet = allow_get !== undefined ? (allow_get ? 1 : 0) : Number(existing.allow_get ?? 0);
+    const nextAllowGet = allow_get !== undefined ? (allow_get ? 1 : 0) : Number(existing.allow_get);
     const nextActive = active !== undefined ? (active ? 1 : 0) : existing.active;
     let nextSecret = existing.signing_secret;
     if (signing_secret !== undefined) {

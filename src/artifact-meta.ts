@@ -7,7 +7,7 @@ export type ParsedOptionalText =
 
 /**
  * Optional display text for sources and endpoints.
- * Blank values become null. Undefined is treated as omitted by the caller.
+ * Blank or omitted values become null.
  */
 export function parseOptionalText(value: unknown, field: string, max: number): ParsedOptionalText {
   if (value === undefined || value === null) return { ok: true, value: null };
