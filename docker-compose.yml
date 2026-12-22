@@ -22,10 +22,16 @@ services:
 
   redis:
     image: redis:7-alpine
-    user: "${PUID:-1000}:${PGID:-1000}"
-    command: ["redis-server", "--appendonly", "yes"]
+    # Root only long enough for scripts/redis-as-user.sh to chown /data and drop to PUID:PGID.
+    user: "0:0"
+    environment:
+      HOST_UID: ${PUID:-1000}
+      HOST_GID: ${PGID:-1000}
+    entrypoint: ["/bin/sh", "/usr/local/bin/redis-as-user.sh"]
+    command: ["--appendonly", "yes"]
     volumes:
       - ${DATA_DIR:-./data}/redis:/data
+      - ./scripts/redis-as-user.sh:/usr/local/bin/redis-as-user.sh:ro
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
