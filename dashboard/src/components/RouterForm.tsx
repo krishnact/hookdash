@@ -12,6 +12,14 @@ interface RouterFormProps {
 
 const ROUTER_NAME_REGEX = /^[a-z0-9-]+$/;
 
+type RouterFormTab = 'identity' | 'membership' | 'transform';
+
+const ROUTER_FORM_TABS: { id: RouterFormTab; label: string }[] = [
+  { id: 'identity', label: 'Identity' },
+  { id: 'membership', label: 'Membership' },
+  { id: 'transform', label: 'Transform' },
+];
+
 export function RouterForm({ routerId, onBack }: RouterFormProps) {
   const isEdit = Boolean(routerId);
   const [loading, setLoading] = useState(true);
@@ -20,6 +28,7 @@ export function RouterForm({ routerId, onBack }: RouterFormProps) {
   const [isDefault, setIsDefault] = useState(false);
   const [sources, setSources] = useState<any[]>([]);
   const [endpoints, setEndpoints] = useState<any[]>([]);
+  const [activeTab, setActiveTab] = useState<RouterFormTab>('identity');
 
   const [name, setName] = useState('');
   const [notes, setNotes] = useState('');
@@ -79,6 +88,7 @@ export function RouterForm({ routerId, onBack }: RouterFormProps) {
     if (locked) return;
     const trimmedName = name.trim().toLowerCase();
     if (!trimmedName || !ROUTER_NAME_REGEX.test(trimmedName)) {
+      setActiveTab('identity');
       setFeedback({ type: 'error', message: 'Router name must be lowercase alphanumeric with hyphens.' });
       return;
     }
@@ -131,7 +141,10 @@ export function RouterForm({ routerId, onBack }: RouterFormProps) {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+    <form
+      onSubmit={handleSubmit}
+      className={`animate-fade-in router-form${activeTab === 'transform' ? ' router-form-fill' : ''}`}
+    >
       <div>
         <button type="button" className="btn btn-ghost btn-sm" onClick={onBack}>
           <ArrowLeftIcon size={13} /> Back to Routers
@@ -157,8 +170,25 @@ export function RouterForm({ routerId, onBack }: RouterFormProps) {
         </div>
       )}
 
-      <div className="split-layout-even">
-        <section className="card">
+      <div className="settings-tabs" role="tablist" aria-label="Router sections">
+        {ROUTER_FORM_TABS.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            id={`router-tab-${tab.id}`}
+            aria-selected={activeTab === tab.id}
+            aria-controls={`router-panel-${tab.id}`}
+            className={`settings-tab ${activeTab === tab.id ? 'settings-tab-active' : ''}`}
+            onClick={() => setActiveTab(tab.id)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === 'identity' && (
+        <section className="card" role="tabpanel" id="router-panel-identity" aria-labelledby="router-tab-identity">
           <div className="card-header">
             <div>
               <h2 className="card-title">Identity</h2>
@@ -174,7 +204,6 @@ export function RouterForm({ routerId, onBack }: RouterFormProps) {
                 placeholder="orders-fanout"
                 value={name}
                 onChange={(e) => setName(e.target.value.toLowerCase())}
-                required
                 disabled={locked}
               />
             </div>
@@ -209,8 +238,10 @@ export function RouterForm({ routerId, onBack }: RouterFormProps) {
             </label>
           </div>
         </section>
+      )}
 
-        <section className="card">
+      {activeTab === 'membership' && (
+        <section className="card" role="tabpanel" id="router-panel-membership" aria-labelledby="router-tab-membership">
           <div className="card-header">
             <div>
               <h2 className="card-title">Membership</h2>
@@ -218,44 +249,46 @@ export function RouterForm({ routerId, onBack }: RouterFormProps) {
             </div>
           </div>
           <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-            <div>
-              <div className="field-label" style={{ marginBottom: '8px' }}>Sources</div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '180px', overflow: 'auto' }}>
-                {sources.length === 0 ? (
-                  <span className="field-hint">No sources yet.</span>
-                ) : (
-                  sources.map((source) => (
-                    <label key={source.id} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px' }}>
-                      <input
-                        type="checkbox"
-                        checked={sourceIds.includes(source.id)}
-                        disabled={locked}
-                        onChange={(e) => setSourceIds((prev) => toggleId(prev, source.id, e.target.checked))}
-                      />
-                      <span className="mono">{source.name}</span>
-                    </label>
-                  ))
-                )}
+            <div className="split-layout-even">
+              <div>
+                <div className="field-label" style={{ marginBottom: '8px' }}>Sources</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '320px', overflow: 'auto' }}>
+                  {sources.length === 0 ? (
+                    <span className="field-hint">No sources yet.</span>
+                  ) : (
+                    sources.map((source) => (
+                      <label key={source.id} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px' }}>
+                        <input
+                          type="checkbox"
+                          checked={sourceIds.includes(source.id)}
+                          disabled={locked}
+                          onChange={(e) => setSourceIds((prev) => toggleId(prev, source.id, e.target.checked))}
+                        />
+                        <span className="mono">{source.name}</span>
+                      </label>
+                    ))
+                  )}
+                </div>
               </div>
-            </div>
-            <div>
-              <div className="field-label" style={{ marginBottom: '8px' }}>Endpoints</div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '180px', overflow: 'auto' }}>
-                {endpoints.length === 0 ? (
-                  <span className="field-hint">No endpoints yet.</span>
-                ) : (
-                  endpoints.map((endpoint) => (
-                    <label key={endpoint.id} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px' }}>
-                      <input
-                        type="checkbox"
-                        checked={endpointIds.includes(endpoint.id)}
-                        disabled={locked}
-                        onChange={(e) => setEndpointIds((prev) => toggleId(prev, endpoint.id, e.target.checked))}
-                      />
-                      <span>{endpointLabel(endpoint)}</span>
-                    </label>
-                  ))
-                )}
+              <div>
+                <div className="field-label" style={{ marginBottom: '8px' }}>Endpoints</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '320px', overflow: 'auto' }}>
+                  {endpoints.length === 0 ? (
+                    <span className="field-hint">No endpoints yet.</span>
+                  ) : (
+                    endpoints.map((endpoint) => (
+                      <label key={endpoint.id} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px' }}>
+                        <input
+                          type="checkbox"
+                          checked={endpointIds.includes(endpoint.id)}
+                          disabled={locked}
+                          onChange={(e) => setEndpointIds((prev) => toggleId(prev, endpoint.id, e.target.checked))}
+                        />
+                        <span>{endpointLabel(endpoint)}</span>
+                      </label>
+                    ))
+                  )}
+                </div>
               </div>
             </div>
             <span className="field-hint">
@@ -263,9 +296,21 @@ export function RouterForm({ routerId, onBack }: RouterFormProps) {
             </span>
           </div>
         </section>
-      </div>
+      )}
 
-      <TransformEditor value={transformScript} onChange={setTransformScript} />
+      {activeTab === 'transform' && (
+        <section className="card router-transform-card" role="tabpanel" id="router-panel-transform" aria-labelledby="router-tab-transform">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">Transform</h2>
+              <p className="card-subtitle">Optional JavaScript that runs before endpoint transforms</p>
+            </div>
+          </div>
+          <div className="card-body">
+            <TransformEditor value={transformScript} onChange={setTransformScript} flush fill />
+          </div>
+        </section>
+      )}
 
       <div style={{ display: 'flex', gap: '8px' }}>
         <button type="submit" className="btn btn-primary" disabled={isSubmitting || locked}>

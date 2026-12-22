@@ -127,9 +127,11 @@ interface TransformEditorProps {
   value: string;
   onChange: (value: string) => void;
   sourceName?: string;
+  flush?: boolean;
+  fill?: boolean;
 }
 
-export function TransformEditor({ value, onChange, sourceName }: TransformEditorProps) {
+export function TransformEditor({ value, onChange, sourceName, flush = false, fill = false }: TransformEditorProps) {
   const [maximized, setMaximized] = useState(false);
   const [sampleJson, setSampleJson] = useState(() =>
     JSON.stringify(SAMPLE_PRESETS[0].payload, null, 2),
@@ -433,7 +435,10 @@ export function TransformEditor({ value, onChange, sourceName }: TransformEditor
   return (
     <>
       {/* Inline Compact Editor inside Endpoint Form */}
-      <div className="field" style={{ borderTop: '1px solid var(--border-color)', paddingTop: '12px' }}>
+      <div
+        className={`field${fill ? ' transform-editor-fill' : ''}`}
+        style={flush ? undefined : { borderTop: '1px solid var(--border-color)', paddingTop: '12px' }}
+      >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
           <label className="field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
             <CodeIcon size={13} />
@@ -462,21 +467,23 @@ export function TransformEditor({ value, onChange, sourceName }: TransformEditor
           </div>
         </div>
 
-        <CodeEditor
-          ref={inlineEditorRef}
-          value={value}
-          onChange={(next) => {
-            onChange(next);
-            setPreview(null);
-          }}
-          language="javascript"
-          minHeight="130px"
-          height="160px"
-          fieldSuggestions={fieldSuggestions}
-          onRunShortcut={handleRunPreview}
-          placeholder={`// Drop fields or press Ctrl+Space for autocomplete\nif (matchField('status', 'neq', 'paid')) {\n  return { drop: true, reason: 'skip unpaid' };\n}\nreturn payload;`}
-          ariaLabel="Payload transform JavaScript editor"
-        />
+        <div className={fill ? 'transform-editor-pane' : undefined}>
+          <CodeEditor
+            ref={inlineEditorRef}
+            value={value}
+            onChange={(next) => {
+              onChange(next);
+              setPreview(null);
+            }}
+            language="javascript"
+            minHeight={fill ? '160px' : '130px'}
+            height={fill ? '100%' : '160px'}
+            fieldSuggestions={fieldSuggestions}
+            onRunShortcut={handleRunPreview}
+            placeholder={`// Drop fields or press Ctrl+Space for autocomplete\nif (matchField('status', 'neq', 'paid')) {\n  return { drop: true, reason: 'skip unpaid' };\n}\nreturn payload;`}
+            ariaLabel="Payload transform JavaScript editor"
+          />
+        </div>
 
         <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
           <div style={{ flex: 1, minWidth: '150px' }}>{renderSamplePicker(true)}</div>
@@ -506,7 +513,11 @@ export function TransformEditor({ value, onChange, sourceName }: TransformEditor
           Click <strong style={{ color: 'var(--text-secondary)' }}>Maximize</strong> to drag &amp; drop sample payload fields and test in a 3-pane editor.
         </span>
 
-        {preview && <div style={{ marginTop: '4px' }}>{renderPreviewSummary()}</div>}
+        {preview && (
+          <div className={fill ? 'transform-editor-preview' : undefined} style={{ marginTop: '4px' }}>
+            {renderPreviewSummary()}
+          </div>
+        )}
       </div>
 
       {/* Maximized 3-Pane Transform IDE Modal (portaled to body so parent transforms never clip it) */}
