@@ -166,7 +166,7 @@ export function RouterForm({ routerId, onBack }: RouterFormProps) {
   return (
     <form
       onSubmit={handleSubmit}
-      className={`animate-fade-in router-form${activeTab === 'transform' ? ' router-form-fill' : ''}`}
+      className={`animate-fade-in artifact-form${activeTab === 'transform' ? ' artifact-form-fill' : ''}`}
     >
       <div>
         <button type="button" className="btn btn-ghost btn-sm" onClick={onBack}>
@@ -322,7 +322,7 @@ export function RouterForm({ routerId, onBack }: RouterFormProps) {
       )}
 
       {activeTab === 'transform' && (
-        <section className="card router-transform-card" role="tabpanel" id="router-panel-transform" aria-labelledby="router-tab-transform">
+        <section className="card artifact-transform-card" role="tabpanel" id="router-panel-transform" aria-labelledby="router-tab-transform">
           <div className="card-header">
             <div>
               <h2 className="card-title">Transform</h2>

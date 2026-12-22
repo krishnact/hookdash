@@ -10,6 +10,15 @@ interface EndpointFormProps {
   onBack: () => void;
 }
 
+type EndpointFormTab = 'destination' | 'delivery' | 'headers' | 'transform';
+
+const ENDPOINT_FORM_TABS: { id: EndpointFormTab; label: string }[] = [
+  { id: 'destination', label: 'Destination' },
+  { id: 'delivery', label: 'Delivery' },
+  { id: 'headers', label: 'Headers' },
+  { id: 'transform', label: 'Transform' },
+];
+
 export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
   const isEdit = Boolean(endpointId);
   const [loading, setLoading] = useState(isEdit);
@@ -18,6 +27,7 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
   const [defaultTimeout, setDefaultTimeout] = useState(30000);
   const [defaultMaxRetries, setDefaultMaxRetries] = useState(8);
   const [defaultMaxInFlight, setDefaultMaxInFlight] = useState(5);
+  const [activeTab, setActiveTab] = useState<EndpointFormTab>('destination');
 
   const [url, setUrl] = useState('');
   const [name, setName] = useState('');
@@ -117,11 +127,16 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
     };
   }, [endpointId]);
 
+  const showError = (tab: EndpointFormTab, message: string) => {
+    setActiveTab(tab);
+    setFeedback({ type: 'error', message });
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (locked) return;
     if (!url) {
-      setFeedback({ type: 'error', message: 'Target URL is required.' });
+      showError('destination', 'Target URL is required.');
       return;
     }
 
@@ -135,7 +150,7 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
       try {
         headers = JSON.parse(headersStr.trim());
       } catch {
-        setFeedback({ type: 'error', message: 'Custom Headers must be valid JSON.' });
+        showError('headers', 'Custom Headers must be valid JSON.');
         return;
       }
     }
@@ -143,7 +158,7 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
     const hasCount = rateLimitCountStr.trim() !== '';
     const hasWindow = rateLimitWindowStr.trim() !== '';
     if (hasCount !== hasWindow) {
-      setFeedback({ type: 'error', message: 'Set both Max Messages and Window (sec), or leave both blank.' });
+      showError('delivery', 'Set both Max Messages and Window (sec), or leave both blank.');
       return;
     }
 
@@ -153,11 +168,11 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
       rate_limit_count = parseInt(rateLimitCountStr, 10);
       rate_limit_window_sec = parseInt(rateLimitWindowStr, 10);
       if (Number.isNaN(rate_limit_count) || rate_limit_count < 1 || rate_limit_count > 100000) {
-        setFeedback({ type: 'error', message: 'Max Messages must be between 1 and 100000.' });
+        showError('delivery', 'Max Messages must be between 1 and 100000.');
         return;
       }
       if (Number.isNaN(rate_limit_window_sec) || rate_limit_window_sec < 1 || rate_limit_window_sec > 86400) {
-        setFeedback({ type: 'error', message: 'Window (sec) must be between 1 and 86400.' });
+        showError('delivery', 'Window (sec) must be between 1 and 86400.');
         return;
       }
     }
@@ -165,7 +180,7 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
     const hasBatchSize = batchSizeStr.trim() !== '';
     const hasBatchWindow = batchWindowMsStr.trim() !== '';
     if (hasBatchSize !== hasBatchWindow) {
-      setFeedback({ type: 'error', message: 'Set both Batch Size and Batch Window (ms), or leave both blank.' });
+      showError('delivery', 'Set both Batch Size and Batch Window (ms), or leave both blank.');
       return;
     }
 
@@ -175,11 +190,11 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
       batch_size = parseInt(batchSizeStr, 10);
       batch_window_ms = parseInt(batchWindowMsStr, 10);
       if (Number.isNaN(batch_size) || batch_size < 2 || batch_size > 500) {
-        setFeedback({ type: 'error', message: 'Batch Size must be between 2 and 500.' });
+        showError('delivery', 'Batch Size must be between 2 and 500.');
         return;
       }
       if (Number.isNaN(batch_window_ms) || batch_window_ms < 100 || batch_window_ms > 300000) {
-        setFeedback({ type: 'error', message: 'Batch Window (ms) must be between 100 and 300000.' });
+        showError('delivery', 'Batch Window (ms) must be between 100 and 300000.');
         return;
       }
     }
@@ -188,7 +203,7 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
     if (maxInFlightStr.trim() !== '') {
       max_in_flight = parseInt(maxInFlightStr, 10);
       if (Number.isNaN(max_in_flight) || max_in_flight < 1 || max_in_flight > 500) {
-        setFeedback({ type: 'error', message: 'Max In-Flight must be between 1 and 500.' });
+        showError('delivery', 'Max In-Flight must be between 1 and 500.');
         return;
       }
     }
@@ -197,22 +212,22 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
     if (initialDelaySecStr.trim() !== '') {
       const sec = Number(initialDelaySecStr);
       if (!Number.isFinite(sec) || sec < 0 || sec > 86400) {
-        setFeedback({ type: 'error', message: 'Initial Delay must be between 0 and 86400 seconds (24h).' });
+        showError('delivery', 'Initial Delay must be between 0 and 86400 seconds (24h).');
         return;
       }
       initial_delay_ms = Math.round(sec * 1000);
     }
 
     if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 120000) {
-      setFeedback({ type: 'error', message: 'Total timeout must be between 1000 and 120000 ms.' });
+      showError('delivery', 'Total timeout must be between 1000 and 120000 ms.');
       return;
     }
     if (!Number.isInteger(connectTimeoutMs) || connectTimeoutMs < 100 || connectTimeoutMs > 120000) {
-      setFeedback({ type: 'error', message: 'Connect timeout must be between 100 and 120000 ms.' });
+      showError('delivery', 'Connect timeout must be between 100 and 120000 ms.');
       return;
     }
     if (connectTimeoutMs > timeoutMs) {
-      setFeedback({ type: 'error', message: 'Connect timeout must be less than or equal to the total timeout.' });
+      showError('delivery', 'Connect timeout must be less than or equal to the total timeout.');
       return;
     }
 
@@ -255,6 +270,24 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
     }
   };
 
+  const handleReprocess = async () => {
+    if (!endpointId) return;
+    if (!window.confirm('Reprocess payloads parked as Transform Failed for this endpoint? Original timestamps are kept.')) return;
+    try {
+      setReprocessing(true);
+      setFeedback(null);
+      const res = await api.reprocessEndpointTransformFailed(endpointId);
+      setFeedback({
+        type: 'success',
+        message: `Requeued ${res.requeued ?? 0} parked delivery(ies). ${res.still_failed ?? 0} still failed, ${res.dropped ?? 0} dropped.`,
+      });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err.message || 'Failed to reprocess parked payloads.' });
+    } finally {
+      setReprocessing(false);
+    }
+  };
+
   if (loading) {
     return <div style={{ color: 'var(--text-secondary)' }}>{isEdit ? 'Loading endpoint...' : 'Loading endpoint form...'}</div>;
   }
@@ -273,7 +306,10 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+    <form
+      onSubmit={handleSubmit}
+      className={`animate-fade-in artifact-form${activeTab === 'transform' ? ' artifact-form-fill' : ''}`}
+    >
       <div>
         <button type="button" className="btn btn-ghost btn-sm" onClick={onBack}>
           <ArrowLeftIcon size={13} /> Back to Endpoints
@@ -293,8 +329,25 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
         </div>
       )}
 
-      <div className="split-layout-even">
-        <section className="card">
+      <div className="settings-tabs" role="tablist" aria-label="Endpoint sections">
+        {ENDPOINT_FORM_TABS.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            id={`endpoint-tab-${tab.id}`}
+            aria-selected={activeTab === tab.id}
+            aria-controls={`endpoint-panel-${tab.id}`}
+            className={`settings-tab ${activeTab === tab.id ? 'settings-tab-active' : ''}`}
+            onClick={() => setActiveTab(tab.id)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === 'destination' && (
+        <section className="card" role="tabpanel" id="endpoint-panel-destination" aria-labelledby="endpoint-tab-destination">
           <div className="card-header">
             <div>
               <h2 className="card-title">Destination</h2>
@@ -386,264 +439,269 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
             </div>
           </div>
         </section>
+      )}
 
-        <section className="card">
-          <div className="card-header">
-            <div>
-              <h2 className="card-title">HTTP client</h2>
-              <p className="card-subtitle">Timeouts, TLS, and retries for this receiver</p>
-            </div>
-          </div>
-          <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <div className="form-grid-2">
-              <div className="field">
-                <label className="field-label">Total timeout (ms)</label>
-                <input
-                  type="number"
-                  className="input mono"
-                  value={timeoutMs}
-                  onChange={(e) => setTimeoutMs(parseInt(e.target.value, 10) || defaultTimeout)}
-                  min={1000}
-                  max={120000}
-                  disabled={locked}
-                />
-                <span className="field-hint">Aborts the HTTP request if it has not finished within this time.</span>
+      {activeTab === 'delivery' && (
+        <div role="tabpanel" id="endpoint-panel-delivery" aria-labelledby="endpoint-tab-delivery" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div className="split-layout-even">
+            <section className="card">
+              <div className="card-header">
+                <div>
+                  <h2 className="card-title">HTTP client</h2>
+                  <p className="card-subtitle">Timeouts, TLS, and retries for this receiver</p>
+                </div>
               </div>
-              <div className="field">
-                <label className="field-label">Connect timeout (ms)</label>
-                <input
-                  type="number"
-                  className="input mono"
-                  value={connectTimeoutMs}
-                  onChange={(e) => setConnectTimeoutMs(parseInt(e.target.value, 10) || Math.min(10000, timeoutMs))}
-                  min={100}
-                  max={timeoutMs}
-                  disabled={locked}
-                />
-                <span className="field-hint">Time allowed to establish the TCP/TLS connection.</span>
+              <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div className="form-grid-2">
+                  <div className="field">
+                    <label className="field-label">Total timeout (ms)</label>
+                    <input
+                      type="number"
+                      className="input mono"
+                      value={timeoutMs}
+                      onChange={(e) => setTimeoutMs(parseInt(e.target.value, 10) || defaultTimeout)}
+                      min={1000}
+                      max={120000}
+                      disabled={locked}
+                    />
+                    <span className="field-hint">Aborts the HTTP request if it has not finished within this time.</span>
+                  </div>
+                  <div className="field">
+                    <label className="field-label">Connect timeout (ms)</label>
+                    <input
+                      type="number"
+                      className="input mono"
+                      value={connectTimeoutMs}
+                      onChange={(e) => setConnectTimeoutMs(parseInt(e.target.value, 10) || Math.min(10000, timeoutMs))}
+                      min={100}
+                      max={timeoutMs}
+                      disabled={locked}
+                    />
+                    <span className="field-hint">Time allowed to establish the TCP/TLS connection.</span>
+                  </div>
+                </div>
+                <div className="field">
+                  <label className="field-label">Max Retries</label>
+                  <input
+                    type="number"
+                    className="input mono"
+                    value={maxRetries}
+                    onChange={(e) => {
+                      const v = parseInt(e.target.value, 10);
+                      setMaxRetries(Number.isNaN(v) ? defaultMaxRetries : v);
+                    }}
+                    min={0}
+                    max={50}
+                    disabled={locked}
+                  />
+                </div>
+                <div className="field">
+                  <label className="field-label" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <input
+                      type="checkbox"
+                      checked={allowInsecureTls}
+                      onChange={(e) => setAllowInsecureTls(e.target.checked)}
+                      disabled={locked}
+                    />
+                    Accept self-signed certificates
+                  </label>
+                  <span className="field-hint">Disables TLS verification for this endpoint only.</span>
+                </div>
               </div>
-            </div>
-            <div className="field">
-              <label className="field-label">Max Retries</label>
-              <input
-                type="number"
-                className="input mono"
-                value={maxRetries}
-                onChange={(e) => {
-                  const v = parseInt(e.target.value, 10);
-                  setMaxRetries(Number.isNaN(v) ? defaultMaxRetries : v);
-                }}
-                min={0}
-                max={50}
-                disabled={locked}
-              />
-            </div>
-            <div className="field">
-              <label className="field-label" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <input
-                  type="checkbox"
-                  checked={allowInsecureTls}
-                  onChange={(e) => setAllowInsecureTls(e.target.checked)}
-                  disabled={locked}
-                />
-                Accept self-signed certificates
-              </label>
-              <span className="field-hint">Disables TLS verification for this endpoint only.</span>
-            </div>
-          </div>
-        </section>
-      </div>
+            </section>
 
-      <div className="split-layout-even">
-        <section className="card">
-          <div className="card-header">
-            <div>
-              <h2 className="card-title">Throughput</h2>
-              <p className="card-subtitle">How fast this receiver is allowed to be called</p>
-            </div>
+            <section className="card">
+              <div className="card-header">
+                <div>
+                  <h2 className="card-title">Throughput</h2>
+                  <p className="card-subtitle">How fast this receiver is allowed to be called</p>
+                </div>
+              </div>
+              <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div className="form-grid-2">
+                  <div className="field">
+                    <label className="field-label">Rate Limit Count</label>
+                    <input
+                      type="number"
+                      className="input mono"
+                      placeholder="e.g. 5"
+                      value={rateLimitCountStr}
+                      onChange={(e) => setRateLimitCountStr(e.target.value)}
+                      min={1}
+                      max={100000}
+                      disabled={locked}
+                    />
+                  </div>
+                  <div className="field">
+                    <label className="field-label">Window (sec)</label>
+                    <input
+                      type="number"
+                      className="input mono"
+                      placeholder="e.g. 60"
+                      value={rateLimitWindowStr}
+                      onChange={(e) => setRateLimitWindowStr(e.target.value)}
+                      min={1}
+                      max={86400}
+                      disabled={locked}
+                    />
+                  </div>
+                </div>
+                <span className="field-hint">Leave both blank for unlimited. Deferred deliveries don&apos;t consume retries.</span>
+                <div className="field">
+                  <label className="field-label">Max In-Flight (Per Receiver)</label>
+                  <input
+                    type="number"
+                    className="input mono"
+                    placeholder={defaultMaxInFlight > 0 ? `Default (${defaultMaxInFlight})` : 'Unlimited'}
+                    value={maxInFlightStr}
+                    onChange={(e) => setMaxInFlightStr(e.target.value)}
+                    min={1}
+                    max={500}
+                    disabled={locked}
+                  />
+                </div>
+              </div>
+            </section>
           </div>
-          <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <div className="form-grid-2">
+
+          <section className="card">
+            <div className="card-header">
+              <div>
+                <h2 className="card-title">Queue</h2>
+                <p className="card-subtitle">Ordering, first-delivery delay, and batching</p>
+              </div>
+            </div>
+            <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div className="field">
-                <label className="field-label">Rate Limit Count</label>
-                <input
-                  type="number"
+                <label className="field-label">Queue Drain Policy</label>
+                <select
                   className="input mono"
-                  placeholder="e.g. 5"
-                  value={rateLimitCountStr}
-                  onChange={(e) => setRateLimitCountStr(e.target.value)}
-                  min={1}
-                  max={100000}
+                  value={drainPolicy}
+                  onChange={(e) => setDrainPolicy(e.target.value as 'fifo' | 'lifo' | 'random')}
                   disabled={locked}
-                />
+                >
+                  <option value="fifo">FIFO (oldest first)</option>
+                  <option value="lifo">LIFO (newest first)</option>
+                  <option value="random">RANDOM</option>
+                </select>
               </div>
               <div className="field">
-                <label className="field-label">Window (sec)</label>
+                <label className="field-label">Initial Delivery Delay (sec)</label>
                 <input
                   type="number"
                   className="input mono"
-                  placeholder="e.g. 60"
-                  value={rateLimitWindowStr}
-                  onChange={(e) => setRateLimitWindowStr(e.target.value)}
-                  min={1}
+                  placeholder="0 (immediate)"
+                  value={initialDelaySecStr}
+                  onChange={(e) => setInitialDelaySecStr(e.target.value)}
+                  min={0}
                   max={86400}
+                  step="any"
                   disabled={locked}
                 />
+                <span className="field-hint">
+                  Wait after webhook receipt time before the first delivery. Saving a new value applies only to events ingested after the change.
+                </span>
               </div>
+              <div className="form-grid-2">
+                <div className="field">
+                  <label className="field-label">Batch Size</label>
+                  <input
+                    type="number"
+                    className="input mono"
+                    placeholder="e.g. 10"
+                    value={batchSizeStr}
+                    onChange={(e) => setBatchSizeStr(e.target.value)}
+                    min={2}
+                    max={500}
+                    disabled={locked}
+                  />
+                </div>
+                <div className="field">
+                  <label className="field-label">Batch Window (ms)</label>
+                  <input
+                    type="number"
+                    className="input mono"
+                    placeholder="e.g. 5000"
+                    value={batchWindowMsStr}
+                    onChange={(e) => setBatchWindowMsStr(e.target.value)}
+                    min={100}
+                    max={300000}
+                    disabled={locked}
+                  />
+                </div>
+              </div>
+              <span className="field-hint">Leave blank to send one event per request.</span>
             </div>
-            <span className="field-hint">Leave both blank for unlimited. Deferred deliveries don&apos;t consume retries.</span>
-            <div className="field">
-              <label className="field-label">Max In-Flight (Per Receiver)</label>
-              <input
-                type="number"
-                className="input mono"
-                placeholder={defaultMaxInFlight > 0 ? `Default (${defaultMaxInFlight})` : 'Unlimited'}
-                value={maxInFlightStr}
-                onChange={(e) => setMaxInFlightStr(e.target.value)}
-                min={1}
-                max={500}
-                disabled={locked}
-              />
-            </div>
-          </div>
-        </section>
+          </section>
+        </div>
+      )}
 
-        <section className="card">
+      {activeTab === 'headers' && (
+        <section className="card" role="tabpanel" id="endpoint-panel-headers" aria-labelledby="endpoint-tab-headers">
           <div className="card-header">
             <div>
-              <h2 className="card-title">Queue</h2>
-              <p className="card-subtitle">Ordering, first-delivery delay, and batching</p>
+              <h2 className="card-title">Headers</h2>
+              <p className="card-subtitle">Extra headers sent with every delivery</p>
             </div>
           </div>
-          <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <div className="field">
-              <label className="field-label">Queue Drain Policy</label>
-              <select
-                className="input mono"
-                value={drainPolicy}
-                onChange={(e) => setDrainPolicy(e.target.value as 'fifo' | 'lifo' | 'random')}
-                disabled={locked}
-              >
-                <option value="fifo">FIFO (oldest first)</option>
-                <option value="lifo">LIFO (newest first)</option>
-                <option value="random">RANDOM</option>
-              </select>
-            </div>
-            <div className="field">
-              <label className="field-label">Initial Delivery Delay (sec)</label>
-              <input
-                type="number"
-                className="input mono"
-                placeholder="0 (immediate)"
-                value={initialDelaySecStr}
-                onChange={(e) => setInitialDelaySecStr(e.target.value)}
-                min={0}
-                max={86400}
-                step="any"
-                disabled={locked}
-              />
-              <span className="field-hint">
-                Wait after webhook receipt time before the first delivery. Saving a new value applies only to events ingested after the change.
-              </span>
-            </div>
-            <div className="form-grid-2">
-              <div className="field">
-                <label className="field-label">Batch Size</label>
-                <input
-                  type="number"
-                  className="input mono"
-                  placeholder="e.g. 10"
-                  value={batchSizeStr}
-                  onChange={(e) => setBatchSizeStr(e.target.value)}
-                  min={2}
-                  max={500}
-                  disabled={locked}
-                />
-              </div>
-              <div className="field">
-                <label className="field-label">Batch Window (ms)</label>
-                <input
-                  type="number"
-                  className="input mono"
-                  placeholder="e.g. 5000"
-                  value={batchWindowMsStr}
-                  onChange={(e) => setBatchWindowMsStr(e.target.value)}
-                  min={100}
-                  max={300000}
-                  disabled={locked}
-                />
-              </div>
-            </div>
-            <span className="field-hint">Leave blank to send one event per request.</span>
+          <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <CodeEditor
+              value={headersStr}
+              onChange={setHeadersStr}
+              language="json"
+              minHeight="88px"
+              height="120px"
+              placeholder='{ "x-source": "{{source.name}}", "x-tenant": "{{payload.tenant_id || \"default\"}}" }'
+              ariaLabel="Custom endpoint headers JSON editor"
+            />
+            <span className="field-hint">
+              Supports <code className="mono">{'{{source.name}}'}</code>, <code className="mono">{'{{endpoint.id}}'}</code>,{' '}
+              <code className="mono">{'{{workspace.slug}}'}</code>, <code className="mono">{'{{event.id}}'}</code>,{' '}
+              <code className="mono">{'{{request.headers.x-...}}'}</code>, <code className="mono">{'{{payload.field}}'}</code>,{' '}
+              and <code className="mono">{'{{path || "fallback"}}'}</code>.
+            </span>
           </div>
         </section>
-      </div>
+      )}
 
-      <section className="card">
-        <div className="card-header">
-          <div>
-            <h2 className="card-title">Headers</h2>
-            <p className="card-subtitle">Extra headers sent with every delivery</p>
+      {activeTab === 'transform' && (
+        <section className="card artifact-transform-card" role="tabpanel" id="endpoint-panel-transform" aria-labelledby="endpoint-tab-transform">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">Transform</h2>
+              <p className="card-subtitle">
+                Optional JavaScript that runs for each delivery. Return {'{ payload, headers?, decisions? }'} to reshape the payload, set headers, or drop the event.
+              </p>
+            </div>
           </div>
-        </div>
-        <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          <CodeEditor
-            value={headersStr}
-            onChange={setHeadersStr}
-            language="json"
-            minHeight="88px"
-            height="120px"
-            placeholder='{ "x-source": "{{source.name}}", "x-tenant": "{{payload.tenant_id || \"default\"}}" }'
-            ariaLabel="Custom endpoint headers JSON editor"
-          />
-          <span className="field-hint">
-            Supports <code className="mono">{'{{source.name}}'}</code>, <code className="mono">{'{{endpoint.id}}'}</code>,{' '}
-            <code className="mono">{'{{workspace.slug}}'}</code>, <code className="mono">{'{{event.id}}'}</code>,{' '}
-            <code className="mono">{'{{request.headers.x-...}}'}</code>, <code className="mono">{'{{payload.field}}'}</code>,{' '}
-            and <code className="mono">{'{{path || "fallback"}}'}</code>.
-          </span>
-        </div>
-      </section>
-
-      <TransformFailurePolicyFields
-        value={transformFailurePolicy}
-        onChange={setTransformFailurePolicy}
-        disabled={locked}
-        canReprocess={Boolean(endpointId)}
-        reprocessing={reprocessing}
-        onReprocess={async () => {
-          if (!endpointId) return;
-          if (!window.confirm('Reprocess payloads parked as Transform Failed for this endpoint? Original timestamps are kept.')) return;
-          try {
-            setReprocessing(true);
-            setFeedback(null);
-            const res = await api.reprocessEndpointTransformFailed(endpointId);
-            setFeedback({
-              type: 'success',
-              message: `Requeued ${res.requeued ?? 0} parked delivery(ies). ${res.still_failed ?? 0} still failed, ${res.dropped ?? 0} dropped.`,
-            });
-          } catch (err: any) {
-            setFeedback({ type: 'error', message: err.message || 'Failed to reprocess parked payloads.' });
-          } finally {
-            setReprocessing(false);
-          }
-        }}
-      />
-
-      <TransformEditor
-        value={transformScript}
-        onChange={setTransformScript}
-        scope="endpoint"
-        previewContext={{
-          endpoint: {
-            id: endpointId ?? '',
-            url,
-            drain_policy: drainPolicy,
-            batch_size: batchSizeStr.trim() ? Number(batchSizeStr) : null,
-            batch_window_ms: batchWindowMsStr.trim() ? Number(batchWindowMsStr) : null,
-          },
-        }}
-      />
+          <div className="card-body">
+            <TransformFailurePolicyFields
+              value={transformFailurePolicy}
+              onChange={setTransformFailurePolicy}
+              disabled={locked}
+              canReprocess={Boolean(endpointId)}
+              reprocessing={reprocessing}
+              onReprocess={handleReprocess}
+            />
+            <TransformEditor
+              value={transformScript}
+              onChange={setTransformScript}
+              flush
+              fill
+              scope="endpoint"
+              previewContext={{
+                endpoint: {
+                  id: endpointId ?? '',
+                  url,
+                  drain_policy: drainPolicy,
+                  batch_size: batchSizeStr.trim() ? Number(batchSizeStr) : null,
+                  batch_window_ms: batchWindowMsStr.trim() ? Number(batchWindowMsStr) : null,
+                },
+              }}
+            />
+          </div>
+        </section>
+      )}
 
       <div style={{ display: 'flex', gap: '8px' }}>
         <button type="submit" className="btn btn-primary" disabled={isSubmitting || locked}>
