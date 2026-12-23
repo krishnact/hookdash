@@ -25,6 +25,7 @@ export interface DeliveryTemplateContext {
     content_type: string | null;
     received_at: string | null;
     raw_body: string;
+    query: string;
     signature_valid: boolean | null;
   };
   event: {
@@ -200,6 +201,7 @@ export function buildDeliveryContext(input: {
   workspace?: Partial<DeliveryTemplateContext['workspace']>;
   requestHeaders?: Record<string, string>;
   rawBody?: string;
+  query?: string;
   contentType?: string | null;
   receivedAt?: string | Date | null;
   signatureValid?: number | boolean | null;
@@ -259,6 +261,7 @@ export function buildDeliveryContext(input: {
       content_type: input.contentType ?? headers['content-type'] ?? null,
       received_at: receivedAt,
       raw_body: rawBody,
+      query: input.query ?? '',
       signature_valid: sigValid,
     },
     event: {

@@ -122,7 +122,7 @@ A workspace always has a default router named `default`. New sources and endpoin
 
 ### Router transform return shape
 
-Return `{ payload, headers?, decisions? }`. `payload` is the body forwarded to endpoint transforms. `decisions` may include:
+Return `{ payload, headers?, query?, query_string?, decisions? }`. `payload` is the body forwarded to endpoint transforms. `query` / `query_string` replace the forwarded query string. `decisions` may include:
 
 | Field | Effect |
 |---|---|
@@ -205,7 +205,7 @@ Available inside `transform_script`: `payload`, `headers`, `event_type`, `source
 - `getField(path, fallback?)` — safely read nested JSON fields (`'data.object.currency'`, `'items.0.sku'`)
 - `matchField(path, opOrValue, value?)` — match using `eq` (default), `neq`, `contains`, `exists`, `not_exists`, `gt`, `gte`, `lt`, `lte`
 - `renderTemplate(tpl)` — render `{{source.name}}`-style templates against the same context
-- Return `{ payload, headers?, decisions? }`. Endpoint transforms honor `decisions.drop` / `reason`. Router transforms also honor include/exclude, delay, defer, max retries, and dedupe. Dropping skips forwarding without consuming retries or opening the circuit breaker.
+- Return `{ payload, headers?, query?, query_string?, decisions? }`. Endpoint transforms honor `decisions.drop` / `reason`. Router transforms also honor include/exclude, delay, defer, max retries, and dedupe. Dropping skips forwarding without consuming retries or opening the circuit breaker.
 
 ---
 

@@ -5,7 +5,7 @@ import { initDatabase, closeDatabase } from './db/connection.js';
 import { initRedis, closeRedis } from './redis.js';
 import { EndpointRateLimiter } from './delivery/rate-limiter.js';
 import { normalizeHeaders } from './ingestion/parser.js';
-import { buildPayloadFromQuery } from './delivery/query-params.js';
+import { incomingWebhookBody, rawQueryFromRequestUrl } from './delivery/query-params.js';
 import { SegmentedWal } from './ingestion/wal.js';
 import { SourceTokenCache } from './ingestion/token-cache.js';
 import { initRuntimeLimits, getLiveRuntimeLimits } from './runtime-limits.js';
@@ -135,17 +135,17 @@ export async function runStandaloneIngest(options: {
       });
     }
 
-    const rawBody =
-      request.method === 'GET'
-        ? Buffer.from(JSON.stringify(buildPayloadFromQuery(request.query as Record<string, unknown>)), 'utf8')
-        : (request as typeof request & { rawBody?: Buffer }).rawBody;
+    const rawBody = incomingWebhookBody(
+      request.method,
+      (request as typeof request & { rawBody?: Buffer }).rawBody,
+    );
     if (!rawBody) {
       return reply.status(400).send({ error: 'Missing raw body.' });
     }
     if (request.method === 'GET') {
       headers['x-hookrelay-http-method'] = 'GET';
-      if (!headers['content-type']) headers['content-type'] = 'application/json';
     }
+    const query = rawQueryFromRequestUrl(request.url);
 
     // Verified against in-memory/on-disk SHA-256 snapshot (works even during PG outages up to maxAgeMs)
     const tokenCheck = tokenCache.verify(sourceName, headers, normalizedWs);
@@ -169,6 +169,7 @@ export async function runStandaloneIngest(options: {
         sourceName,
         headers,
         rawBody,
+        query,
       });
       return reply.status(202).send({
         event_id: appended.eventId,

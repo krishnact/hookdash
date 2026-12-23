@@ -1,5 +1,6 @@
 import vm from 'node:vm';
 import type { DeliveryTemplateContext } from './templates.js';
+import { parseQueryParams, serializeQueryParams } from './query-params.js';
 
 const TRANSFORM_TIMEOUT_MS = 50;
 export const MAX_TRANSFORM_SCRIPT_LENGTH = 10_000;
@@ -7,6 +8,7 @@ export const MAX_TRANSFORM_SCRIPT_LENGTH = 10_000;
 export interface TransformInput {
   body: string;
   headers: Record<string, string>;
+  query?: string;
   eventType: string | null;
   sourceName: string;
   context?: Partial<DeliveryTemplateContext>;
@@ -27,6 +29,7 @@ export interface TransformDecisions {
 export interface TransformResult {
   body: string;
   headers: Record<string, string>;
+  query: string;
   durationMs: number;
   dropped: boolean;
   dropReason?: string;
@@ -226,12 +229,12 @@ export function validateTransformScript(script: string): string | null {
  * with a strict 50ms timeout.
  *
  * Available variables & helpers:
- * - `payload`, `headers`, `event_type`, `source_name`
+ * - `payload`, `headers`, `query`, `query_string`, `event_type`, `source_name`
  * - `getField(path, fallback?)` — safely read nested JSON payload fields (dot-notation & array indices)
  * - `matchField(path, opOrValue, value?)` — filter using eq, neq, contains, exists, not_exists, gt, gte, lt, lte
  *
  * Return value:
- * - `{ payload, headers?, decisions? }`
+ * - `{ payload, headers?, query?, query_string?, decisions? }`
  *
  * Drop with `decisions.drop`. Router `decisions` may also include
  * include_endpoints, exclude_endpoints, delay_ms, max_retries, defer_until,
@@ -253,6 +256,8 @@ export function applyTransform(script: string, input: TransformInput): Transform
   const sandbox = Object.create(null) as Record<string, unknown>;
   const safePayload = wasJson ? JSON.parse(JSON.stringify(parsedPayload)) : parsedPayload;
   const safeHeaders = JSON.parse(JSON.stringify(input.headers));
+  const originalQuery = input.query ?? '';
+  const safeQuery = parseQueryParams(originalQuery);
   const incomingCtx = input.context ?? {};
 
   const safeSource = JSON.parse(
@@ -311,6 +316,8 @@ export function applyTransform(script: string, input: TransformInput): Transform
 
   sandbox.payload = safePayload;
   sandbox.headers = safeHeaders;
+  sandbox.query = JSON.parse(JSON.stringify(safeQuery));
+  sandbox.query_string = originalQuery;
   sandbox.event_type = input.eventType;
   sandbox.source_name = input.sourceName;
   sandbox.source = safeSource;
@@ -330,6 +337,8 @@ export function applyTransform(script: string, input: TransformInput): Transform
     delivery: safeDelivery,
     payload: safePayload,
     headers: safeHeaders,
+    query: sandbox.query,
+    query_string: originalQuery,
   };
 
   const context = vm.createContext(sandbox, {
@@ -347,9 +356,9 @@ export function applyTransform(script: string, input: TransformInput): Transform
       : null;
   if (
     !resultObject ||
-    !('payload' in resultObject || 'headers' in resultObject || 'decisions' in resultObject)
+    !('payload' in resultObject || 'headers' in resultObject || 'query' in resultObject || 'query_string' in resultObject || 'decisions' in resultObject)
   ) {
-    throw new Error('Transform must return { payload, headers?, decisions? }');
+    throw new Error('Transform must return { payload, headers?, query?, query_string?, decisions? }');
   }
 
   const decisions = parseTransformDecisions(
@@ -366,11 +375,13 @@ export function applyTransform(script: string, input: TransformInput): Transform
       dropped: true,
       dropReason: decisions.reason,
       decisions,
+      query: originalQuery,
     };
   }
 
   let nextHeaders: Record<string, string> = input.headers;
   let nextPayload: unknown = wasJson ? parsedPayload : input.body;
+  let nextQuery = originalQuery;
 
   // Read header mutations made inside the script safely
   if (sandbox.headers && typeof sandbox.headers === 'object' && !Array.isArray(sandbox.headers)) {
@@ -381,6 +392,16 @@ export function applyTransform(script: string, input: TransformInput): Transform
         nextHeaders[k.toLowerCase()] = String(v);
       }
     }
+  }
+
+  if (sandbox.query && typeof sandbox.query === 'object') {
+    const mutatedQuery = JSON.parse(JSON.stringify(sandbox.query));
+    if (JSON.stringify(mutatedQuery) !== JSON.stringify(safeQuery)) {
+      nextQuery = serializeQueryParams(mutatedQuery);
+    }
+  }
+  if (typeof sandbox.query_string === 'string' && sandbox.query_string !== originalQuery) {
+    nextQuery = sandbox.query_string.startsWith('?') ? sandbox.query_string.slice(1) : sandbox.query_string;
   }
 
   if ('payload' in resultObject) {
@@ -394,6 +415,13 @@ export function applyTransform(script: string, input: TransformInput): Transform
         nextHeaders[k.toLowerCase()] = String(v);
       }
     }
+  }
+  if ('query_string' in resultObject && typeof resultObject.query_string === 'string') {
+    nextQuery = resultObject.query_string.startsWith('?')
+      ? resultObject.query_string.slice(1)
+      : resultObject.query_string;
+  } else if ('query' in resultObject) {
+    nextQuery = serializeQueryParams(resultObject.query);
   }
 
   const nextBody =
@@ -409,6 +437,7 @@ export function applyTransform(script: string, input: TransformInput): Transform
   return {
     body: nextBody,
     headers: nextHeaders,
+    query: nextQuery,
     durationMs: Math.round((performance.now() - start) * 100) / 100,
     dropped: false,
     decisions,

@@ -50,6 +50,7 @@ interface PreviewOutput {
   decisions?: Record<string, unknown> | null;
   body?: string;
   headers?: Record<string, string>;
+  query?: string;
   durationMs?: number;
   error?: string;
 }
@@ -143,6 +144,7 @@ export function TransformEditor({
   const [sampleSource, setSampleSource] = useState<string>(sourceName || 'sample');
   const [sampleEventType, setSampleEventType] = useState<string>('');
   const [sampleHeaders, setSampleHeaders] = useState<Record<string, string>>({ ...DEFAULT_SAMPLE_HEADERS });
+  const [sampleQuery, setSampleQuery] = useState('');
   const [sampleEventId, setSampleEventId] = useState('evt_preview');
   const [sampleReceivedAt, setSampleReceivedAt] = useState(() => new Date().toISOString());
   const [sampleSourceId, setSampleSourceId] = useState<string | null>(null);
@@ -312,6 +314,8 @@ export function TransformEditor({
     return {
       payload,
       headers: sampleHeaders,
+      query: sampleQuery,
+      query_string: sampleQuery,
       event_type: sampleEventType || null,
       source_name: source.name,
       source,
@@ -323,6 +327,7 @@ export function TransformEditor({
         content_type: sampleContentType ?? sampleHeaders['content-type'] ?? null,
         received_at: sampleReceivedAt,
         raw_body: sampleJson,
+        query: sampleQuery,
         signature_valid: sampleSignatureValid,
       },
       event: {
@@ -348,6 +353,7 @@ export function TransformEditor({
     sampleEventId,
     sampleEventType,
     sampleHeaders,
+    sampleQuery,
     sampleJson,
     sampleReceivedAt,
     sampleSignatureValid,
@@ -380,6 +386,7 @@ export function TransformEditor({
     setSampleSourceId(ev.source_id ?? null);
     setSampleSourceProvider(ev.source_provider || 'generic');
     setSampleHeaders(headers);
+    setSampleQuery(typeof ev.query === 'string' ? ev.query : '');
     setSampleEventId(ev.id || eventId);
     setSampleReceivedAt(ev.received_at || new Date().toISOString());
     setSampleSignatureValid(signature);
@@ -444,6 +451,7 @@ export function TransformEditor({
         script: value,
         payload: payloadArg,
         headers: sampleHeaders,
+        query: sampleQuery,
         event_type: sampleEventType || null,
         source_name: sampleSource || 'sample',
         source: resolvedContext.source,
@@ -479,6 +487,7 @@ export function TransformEditor({
         decisions: res.decisions ?? null,
         body: formattedBody,
         headers: res.headers,
+        query: res.query,
         durationMs: res.duration_ms,
       });
     } catch (err: any) {
@@ -639,6 +648,14 @@ export function TransformEditor({
           minHeight="110px"
           ariaLabel="Transformed payload preview"
         />
+        {preview.query ? (
+          <details style={{ fontSize: '11.5px', color: 'var(--text-secondary)' }}>
+            <summary style={{ cursor: 'pointer', userSelect: 'none' }}>Output query</summary>
+            <pre className="code-block" style={{ fontSize: '11px', marginTop: '6px', maxHeight: '140px' }}>
+              {preview.query}
+            </pre>
+          </details>
+        ) : null}
         {preview.headers && Object.keys(preview.headers).length > 0 && (
           <details style={{ fontSize: '11.5px', color: 'var(--text-secondary)' }}>
             <summary style={{ cursor: 'pointer', userSelect: 'none' }}>
@@ -1006,7 +1023,7 @@ export function TransformEditor({
 
                 <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', fontSize: '11px', color: 'var(--text-muted)' }}>
                   <span>Vars:</span>
-                  {['payload', 'headers', 'source', 'endpoint', 'router', 'workspace', 'request', 'event', 'delivery', 'event_type', 'source_name', 'getField()', 'matchField()', 'renderTemplate()'].map((name) => (
+                  {['payload', 'headers', 'query', 'query_string', 'source', 'endpoint', 'router', 'workspace', 'request', 'event', 'delivery', 'event_type', 'source_name', 'getField()', 'matchField()', 'renderTemplate()'].map((name) => (
                     <code key={name} className="code-chip" style={{ fontSize: '10.5px' }}>{name}</code>
                   ))}
                 </div>

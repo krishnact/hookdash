@@ -12,7 +12,7 @@ import { applyTransform } from './transform.js';
 import { parseTransformFailurePolicy } from './transform-failure.js';
 import { deliveryExcludedByDecisions } from './router-dispatch.js';
 import { buildDeliveryContext, renderHeadersTemplate } from './templates.js';
-import { appendQueryParamsToUrl, flattenObjectToQueryParams } from './query-params.js';
+import { appendRawQueryToUrl } from './query-params.js';
 import { deliverHttp } from './http-client.js';
 import { recordDeliveryAttempt } from './attempt-log.js';
 import { metrics } from '../metrics.js';
@@ -646,7 +646,7 @@ export class DeliveryWorker {
                 r.name AS router_name,
                 r.transform_script AS router_transform_script,
                 r.transform_failure_policy AS router_transform_failure_policy,
-                ev.body AS event_body, ev.headers AS event_headers,
+                ev.body AS event_body, ev.headers AS event_headers, ev.query AS event_query,
                 ev.event_type AS event_type,
                 ev.received_at AS event_received_at,
                 ev.content_type AS event_content_type,
@@ -921,6 +921,7 @@ export class DeliveryWorker {
       workspace: { id: first.workspace_id ?? 'ws_default', slug: first.workspace_slug ?? 'default' },
       requestHeaders: firstEventHeaders,
       rawBody: first.event_body,
+      query: first.router_transformed_query ?? first.event_query ?? '',
       contentType: first.event_content_type ?? null,
       receivedAt: first.event_received_at ?? null,
       signatureValid: first.event_signature_valid ?? null,
@@ -937,6 +938,7 @@ export class DeliveryWorker {
 
     for (const d of batch) {
       let bodyStr: string = d.router_transformed_body ?? d.event_body;
+      let queryStr: string = d.router_transformed_query ?? d.event_query ?? '';
       let eventHeaders: Record<string, string> = d.event_headers ? JSON.parse(d.event_headers) : {};
       if (d.router_transformed_headers) {
         try {
@@ -972,6 +974,7 @@ export class DeliveryWorker {
             workspace: { id: d.workspace_id ?? 'ws_default', slug: d.workspace_slug ?? 'default' },
             requestHeaders: eventHeaders,
             rawBody: bodyStr,
+            query: queryStr,
             contentType: d.event_content_type ?? null,
             receivedAt: d.event_received_at ?? null,
             signatureValid: d.event_signature_valid ?? null,
@@ -985,6 +988,7 @@ export class DeliveryWorker {
           const transformed = applyTransform(stage.script, {
             body: bodyStr,
             headers: eventHeaders,
+            query: queryStr,
             eventType: d.event_type ?? null,
             sourceName: d.source_name ?? '',
             context: eventCtx,
@@ -1028,6 +1032,7 @@ export class DeliveryWorker {
           }
           bodyStr = transformed.body;
           eventHeaders = transformed.headers;
+          queryStr = transformed.query;
         } catch (err) {
           const errorMsg = `${stage.label} transform error: ${(err as Error).message}`;
           if (transformPolicyForStage(d, stage.label) === 'passthrough') {
@@ -1077,9 +1082,10 @@ export class DeliveryWorker {
         source: d.source_name ?? '',
         received_at: d.event_received_at instanceof Date ? d.event_received_at.toISOString() : d.event_received_at,
         headers: eventHeaders,
+        query: queryStr,
         payload: payloadVal,
       });
-      deliverableBatch.push(d);
+      deliverableBatch.push({ ...d, outgoing_query: queryStr });
     }
 
     if (eventsEnvelope.length === 0) return true;
@@ -1106,20 +1112,21 @@ export class DeliveryWorker {
       'x-hookrelay-batch': 'true',
       'x-hookrelay-batch-size': String(eventsEnvelope.length),
     };
-    let targetUrl: string = first.endpoint_url;
-    let requestBody: string | undefined;
-    const snapshotBody = JSON.stringify(batchPayload);
+      let targetUrl: string = first.endpoint_url;
+      let requestBody: string | undefined;
+      const snapshotBody = JSON.stringify(batchPayload);
+      const batchQueries = deliverableBatch.map((item) => item.outgoing_query ?? '');
+      const sharedQuery = batchQueries.every((item) => item === batchQueries[0]) ? (batchQueries[0] ?? '') : '';
 
-    try {
-      if (httpMethod === 'GET') {
-        delete outHeaders['content-type'];
-        delete outHeaders['content-length'];
-        const flatParams = flattenObjectToQueryParams(batchPayload);
-        targetUrl = appendQueryParamsToUrl(first.endpoint_url, flatParams);
-      } else {
-        outHeaders['content-type'] = outHeaders['content-type'] || 'application/json';
-        requestBody = snapshotBody;
-      }
+      try {
+        targetUrl = appendRawQueryToUrl(first.endpoint_url, sharedQuery);
+        if (httpMethod === 'GET') {
+          delete outHeaders['content-type'];
+          delete outHeaders['content-length'];
+        } else {
+          outHeaders['content-type'] = outHeaders['content-type'] || 'application/json';
+          requestBody = snapshotBody;
+        }
 
       const response = await deliverHttp({
         url: targetUrl,
@@ -1288,6 +1295,7 @@ export class DeliveryWorker {
       workspace: { id: d.workspace_id ?? 'ws_default', slug: d.workspace_slug ?? 'default' },
       requestHeaders: eventHeaders,
       rawBody: d.event_body,
+      query: d.router_transformed_query ?? d.event_query ?? '',
       contentType: d.event_content_type ?? null,
       receivedAt: d.event_received_at ?? null,
       signatureValid: d.event_signature_valid ?? null,
@@ -1318,6 +1326,7 @@ export class DeliveryWorker {
     const allowInsecureTls = Number(d.endpoint_allow_insecure_tls) === 1;
 
     let outgoingBody: string = d.router_transformed_body ?? d.event_body;
+    let outgoingQuery: string = d.router_transformed_query ?? d.event_query ?? '';
     let outgoingHeaders: Record<string, string> = headers;
     let status: Delivery['status'] = 'failed';
     let statusCode: number | null = null;
@@ -1338,6 +1347,7 @@ export class DeliveryWorker {
         const transformed = applyTransform(stage.script, {
           body: outgoingBody,
           headers: outgoingHeaders,
+          query: outgoingQuery,
           eventType: d.event_type ?? null,
           sourceName: d.source_name ?? '',
           context: { ...deliveryCtx, headers: outgoingHeaders, payload: undefined },
@@ -1380,6 +1390,7 @@ export class DeliveryWorker {
         }
         outgoingBody = transformed.body;
         outgoingHeaders = transformed.headers;
+        outgoingQuery = transformed.query;
       } catch (err) {
         errorMsg = `${stage.label} transform error: ${(err as Error).message}`;
         if (transformPolicyForStage(d, stage.label) === 'passthrough') {
@@ -1419,12 +1430,11 @@ export class DeliveryWorker {
     let requestBody: string | undefined = outgoingBody;
 
     try {
+      targetUrl = appendRawQueryToUrl(d.endpoint_url, outgoingQuery);
       if (httpMethod === 'GET') {
         requestHeaders = { ...outgoingHeaders };
         delete requestHeaders['content-type'];
         delete requestHeaders['content-length'];
-        const flatParams = flattenObjectToQueryParams(outgoingBody);
-        targetUrl = appendQueryParamsToUrl(d.endpoint_url, flatParams);
         requestBody = undefined;
       }
 

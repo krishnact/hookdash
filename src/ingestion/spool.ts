@@ -33,6 +33,7 @@ export interface SpoolEnvelope {
   source_name: string;
   headers: Record<string, string>;
   body_base64: string;
+  query?: string;
   sha256: string;
   received_at: string;
 }
@@ -214,6 +215,7 @@ export class WebhookSpool {
     sourceName: string;
     headers: Record<string, string>;
     rawBody: Buffer;
+    query?: string;
   }): { eventId: string; filePath: string; sha256: string; receivedAt: string } {
     const eventId = input.eventId || nanoid();
     const receivedAt = new Date().toISOString();
@@ -227,6 +229,7 @@ export class WebhookSpool {
       source_name: input.sourceName,
       headers: input.headers,
       body_base64: input.rawBody.toString('base64'),
+      query: input.query ?? '',
       sha256,
       received_at: receivedAt,
     };
@@ -846,8 +849,8 @@ export class WebhookSpool {
 
     const inserted = await withTransaction(async (client) => {
       const evInsert = await client.query(
-        `INSERT INTO events (id, workspace_id, source_id, event_type, headers, body, content_type, signature_valid, received_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::timestamptz)
+        `INSERT INTO events (id, workspace_id, source_id, event_type, headers, body, query, content_type, signature_valid, received_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz)
          ON CONFLICT (id) DO NOTHING
          RETURNING id`,
         [
@@ -857,6 +860,7 @@ export class WebhookSpool {
           eventType,
           JSON.stringify(envelope.headers),
           rawBody.toString('utf8'),
+          envelope.query ?? '',
           contentType,
           signatureValid === null ? null : signatureValid ? 1 : 0,
           envelope.received_at,
@@ -878,6 +882,7 @@ export class WebhookSpool {
         eventType,
         headers: envelope.headers,
         body: rawBody.toString('utf8'),
+        query: envelope.query ?? '',
         signatureValid,
         contentType,
       });

@@ -98,7 +98,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
     if (includePending) {
       // ONLY events that have at least one pending/retrying delivery (NEVER already-delivered rows)
       const evRes = await db.query(
-        `SELECT e.id, s.name AS source_name, e.event_type, e.headers, e.body,
+        `SELECT e.id, s.name AS source_name, e.event_type, e.headers, e.body, e.query,
                 e.content_type, e.signature_valid, e.received_at
          FROM events e
          JOIN sources s ON e.source_id = s.id
@@ -149,6 +149,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           event_type: ev.event_type ?? null,
           headers: ev.headers,
           body: ev.body,
+          query: ev.query ?? '',
           content_type: ev.content_type ?? null,
           signature_valid: ev.signature_valid ?? null,
           received_at: toIso(ev.received_at),
@@ -663,8 +664,8 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           }
 
           await client.query(
-            `INSERT INTO events (id, workspace_id, source_id, event_type, headers, body, content_type, signature_valid, received_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9::timestamptz, NOW()))
+            `INSERT INTO events (id, workspace_id, source_id, event_type, headers, body, query, content_type, signature_valid, received_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10::timestamptz, NOW()))
              ON CONFLICT (id) DO NOTHING`,
             [
               ev.id,
@@ -673,6 +674,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
               ev.event_type ?? null,
               typeof ev.headers === 'string' ? ev.headers : JSON.stringify(ev.headers ?? {}),
               typeof ev.body === 'string' ? ev.body : JSON.stringify(ev.body ?? {}),
+              typeof ev.query === 'string' ? ev.query : '',
               ev.content_type ?? null,
               ev.signature_valid ?? null,
               ev.received_at ?? null,

@@ -294,6 +294,27 @@ export function EventDetail({ eventId, onBack }: EventDetailProps) {
             </div>
           </div>
 
+          {event.query ? (
+            <div className="card">
+              <div className="card-header">
+                <h3 className="card-title">Query Parameters</h3>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  onClick={() => handleCopy('query', event.query)}
+                >
+                  {copiedKey === 'query' ? <CheckIcon size={11} /> : <CopyIcon size={11} />}
+                  {copiedKey === 'query' ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+              <div className="card-body">
+                <pre className="code-block" style={{ maxHeight: '160px' }}>
+                  {event.query}
+                </pre>
+              </div>
+            </div>
+          ) : null}
+
           <div className="card">
             <div className="card-header">
               <h3 className="card-title">Request Headers</h3>

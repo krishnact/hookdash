@@ -4,7 +4,7 @@ import { systemState } from '../system-state.js';
 import { verifySourceAuthToken } from '../auth-tokens.js';
 import { getLiveRuntimeLimits } from '../runtime-limits.js';
 import { DEFAULT_WORKSPACE_SLUG } from '../workspaces.js';
-import { buildPayloadFromQuery } from '../delivery/query-params.js';
+import { incomingWebhookBody, rawQueryFromRequestUrl } from '../delivery/query-params.js';
 
 interface WebhookParams {
   source: string;
@@ -68,10 +68,10 @@ export default async function ingestionRoutes(fastify: FastifyInstance): Promise
       });
     }
 
-    const rawBody =
-      request.method === 'GET'
-        ? Buffer.from(JSON.stringify(buildPayloadFromQuery(request.query as Record<string, unknown>)), 'utf8')
-        : (request as FastifyRequest & { rawBody?: Buffer }).rawBody;
+    const rawBody = incomingWebhookBody(
+      request.method,
+      (request as FastifyRequest & { rawBody?: Buffer }).rawBody,
+    );
     if (!rawBody) {
       return reply.status(400).send({
         error: 'Missing raw body. Ensure @fastify/raw-body is registered.',
@@ -79,8 +79,8 @@ export default async function ingestionRoutes(fastify: FastifyInstance): Promise
     }
     if (request.method === 'GET') {
       headers['x-hookrelay-http-method'] = 'GET';
-      if (!headers['content-type']) headers['content-type'] = 'application/json';
     }
+    const query = rawQueryFromRequestUrl(request.url);
 
     const tokenCheck = await verifySourceAuthToken(fastify.db, sourceName, headers, normalizedWs);
     if (!tokenCheck.allowed) {
@@ -103,6 +103,7 @@ export default async function ingestionRoutes(fastify: FastifyInstance): Promise
         sourceName,
         headers,
         rawBody,
+        query,
       });
 
       return reply.status(202).send({

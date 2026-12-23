@@ -25,7 +25,7 @@
     {
       "url": "http://localhost:3001/webhooks/set-delivery/get",
       "name": "set-delivery-get",
-      "notes": "set-delivery: GET endpoint that flattens the JSON payload into query parameters.",
+      "notes": "set-delivery: GET endpoint that forwards the incoming query string.",
       "http_method": "GET",
       "headers": { "x-example-set": "set-delivery" },
       "timeout_ms": 15000,

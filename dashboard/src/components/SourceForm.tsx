@@ -441,11 +441,11 @@ export function SourceForm({ sourceId, onBack, onSaved }: SourceFormProps) {
                 disabled={locked}
                 onChange={(e) => setAllowGet(e.target.checked)}
               />
-              Accept <code className="mono">GET</code> requests (construct JSON payload from query params)
+              Accept <code className="mono">GET</code> requests
             </label>
             <span className="field-hint">
-              Example: <code className="mono">GET /webhook/{name || 'source'}?event=ping&amp;user.id=42</code> becomes{' '}
-              <code className="mono">{'{"event":"ping","user":{"id":"42"}}'}</code>.
+              Query strings are stored and forwarded the same way as POST. Example:{' '}
+              <code className="mono">GET /webhook/{name || 'source'}?event=ping&amp;user.id=42</code>.
             </span>
 
             <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: 'var(--text-secondary)', cursor: locked ? 'default' : 'pointer' }}>

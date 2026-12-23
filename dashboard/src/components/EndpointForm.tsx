@@ -405,11 +405,11 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
                 disabled={locked}
               >
                 <option value="POST">POST (JSON request body)</option>
-                <option value="GET">GET (flatten payload into query params)</option>
+                <option value="GET">GET (forward query string, no body)</option>
               </select>
               {httpMethod === 'GET' && (
                 <span className="field-hint">
-                  Flattens JSON payload via dot-notation (e.g. <code className="mono">user.id=42&amp;tags.0=a</code>) and appends to URL. Transform scripts run before flattening. Max 500 params / 8 KB URL.
+                  Sends HTTP GET with the forwarded query string on the URL. The payload is not sent as a body. Transform scripts can still change <code className="mono">query</code> / <code className="mono">query_string</code>. Max 8 KB URL.
                 </span>
               )}
             </div>

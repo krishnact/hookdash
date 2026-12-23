@@ -108,6 +108,8 @@ const customTheme = EditorView.theme({
 const BUILTIN_JS_COMPLETIONS = [
   { label: 'payload', type: 'variable', detail: 'Parsed JSON body' },
   { label: 'headers', type: 'variable', detail: 'Incoming/outgoing headers map' },
+  { label: 'query', type: 'variable', detail: 'Incoming query params as a map' },
+  { label: 'query_string', type: 'variable', detail: 'Raw incoming query string' },
   { label: 'event_type', type: 'variable', detail: 'Detected event type string | null' },
   { label: 'source_name', type: 'variable', detail: 'Source name string' },
   { label: 'source', type: 'variable', detail: 'Source id, name, and provider' },
@@ -125,7 +127,7 @@ const BUILTIN_JS_COMPLETIONS = [
   { label: 'decisions', type: 'snippet', apply: "return { payload, decisions: { include_endpoints: [], exclude_endpoints: [], delay_ms: 0, max_retries: 8, defer_until: '', dedupe_key: '' } };", detail: 'Router delivery decisions' },
 ];
 
-const CONTEXT_ROOTS = ['payload', 'headers', 'source', 'endpoint', 'router', 'workspace', 'request', 'event', 'delivery', 'context'];
+const CONTEXT_ROOTS = ['payload', 'headers', 'query', 'source', 'endpoint', 'router', 'workspace', 'request', 'event', 'delivery', 'context'];
 
 export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEditor(
   {

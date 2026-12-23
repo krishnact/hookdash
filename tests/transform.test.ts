@@ -48,6 +48,29 @@ describe('Webhook forwarding transforms', () => {
     expect(res.headers['x-wrap']).toBe('1');
   });
 
+  it('forwards the original query string unless the transform changes query', () => {
+    const unchanged = applyTransform(`return { payload };`, {
+      body: JSON.stringify({ ok: true }),
+      headers: { 'content-type': 'application/json' },
+      query: 'token=a%2Fb&tag=1',
+      eventType: null,
+      sourceName: 'generic',
+    });
+    expect(unchanged.query).toBe('token=a%2Fb&tag=1');
+
+    const changed = applyTransform(
+      `query.token = 'rotated'; return { payload, query };`,
+      {
+        body: JSON.stringify({ ok: true }),
+        headers: { 'content-type': 'application/json' },
+        query: 'token=a%2Fb&tag=1',
+        eventType: null,
+        sourceName: 'generic',
+      },
+    );
+    expect(changed.query).toBe('token=rotated&tag=1');
+  });
+
   it('enforces 50ms timeout on infinite loops', () => {
     expect(() =>
       applyTransform('while (true) {}', {
@@ -103,7 +126,7 @@ describe('Webhook forwarding transforms', () => {
         eventType: null,
         sourceName: 'generic',
       }),
-    ).toThrow(/payload, headers\?, decisions/);
+    ).toThrow(/payload, headers\?, query\?, query_string\?, decisions/);
 
     expect(() =>
       applyTransform(`return { drop: true, reason: 'legacy' };`, {
@@ -112,7 +135,7 @@ describe('Webhook forwarding transforms', () => {
         eventType: null,
         sourceName: 'generic',
       }),
-    ).toThrow(/payload, headers\?, decisions/);
+    ).toThrow(/payload, headers\?, query\?, query_string\?, decisions/);
 
     expect(() =>
       applyTransform(`return { skip: true };`, {
@@ -121,7 +144,7 @@ describe('Webhook forwarding transforms', () => {
         eventType: null,
         sourceName: 'generic',
       }),
-    ).toThrow(/payload, headers\?, decisions/);
+    ).toThrow(/payload, headers\?, query\?, query_string\?, decisions/);
   });
 
   it('parses { payload, decisions } including drop, routing, delay, retries, defer, and dedupe', () => {

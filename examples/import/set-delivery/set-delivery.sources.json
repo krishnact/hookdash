@@ -13,7 +13,7 @@
     },
     {
       "name": "set-delivery-query",
-      "notes": "set-delivery: accepts GET query-string webhooks.",
+      "notes": "set-delivery: accepts GET webhooks and stores the query string.",
       "provider": "generic",
       "allow_get": true,
       "active": true

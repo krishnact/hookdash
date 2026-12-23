@@ -20,6 +20,7 @@ export interface DispatchEventInput {
   eventType: string | null;
   headers: Record<string, string>;
   body: string;
+  query?: string;
   signatureValid?: boolean | number | null;
   contentType?: string | null;
 }
@@ -120,6 +121,7 @@ export async function dispatchEventDeliveries(
 
     let transformedBody: string | null = null;
     let transformedHeaders: Record<string, string> | null = null;
+    let transformedQuery: string | null = null;
     let decisions: TransformDecisions = { drop: false };
     let transformError: string | null = null;
 
@@ -131,6 +133,7 @@ export async function dispatchEventDeliveries(
           workspace: input.workspace,
           requestHeaders: input.headers,
           rawBody: input.body,
+          query: input.query ?? '',
           contentType: input.contentType ?? input.headers['content-type'] ?? null,
           receivedAt: input.receivedAt ?? null,
           signatureValid: input.signatureValid ?? null,
@@ -140,6 +143,7 @@ export async function dispatchEventDeliveries(
         const transformed = applyTransform(first.router_transform_script, {
           body: input.body,
           headers: input.headers,
+          query: input.query ?? '',
           eventType: input.eventType,
           sourceName: input.source.name,
           context: ctx,
@@ -147,6 +151,7 @@ export async function dispatchEventDeliveries(
         decisions = transformed.decisions;
         transformedBody = transformed.body;
         transformedHeaders = transformed.headers;
+        transformedQuery = transformed.query;
         if (transformed.dropped) {
           decisions = { ...decisions, drop: true, reason: transformed.dropReason ?? decisions.reason };
         }
@@ -169,6 +174,7 @@ export async function dispatchEventDeliveries(
             lastError: transformError,
             transformedBody: input.body,
             transformedHeaders: input.headers,
+            transformedQuery: input.query ?? '',
           })),
         );
       } else {
@@ -217,6 +223,7 @@ export async function dispatchEventDeliveries(
         deferUntil: decisions.defer_until ?? null,
         transformedBody,
         transformedHeaders,
+        transformedQuery,
       })),
     );
   }

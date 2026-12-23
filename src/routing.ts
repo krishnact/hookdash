@@ -149,6 +149,7 @@ export async function insertRouteDeliveries(
     deferUntil?: string | null;
     transformedBody?: string | null;
     transformedHeaders?: Record<string, string> | null;
+    transformedQuery?: string | null;
     transformFailedStage?: 'router' | 'endpoint' | null;
   },
 ): Promise<string[]> {
@@ -169,9 +170,9 @@ export async function insertRouteDeliveries(
       `INSERT INTO deliveries (
          id, event_id, router_id, endpoint_id, status, first_eligible_at, last_error,
          completed_at, max_retries, router_transformed_body, router_transformed_headers,
-         transform_failed_stage
+         router_transformed_query, transform_failed_stage
        )
-       VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7, $8::timestamptz, $9, $10, $11, $12)`,
+       VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7, $8::timestamptz, $9, $10, $11, $12, $13)`,
       [
         deliveryId,
         opts.eventId,
@@ -184,6 +185,7 @@ export async function insertRouteDeliveries(
         opts.maxRetries ?? null,
         opts.transformedBody ?? null,
         opts.transformedHeaders ? JSON.stringify(opts.transformedHeaders) : null,
+        opts.transformedQuery ?? null,
         status === 'transform_failed' ? (opts.transformFailedStage ?? 'router') : null,
       ],
     );

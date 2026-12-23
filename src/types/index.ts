@@ -24,7 +24,7 @@ export interface Source {
   signing_secret: string | null;
   rate_limit_count: number | null;
   rate_limit_window_sec: number | null;
-  allow_get?: number; // 1 = accept GET query-param webhooks, 0 = POST only
+  allow_get?: number; // 1 = accept GET webhooks, 0 = POST only
   active: number; // 1 = active, 0 = disabled
   created_at: string;
 }

@@ -126,6 +126,7 @@ CREATE TABLE IF NOT EXISTS events (
   event_type TEXT,
   headers TEXT NOT NULL,
   body TEXT NOT NULL,
+  query TEXT NOT NULL DEFAULT '',
   content_type TEXT,
   signature_valid SMALLINT,
   received_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -158,6 +159,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
   max_retries INTEGER,
   router_transformed_body TEXT,
   router_transformed_headers TEXT,
+  router_transformed_query TEXT,
   transform_failed_stage TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   completed_at TIMESTAMPTZ

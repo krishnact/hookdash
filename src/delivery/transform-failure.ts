@@ -47,6 +47,7 @@ interface ParkedDeliveryRow {
   initial_delay_ms: number;
   event_body: string;
   event_headers: string;
+  event_query: string;
   event_type: string | null;
   event_received_at: string | Date | null;
   event_content_type: string | null;
@@ -84,8 +85,9 @@ async function markPending(
   deliveryId: string,
   extras: {
     lastError?: string | null;
-    transformedBody?: string | null;
+            transformedBody?: string | null;
     transformedHeaders?: Record<string, string> | null;
+    transformedQuery?: string | null;
     firstEligibleAt?: string | null;
   } = {},
 ): Promise<void> {
@@ -101,13 +103,15 @@ async function markPending(
          transform_failed_stage = NULL,
          router_transformed_body = COALESCE($3, router_transformed_body),
          router_transformed_headers = COALESCE($4, router_transformed_headers),
-         first_eligible_at = COALESCE($5::timestamptz, first_eligible_at)
+         router_transformed_query = COALESCE($5, router_transformed_query),
+         first_eligible_at = COALESCE($6::timestamptz, first_eligible_at)
      WHERE id = $1`,
     [
       deliveryId,
       extras.lastError ?? null,
       extras.transformedBody ?? null,
       extras.transformedHeaders ? JSON.stringify(extras.transformedHeaders) : null,
+      extras.transformedQuery ?? null,
       extras.firstEligibleAt ?? null,
     ],
   );
@@ -177,7 +181,7 @@ export async function reprocessTransformFailed(
             ep.name AS endpoint_name, ep.url AS endpoint_url,
             ep.transform_failure_policy AS endpoint_transform_failure_policy,
             ep.initial_delay_ms,
-            e.body AS event_body, e.headers AS event_headers, e.event_type,
+            e.body AS event_body, e.headers AS event_headers, e.query AS event_query, e.event_type,
             e.received_at AS event_received_at, e.content_type AS event_content_type,
             e.signature_valid AS event_signature_valid, e.source_id,
             s.name AS source_name, s.provider AS source_provider,
@@ -224,6 +228,7 @@ export async function reprocessTransformFailed(
     const policy = parseTransformFailurePolicy(first.router_transform_failure_policy);
     let transformedBody = first.event_body;
     let transformedHeaders = headers;
+    let transformedQuery = first.event_query ?? '';
     let decisions: TransformDecisions = { drop: false };
     let transformError: string | null = null;
 
@@ -244,6 +249,7 @@ export async function reprocessTransformFailed(
           workspace: { id: first.workspace_id, slug: first.workspace_slug },
           requestHeaders: headers,
           rawBody: first.event_body,
+          query: first.event_query ?? '',
           contentType: first.event_content_type,
           receivedAt: first.event_received_at,
           signatureValid: first.event_signature_valid,
@@ -253,6 +259,7 @@ export async function reprocessTransformFailed(
         const transformed = applyTransform(first.router_transform_script, {
           body: first.event_body,
           headers,
+          query: first.event_query ?? '',
           eventType: first.event_type,
           sourceName: first.source_name,
           context: ctx,
@@ -260,6 +267,7 @@ export async function reprocessTransformFailed(
         decisions = transformed.decisions;
         transformedBody = transformed.body;
         transformedHeaders = transformed.headers;
+        transformedQuery = transformed.query;
         if (transformed.dropped) {
           decisions = { ...decisions, drop: true, reason: transformed.dropReason ?? decisions.reason };
         }
@@ -274,6 +282,7 @@ export async function reprocessTransformFailed(
           await markPending(db, row.id, {
             transformedBody: first.event_body,
             transformedHeaders: headers,
+            transformedQuery: first.event_query ?? '',
           });
           result.requeued += 1;
         }
@@ -324,6 +333,7 @@ export async function reprocessTransformFailed(
       await markPending(db, row.id, {
         transformedBody,
         transformedHeaders,
+        transformedQuery,
         firstEligibleAt,
       });
       result.requeued += 1;

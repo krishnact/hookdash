@@ -557,6 +557,7 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
       script?: string;
       payload?: unknown;
       headers?: Record<string, string>;
+      query?: string;
       event_type?: string | null;
       source_name?: string;
       router?: { id?: string | null; name?: string; endpoints?: Array<{ id: string; name: string | null; url: string }> };
@@ -578,6 +579,7 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
       router: body.router ?? { id: null, name: 'default' },
       requestHeaders: incomingHeaders,
       rawBody,
+      query: typeof body.query === 'string' ? body.query : '',
       eventType: body.event_type ?? 'test.event',
       eventId: 'evt_preview',
       receivedAt: new Date().toISOString(),
@@ -587,6 +589,7 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
       const result = applyTransform(body.script, {
         body: rawBody,
         headers: incomingHeaders,
+        query: typeof body.query === 'string' ? body.query : '',
         eventType: body.event_type ?? 'test.event',
         sourceName: body.source_name ?? 'sample',
         context: ctx,
@@ -595,6 +598,7 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
         success: true,
         body: result.body,
         headers: result.headers,
+        query: result.query,
         dropped: result.dropped,
         drop_reason: result.dropReason ?? null,
         decisions: result.decisions,

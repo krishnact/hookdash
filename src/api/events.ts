@@ -438,6 +438,7 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
         event_type: string | null;
         body: string;
         headers: string | null;
+        query: string | null;
         content_type: string | null;
         signature_valid: number | null;
         received_at: string | Date | null;
@@ -445,7 +446,7 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
         source_provider: string | null;
       }>(
         `WITH target AS (${target.sql})
-         SELECT e.id, e.source_id, e.event_type, e.body, e.headers, e.content_type,
+         SELECT e.id, e.source_id, e.event_type, e.body, e.headers, e.query, e.content_type,
                 e.signature_valid, e.received_at, s.name AS source_name, s.provider AS source_provider
          FROM target t
          JOIN events e ON e.id = t.id
@@ -483,6 +484,7 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
           eventType: event.event_type ?? null,
           headers: eventHeaders,
           body: event.body,
+          query: event.query ?? '',
           signatureValid: event.signature_valid,
           contentType: event.content_type ?? null,
         });
@@ -632,7 +634,7 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
     const { id } = request.params as { id: string };
 
     const eventRes = await db.query(
-      `SELECT e.id, e.source_id, e.event_type, e.body, e.headers, e.content_type, e.signature_valid, e.received_at,
+      `SELECT e.id, e.source_id, e.event_type, e.body, e.headers, e.query, e.content_type, e.signature_valid, e.received_at,
               s.name AS source_name, s.provider AS source_provider
        FROM events e
        JOIN sources s ON s.id = e.source_id
@@ -667,6 +669,7 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
         eventType: event.event_type ?? null,
         headers: eventHeaders,
         body: event.body,
+        query: event.query ?? '',
         signatureValid: event.signature_valid,
         contentType: event.content_type ?? null,
       });

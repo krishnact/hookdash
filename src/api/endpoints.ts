@@ -3,7 +3,6 @@ import { nanoid } from 'nanoid';
 import { getDeliverySettings } from '../delivery/settings.js';
 import { applyTransform, validateTransformScript } from '../delivery/transform.js';
 import { buildDeliveryContext, renderHeadersTemplate } from '../delivery/templates.js';
-import { appendQueryParamsToUrl, flattenObjectToQueryParams } from '../delivery/query-params.js';
 import { MAX_INITIAL_DELAY_MS } from '../delivery/delay.js';
 import { deliverHttp, parseEndpointHttpSettings } from '../delivery/http-client.js';
 import { parseArtifactName, parseArtifactNotes } from '../artifact-meta.js';
@@ -408,6 +407,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       script?: string;
       payload?: unknown;
       headers?: Record<string, string>;
+      query?: string;
       custom_headers?: Record<string, string>;
       event_type?: string | null;
       source_name?: string;
@@ -442,6 +442,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       workspace: body.workspace,
       requestHeaders: incomingHeaders,
       rawBody,
+      query: typeof body.query === 'string' ? body.query : '',
       eventType: body.event_type ?? 'test.event',
       eventId: body.event_id || 'evt_preview',
       deliveryId: 'del_preview',
@@ -455,6 +456,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       const result = applyTransform(body.script, {
         body: rawBody,
         headers: mergedHeaders,
+        query: typeof body.query === 'string' ? body.query : '',
         eventType: body.event_type ?? 'test.event',
         sourceName: body.source_name ?? body.source?.name ?? 'sample',
         context: { ...ctx, headers: mergedHeaders },
@@ -463,6 +465,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         success: true,
         body: result.body,
         headers: result.headers,
+        query: result.query,
         dropped: result.dropped,
         drop_reason: result.dropReason ?? null,
         decisions: result.decisions,
@@ -865,19 +868,18 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     };
 
     const escapeSingle = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
-    let targetUrl: string = ep.url;
+    const targetUrl: string = ep.url;
     let curl: string;
     if (httpMethod === 'GET') {
       delete requestHeaders['content-type'];
       delete requestHeaders['content-length'];
-      targetUrl = appendQueryParamsToUrl(ep.url, flattenObjectToQueryParams(testPayload));
       curl = [
         `curl -i ${insecureFlag}-X GET ${escapeSingle(targetUrl)}`,
         ...Object.entries(requestHeaders).map(([k, v]) => `  -H ${escapeSingle(`${k}: ${v}`)}`),
       ].join(' \\\n');
     } else {
       curl = [
-        `curl -i ${insecureFlag}-X POST ${escapeSingle(ep.url)}`,
+        `curl -i ${insecureFlag}-X POST ${escapeSingle(targetUrl)}`,
         ...Object.entries(requestHeaders).map(([k, v]) => `  -H ${escapeSingle(`${k}: ${v}`)}`),
         `  -d ${escapeSingle(bodyStr)}`,
       ].join(' \\\n');

@@ -238,6 +238,7 @@ export const api = {
     script: string;
     payload: unknown;
     headers?: Record<string, string>;
+    query?: string;
     event_type?: string | null;
     source_name?: string;
     source?: { id?: string | null; name?: string; provider?: string };
