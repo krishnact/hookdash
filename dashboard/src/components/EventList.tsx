@@ -1192,12 +1192,12 @@ export function EventList({
             <col style={{ width: '36px' }} />
             <col style={{ width: '40px' }} />
             <col />
-            <col style={{ width: '108px' }} />
-            <col style={{ width: '40px' }} />
-            <col style={{ width: '128px' }} />
-            <col style={{ width: '96px' }} />
-            <col style={{ width: '76px' }} />
-            <col style={{ width: '142px' }} />
+            <col style={{ width: '100px' }} />
+            <col style={{ width: '36px' }} />
+            <col style={{ width: '120px' }} />
+            <col style={{ width: '90px' }} />
+            <col style={{ width: '70px' }} />
+            <col style={{ width: '138px' }} />
           </colgroup>
           <thead>
             <tr>
@@ -1332,10 +1332,8 @@ export function EventList({
                     <td>
                       <span className="route-cell" title={`${ev.source_name} → ${endpointTitle || '—'}`}>
                         <span className="badge badge-neutral">{ev.source_name}</span>
-                        <span className="route-endpoint">
-                          <span className="route-arrow">→</span>
-                          {endpointText}
-                        </span>
+                        <span className="route-arrow">→</span>
+                        <span className="route-endpoint">{endpointText}</span>
                       </span>
                     </td>
                     <td>
