@@ -1,6 +1,6 @@
 # SQL Cron Job Examples
 
-[← Back to README](../README.md) · [Cron Jobs & Troubleshooting](./cron-and-troubleshooting.md) · [API Reference](./api-reference.md)
+[Docs home](./README.md) · [Architecture](./architecture.md) · [Back to README](../README.md) · [Cron & Troubleshooting](./cron-and-troubleshooting.md) · [API Reference](./api-reference.md)
 
 Copy-paste PostgreSQL scripts for common scheduled maintenance. Create each job in **Routing & Automation → Cron Jobs**, set **Action Type** to **PostgreSQL Script (SQL)**, and paste the SQL.
 

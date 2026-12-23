@@ -1,6 +1,6 @@
 # Putting hookrelay Behind Caddy
 
-[← Back to README](../README.md) · [Security Guide](./security.md) · [Dokploy Guide](./deployment-dokploy.md)
+[Docs home](./README.md) · [Architecture](./architecture.md) · [Back to README](../README.md) · [Security](./security.md) · [Dokploy](./deployment-dokploy.md)
 
 Caddy handles automatic HTTPS (Let's Encrypt / ZeroSSL), HTTP/2, SSE streaming, and active/passive load balancing out of the box.
 

@@ -1,6 +1,6 @@
 # Cron Jobs, Retry Strategy & Troubleshooting
 
-[← Back to README](../README.md) · [SQL Cron Job Examples](./cron-sql-examples.md) · [API Reference](./api-reference.md)
+[Docs home](./README.md) · [Architecture](./architecture.md) · [Back to README](../README.md) · [SQL Cron Examples](./cron-sql-examples.md) · [API Reference](./api-reference.md)
 
 ---
 
@@ -104,6 +104,16 @@ WHERE e.received_at < NOW() - INTERVAL '90 minutes'
 ## Retry Strategy & Circuit Breaker
 
 hookrelay uses **exponential backoff with jitter** (all parameters configurable in **Operations → Settings** or YAML):
+
+```mermaid
+flowchart LR
+  Attempt["Failed attempt"] -->|"check retry budget"| Retry{"Retries left?"}
+  Retry -->|"yes"| Wait["Wait with backoff and jitter"]
+  Wait -->|"retry delivery"| Attempt
+  Retry -->|"no"| Dead["Dead letter"]
+  Dead -->|"operator action"| Replay["Replay from dashboard"]
+```
+
 
 | Attempt | Approx. Delay (default) |
 |---|---|

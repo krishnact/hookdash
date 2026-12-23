@@ -1,12 +1,27 @@
 # Adding Workers on Remote Machines
 
-[← Back to README](../README.md) · [Security Guide](./security.md) · [Configuration](./configuration.md)
+[Docs home](./README.md) · [Architecture](./architecture.md) · [Back to README](../README.md) · [Security](./security.md) · [Configuration](./configuration.md)
 
 You can add outgoing webhook delivery workers on **any** extra VPS, bare-metal box, or office server — no shared filesystem required. Remote workers need network access to **PostgreSQL 19** and **Redis** on the primary server.
 
 ---
 
 ## How Multi-Worker Coordination Works
+
+```mermaid
+flowchart LR
+  API["API / ingest"] -->|"store events and deliveries"| PG[("PostgreSQL")]
+  API -->|"routing cache"| Redis[("Redis")]
+  WorkerA["Worker A"] -->|"claim due deliveries"| PG
+  WorkerB["Worker B"] -->|"claim due deliveries"| PG
+  WorkerC["Remote worker"] -->|"claim due deliveries"| PG
+  WorkerA -->|"shared rate limits"| Redis
+  WorkerB -->|"shared rate limits"| Redis
+  WorkerC -->|"shared rate limits"| Redis
+  WorkerA -->|"HTTP delivery"| Dest["Endpoints"]
+  WorkerB -->|"HTTP delivery"| Dest
+  WorkerC -->|"HTTP delivery"| Dest
+```
 
 - **Safe concurrent claiming:** Every worker uses `SELECT ... FOR UPDATE SKIP LOCKED` to atomically claim due deliveries (`locked_by`, `locked_at`). Two workers never send the same webhook twice concurrently.
 - **Slow-receiver isolation:** Each worker tracks `inFlightByEndpoint` against `max_in_flight` (default `5` per receiver via `default_max_in_flight`) and excludes saturated endpoint IDs directly in SQL (`NOT (d.endpoint_id = ANY($6::text[]))`) so a slow destination cannot starve healthy receivers.

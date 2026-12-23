@@ -1,6 +1,6 @@
 # Kafka, RabbitMQ & Other Event Brokers
 
-[← Back to README](../README.md) · [Configuration](./configuration.md) · [API Reference](./api-reference.md)
+[Docs home](./README.md) · [Architecture](./architecture.md) · [Back to README](../README.md) · [Configuration](./configuration.md) · [API Reference](./api-reference.md)
 
 hookrelay ingests and delivers **HTTP**. Kafka, RabbitMQ, NATS, MQTT, SQS, and similar systems can still work with this server through a small bridge that turns broker messages into `POST /webhook/:source` calls, and turns hookrelay HTTP deliveries back into broker publishes.
 
@@ -12,18 +12,12 @@ These broker services are **optional**. They are not part of the default `docker
 
 ## How the bridge fits
 
-```text
-Kafka / RabbitMQ producers
-          │
-          ▼
-   Redpanda Connect  ──POST /webhook/<source>──►  hookrelay ingest
-                                                      │
-                                                      ▼
-                                               routers / endpoints
-                                                      │
-          ┌───────────────────────────────────────────┘
-          ▼
-   Redpanda Connect  ──publish──►  Kafka topic / RabbitMQ exchange
+```mermaid
+flowchart LR
+  Brokers["Kafka / RabbitMQ producers"] -->|"consume messages"| Bridge["Redpanda Connect"]
+  Bridge -->|"POST /webhook/:source"| Ingest["hookrelay ingest"]
+  Ingest -->|"store and route events"| Workers["hookrelay workers"]
+  Workers -->|"HTTP delivery or broker publish"| Dest["HTTP destinations or broker publish"]
 ```
 
 Two directions are configured:

@@ -1,6 +1,6 @@
 # Configuration & Backups
 
-[← Back to README](../README.md)
+[Docs home](./README.md) · [Architecture](./architecture.md) · [Back to README](../README.md)
 
 Configuration precedence (highest to lowest):
 

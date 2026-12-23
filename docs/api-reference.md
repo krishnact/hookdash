@@ -1,6 +1,6 @@
 # API Reference
 
-[← Back to README](../README.md) · [Security Guide](./security.md) · [SQL Cron Examples](./cron-sql-examples.md) · [Cron & Troubleshooting](./cron-and-troubleshooting.md)
+[Docs home](./README.md) · [Architecture](./architecture.md) · [Back to README](../README.md) · [Security](./security.md) · [SQL Cron Examples](./cron-sql-examples.md) · [Cron & Troubleshooting](./cron-and-troubleshooting.md)
 
 All `/api/*` routes require HTTP Basic Auth when `HOOKRELAY_USERNAME` & `HOOKRELAY_PASSWORD` are set (except `GET /api/health`).
 

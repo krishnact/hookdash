@@ -1,6 +1,6 @@
 # Users, Roles & SSO / OpenID Connect (Zitadel & Others)
 
-[← Back to README](../README.md) · [Security Guide](./security.md) · [Configuration](./configuration.md) · [API Reference](./api-reference.md)
+[Docs home](./README.md) · [Architecture](./architecture.md) · [Back to README](../README.md) · [Security](./security.md) · [Configuration](./configuration.md) · [API Reference](./api-reference.md)
 
 hookrelay supports **three layers of authentication** working together through `HttpOnly` session cookies (`hr_session`) and optional HTTP Basic Auth for CLI/API scripts:
 

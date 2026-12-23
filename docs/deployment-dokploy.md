@@ -1,6 +1,6 @@
 # Deploying in Dokploy
 
-[← Back to README](../README.md) · [Configuration](./configuration.md) · [Security Guide](./security.md)
+[Docs home](./README.md) · [Architecture](./architecture.md) · [Back to README](../README.md) · [Configuration](./configuration.md) · [Security](./security.md)
 
 [Dokploy](https://dokploy.com) manages Docker Compose stacks, standalone Dockerfile apps, PostgreSQL, Redis, and Traefik HTTPS routing automatically.
 

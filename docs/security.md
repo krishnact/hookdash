@@ -1,6 +1,6 @@
 # Security Guide
 
-[← Back to README](../README.md)
+[Docs home](./README.md) · [Architecture](./architecture.md) · [Back to README](../README.md)
 
 hookrelay is built for self-hosting where webhook ingestion must be reachable by external providers while the dashboard, database, and workers stay locked down.
 
