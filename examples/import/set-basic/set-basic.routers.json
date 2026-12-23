@@ -4,7 +4,7 @@
   "routers": [
     {
       "name": "set-basic-route",
-      "notes": "set-basic: maps set-basic-inbox to set-basic-receiver. Import the matching sources and endpoints first.",
+      "notes": "set-basic: maps set-basic-inbox to set-basic-receiver. Import the matching sources and endpoints first, or import a combined router export that already includes them.",
       "event_filter": null,
       "transform_script": null,
       "is_default": false,

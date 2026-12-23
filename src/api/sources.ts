@@ -10,7 +10,7 @@ import {
 } from '../artifact-lock.js';
 import { requireWorkspace } from '../workspaces.js';
 import { parseArtifactNotes } from '../artifact-meta.js';
-import { attachSourceToDefaultRouter } from '../default-router.js';
+import { attachSourceToDefaultRouter, type Queryable } from '../default-router.js';
 import { invalidateRouteCache } from '../routing.js';
 
 const createSourceSchema = z.object({
@@ -69,6 +69,105 @@ interface SourceRow {
   endpoint_count: string | number;
   event_count: string | number;
   auth_token_count: string | number;
+}
+
+export interface PortableImportResult {
+  created: number;
+  updated: number;
+  skipped: number;
+  errors: string[];
+}
+
+export function serializePortableSource(row: any, includeSecrets = false) {
+  return {
+    name: row.name,
+    notes: row.notes ?? null,
+    provider: row.provider,
+    ...(includeSecrets && row.signing_secret ? { signing_secret: row.signing_secret } : {}),
+    rate_limit_count: row.rate_limit_count ?? null,
+    rate_limit_window_sec: row.rate_limit_window_sec ?? null,
+    allow_get: Number(row.allow_get) === 1,
+    active: Number(row.active) === 1,
+  };
+}
+
+export async function importPortableSources(
+  db: Queryable,
+  workspaceId: string,
+  list: unknown[],
+): Promise<PortableImportResult> {
+  let created = 0;
+  let updated = 0;
+  let skipped = 0;
+  const errors: string[] = [];
+
+  for (let i = 0; i < list.length; i++) {
+    const parsed = createSourceSchema.safeParse(list[i]);
+    if (!parsed.success) {
+      skipped++;
+      errors.push(`Source #${i + 1}: ${parsed.error.errors.map((e) => e.message).join('; ')}`);
+      continue;
+    }
+    const s = parsed.data;
+    const notes = parseArtifactNotes(s.notes);
+    if (!notes.ok) {
+      skipped++;
+      errors.push(`Source #${i + 1}: ${notes.error}`);
+      continue;
+    }
+    const existing = await db.query(
+      'SELECT id, signing_secret, locked, unlocked_until FROM sources WHERE workspace_id = $1 AND name = $2',
+      [workspaceId, s.name],
+    );
+    if (existing.rows[0]) {
+      if (isArtifactLocked(existing.rows[0])) {
+        skipped++;
+        errors.push(`Source #${i + 1}: source "${s.name}" is locked; temporarily unlock it first.`);
+        continue;
+      }
+      const nextSecret =
+        s.signing_secret !== undefined ? (s.signing_secret || null) : existing.rows[0].signing_secret;
+      await db.query(
+        `UPDATE sources
+         SET notes = $1, provider = $2, signing_secret = $3, rate_limit_count = $4, rate_limit_window_sec = $5, allow_get = $6, active = $7
+         WHERE id = $8 AND workspace_id = $9`,
+        [
+          notes.value,
+          s.provider,
+          nextSecret,
+          s.rate_limit_count ?? null,
+          s.rate_limit_window_sec ?? null,
+          s.allow_get ? 1 : 0,
+          s.active === false ? 0 : 1,
+          existing.rows[0].id,
+          workspaceId,
+        ],
+      );
+      updated++;
+    } else {
+      const sourceId = `src_${nanoid(12)}`;
+      await db.query(
+        `INSERT INTO sources (id, workspace_id, name, notes, provider, signing_secret, rate_limit_count, rate_limit_window_sec, allow_get, active)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [
+          sourceId,
+          workspaceId,
+          s.name,
+          notes.value,
+          s.provider,
+          s.signing_secret || null,
+          s.rate_limit_count ?? null,
+          s.rate_limit_window_sec ?? null,
+          s.allow_get ? 1 : 0,
+          s.active === false ? 0 : 1,
+        ],
+      );
+      await attachSourceToDefaultRouter(db, workspaceId, sourceId);
+      created++;
+    }
+  }
+
+  return { created, updated, skipped, errors };
 }
 
 const SOURCE_SELECT_SQL = `
@@ -155,16 +254,7 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
        ORDER BY name ASC`,
       [ws.id],
     );
-    const sources = res.rows.map((r: any) => ({
-      name: r.name,
-      notes: r.notes ?? null,
-      provider: r.provider,
-      ...(includeSecrets && r.signing_secret ? { signing_secret: r.signing_secret } : {}),
-      rate_limit_count: r.rate_limit_count ?? null,
-      rate_limit_window_sec: r.rate_limit_window_sec ?? null,
-      allow_get: Number(r.allow_get) === 1,
-      active: Number(r.active) === 1,
-    }));
+    const sources = res.rows.map((r: any) => serializePortableSource(r, includeSecrets));
 
     const dateTag = new Date().toISOString().slice(0, 10);
     return reply
@@ -194,83 +284,8 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(400).send({ error: 'No sources found in import payload. Expected { sources: [...] }.' });
     }
 
-    let created = 0;
-    let updated = 0;
-    let skipped = 0;
-    const errors: string[] = [];
-
-    for (let i = 0; i < list.length; i++) {
-      const parsed = createSourceSchema.safeParse(list[i]);
-      if (!parsed.success) {
-        skipped++;
-        errors.push(`Item #${i + 1}: ${parsed.error.errors.map((e) => e.message).join('; ')}`);
-        continue;
-      }
-      const s = parsed.data;
-      const notes = parseArtifactNotes(s.notes);
-      if (!notes.ok) {
-        skipped++;
-        errors.push(`Item #${i + 1}: ${notes.error}`);
-        continue;
-      }
-      const existing = await db.query<{
-        id: string;
-        signing_secret: string | null;
-        locked: number;
-        unlocked_until: Date | string | null;
-      }>(
-        'SELECT id, signing_secret, locked, unlocked_until FROM sources WHERE workspace_id = $1 AND name = $2',
-        [ws.id, s.name],
-      );
-      if (existing.rows[0]) {
-        if (isArtifactLocked(existing.rows[0])) {
-          skipped++;
-          errors.push(`Item #${i + 1}: source "${s.name}" is locked; temporarily unlock it first.`);
-          continue;
-        }
-        const nextSecret =
-          s.signing_secret !== undefined ? (s.signing_secret || null) : existing.rows[0].signing_secret;
-        await db.query(
-          `UPDATE sources
-           SET notes = $1, provider = $2, signing_secret = $3, rate_limit_count = $4, rate_limit_window_sec = $5, allow_get = $6, active = $7
-           WHERE id = $8 AND workspace_id = $9`,
-          [
-            notes.value,
-            s.provider,
-            nextSecret,
-            s.rate_limit_count ?? null,
-            s.rate_limit_window_sec ?? null,
-            s.allow_get ? 1 : 0,
-            s.active === false ? 0 : 1,
-            existing.rows[0].id,
-            ws.id,
-          ],
-        );
-        updated++;
-      } else {
-        const sourceId = `src_${nanoid(12)}`;
-        await db.query(
-          `INSERT INTO sources (id, workspace_id, name, notes, provider, signing_secret, rate_limit_count, rate_limit_window_sec, allow_get, active)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-          [
-            sourceId,
-            ws.id,
-            s.name,
-            notes.value,
-            s.provider,
-            s.signing_secret || null,
-            s.rate_limit_count ?? null,
-            s.rate_limit_window_sec ?? null,
-            s.allow_get ? 1 : 0,
-            s.active === false ? 0 : 1,
-          ],
-        );
-        await attachSourceToDefaultRouter(db, ws.id, sourceId);
-        created++;
-      }
-    }
-
-    return { success: true, created, updated, skipped, errors };
+    const result = await importPortableSources(db, ws.id, list);
+    return { success: true, ...result };
   });
 
   // GET /api/sources/:id

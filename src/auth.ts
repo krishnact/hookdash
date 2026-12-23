@@ -452,6 +452,7 @@ function checkAuthorization(
     path === '/api/endpoints/import' ||
     path === '/api/routers/export' ||
     path === '/api/routers/import' ||
+    /^\/api\/routers\/[^/]+\/export$/.test(path) ||
     path === '/api/backup/export' ||
     path === '/metrics' ||
     /^\/api\/(sources|endpoints|routers)\/[^/]+\/(lock|unlock)$/.test(path)

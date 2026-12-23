@@ -2,7 +2,7 @@ import { nanoid } from 'nanoid';
 import type { Pool, PoolClient } from 'pg';
 import { invalidateRouteCache } from './routing.js';
 
-type Queryable = Pool | PoolClient;
+export type Queryable = Pool | PoolClient;
 
 export const DEFAULT_ROUTER_NAME = 'default';
 

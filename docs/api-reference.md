@@ -114,8 +114,9 @@ Supported payload field operators (`op`): `eq`, `neq`, `contains`, `exists`, `no
 | `DELETE` | `/api/routers/:id` | Delete router (`admin` only; `409` for the default router, `423` if locked) |
 | `POST` | `/api/routers/:id/lock` | Lock router so nobody can edit/delete it (`admin` only) |
 | `POST` | `/api/routers/:id/unlock` | Temporarily unlock (`{ duration_hours?: 4 }`, `0.25–168`, or `{ permanent: true }`; `admin` only) |
-| `GET` | `/api/routers/export` | Download `hookrelay-routers-YYYY-MM-DD.json` (`admin` only). Membership is exported as `source_names` and `endpoint_urls` |
-| `POST` | `/api/routers/import` | Idempotently upsert unlocked routers by `name` (skips locked; `admin` only). Import sources and endpoints first. See [`examples/import`](../examples/import/README.md) for complete sets |
+| `GET` | `/api/routers/export` | Download `hookrelay-routers-YYYY-MM-DD.json` (`admin` only). Includes every exported router plus the sources and endpoints connected to those routers |
+| `GET` | `/api/routers/:id/export` | Download one router with its connected sources and endpoints (`admin` only) |
+| `POST` | `/api/routers/import` | Idempotently upsert unlocked routers by `name` (skips locked; `admin` only). If the file includes `sources` and `endpoints`, those are created first, then router membership is applied. Import fails with `409` if any source path or endpoint destination already exists or is duplicated in the file. See [`examples/import`](../examples/import/README.md) for complete sets |
 | `POST` | `/api/routers/transform/preview` | Run a router transform script and return `{ payload, headers, decisions }` (`admin` only) |
 
 A workspace always has a default router named `default`. New sources and endpoints join it automatically. One delivery is created per matching `(event, router, endpoint)`. Router transform runs once per matched router at ingest, before deliveries are created. Endpoint transforms run later and only reshape payload/headers or drop that delivery. Transform and header context include `router.id`, `router.name`, and `router.endpoints`.

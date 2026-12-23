@@ -32,10 +32,11 @@ export interface RouterItem {
 interface RouterListProps {
   onCreate: () => void;
   onEdit: (id: string) => void;
+  onImported?: () => void;
   isAdmin?: boolean;
 }
 
-export function RouterList({ onCreate, onEdit, isAdmin = true }: RouterListProps) {
+export function RouterList({ onCreate, onEdit, onImported, isAdmin = true }: RouterListProps) {
   const [routers, setRouters] = useState<RouterItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -48,7 +49,10 @@ export function RouterList({ onCreate, onEdit, isAdmin = true }: RouterListProps
       const data = await api.exportRouters();
       const filename = `hookrelay-routers-${todayDateTag()}.json`;
       downloadJsonFile(data, filename);
-      setFeedback({ type: 'success', message: `Exported ${data.routers?.length ?? 0} router(s) to ${filename}.` });
+      setFeedback({
+        type: 'success',
+        message: `Exported ${data.routers?.length ?? 0} router(s), ${data.sources?.length ?? 0} source(s), and ${data.endpoints?.length ?? 0} endpoint(s) to ${filename}.`,
+      });
     } catch (err: any) {
       setFeedback({ type: 'error', message: `Export failed: ${err.message}` });
     }
@@ -63,10 +67,17 @@ export function RouterList({ onCreate, onEdit, isAdmin = true }: RouterListProps
       const parsed = JSON.parse(await file.text());
       const res = await api.importRouters(parsed);
       await fetchRouters();
+      onImported?.();
       const errNote = res.errors?.length ? ` (${res.errors.length} error(s): ${res.errors.slice(0, 2).join('; ')})` : '';
+      const sourceNote = res.sources
+        ? ` Sources: ${res.sources.created} created, ${res.sources.updated} updated.`
+        : '';
+      const endpointNote = res.endpoints
+        ? ` Endpoints: ${res.endpoints.created} created, ${res.endpoints.updated} updated.`
+        : '';
       setFeedback({
         type: res.skipped > 0 && res.created === 0 && res.updated === 0 ? 'error' : 'success',
-        message: `Imported routers: ${res.created} created, ${res.updated} updated, ${res.skipped} skipped${errNote}.`,
+        message: `Imported routers: ${res.created} created, ${res.updated} updated, ${res.skipped} skipped.${sourceNote}${endpointNote}${errNote}`,
       });
     } catch (err: any) {
       setFeedback({ type: 'error', message: `Import failed: ${err.message}` });
@@ -140,6 +151,21 @@ export function RouterList({ onCreate, onEdit, isAdmin = true }: RouterListProps
       setFeedback({ type: 'success', message: `Temporarily unlocked "${router.name}" until ${untilStr}.` });
     } catch (err: any) {
       setFeedback({ type: 'error', message: err.message || 'Failed to unlock router.' });
+    }
+  };
+
+  const handleExportRouter = async (router: RouterItem) => {
+    try {
+      setFeedback(null);
+      const data = await api.exportRouter(router.id);
+      const filename = `hookrelay-router-${router.name}-${todayDateTag()}.json`;
+      downloadJsonFile(data, filename);
+      setFeedback({
+        type: 'success',
+        message: `Exported router "${router.name}" with ${data.sources?.length ?? 0} source(s) and ${data.endpoints?.length ?? 0} endpoint(s).`,
+      });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: `Export failed: ${err.message}` });
     }
   };
 
@@ -291,6 +317,16 @@ export function RouterList({ onCreate, onEdit, isAdmin = true }: RouterListProps
                               <LockIcon size={12} />
                             </button>
                           )
+                        )}
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-xs"
+                            onClick={() => handleExportRouter(router)}
+                            title="Export router with connected sources and endpoints"
+                          >
+                            Export
+                          </button>
                         )}
                         <button
                           type="button"

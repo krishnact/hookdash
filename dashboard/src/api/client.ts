@@ -215,6 +215,7 @@ export const api = {
   unlockRouter: (id: string, data: { duration_hours?: number; permanent?: boolean } = { duration_hours: 4 }) =>
     request(`/api/routers/${id}/unlock`, { method: 'POST', body: JSON.stringify(data) }),
   exportRouters: () => request('/api/routers/export'),
+  exportRouter: (id: string) => request(`/api/routers/${id}/export`),
   importRouters: (data: unknown) =>
     request('/api/routers/import', { method: 'POST', body: JSON.stringify(data) }),
   reprocessRouterTransformFailed: (id: string) =>

@@ -6,7 +6,7 @@ import { buildDeliveryContext, renderHeadersTemplate } from '../delivery/templat
 import { MAX_INITIAL_DELAY_MS } from '../delivery/delay.js';
 import { deliverHttp, parseEndpointHttpSettings } from '../delivery/http-client.js';
 import { parseArtifactName, parseArtifactNotes } from '../artifact-meta.js';
-import { attachEndpointToDefaultRouter } from '../default-router.js';
+import { attachEndpointToDefaultRouter, type Queryable } from '../default-router.js';
 import { invalidateRouteCache } from '../routing.js';
 
 function parseInitialDelayMs(
@@ -111,6 +111,222 @@ function parseMaxInFlight(
   return { ok: true, value: val };
 }
 
+export interface PortableImportResult {
+  created: number;
+  updated: number;
+  skipped: number;
+  errors: string[];
+}
+
+export function serializePortableEndpoint(ep: any) {
+  return {
+    url: ep.url,
+    name: ep.name ?? null,
+    notes: ep.notes ?? null,
+    http_method: ep.http_method === 'GET' ? 'GET' : 'POST',
+    event_filter: ep.event_filter ? JSON.parse(ep.event_filter) : null,
+    headers: ep.headers ? JSON.parse(ep.headers) : null,
+    timeout_ms: ep.timeout_ms,
+    connect_timeout_ms: Number(ep.connect_timeout_ms),
+    allow_insecure_tls: Number(ep.allow_insecure_tls) === 1,
+    max_retries: ep.max_retries,
+    rate_limit_count: ep.rate_limit_count ?? null,
+    rate_limit_window_sec: ep.rate_limit_window_sec ?? null,
+    max_in_flight: ep.max_in_flight ?? null,
+    initial_delay_ms: Number(ep.initial_delay_ms),
+    drain_policy: ep.drain_policy,
+    batch_size: ep.batch_size ?? null,
+    batch_window_ms: ep.batch_window_ms ?? null,
+    transform_script: ep.transform_script ?? null,
+    transform_failure_policy: parseTransformFailurePolicy(ep.transform_failure_policy),
+    active: Number(ep.active) === 1,
+  };
+}
+
+export async function importPortableEndpoints(
+  db: Queryable,
+  workspaceId: string,
+  list: unknown[],
+  defaults: { default_timeout: number; default_max_retries: number },
+): Promise<PortableImportResult> {
+  let created = 0;
+  let updated = 0;
+  let skipped = 0;
+  const errors: string[] = [];
+
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i] as any;
+    if (!item || typeof item.url !== 'string' || !item.url.trim()) {
+      skipped++;
+      errors.push(`Endpoint #${i + 1}: url is required.`);
+      continue;
+    }
+
+    const rateLimit = parseRateLimit(item.rate_limit_count, item.rate_limit_window_sec);
+    if (!rateLimit.ok) {
+      skipped++;
+      errors.push(`Endpoint #${i + 1}: ${rateLimit.error}`);
+      continue;
+    }
+    const maxInFlight = parseMaxInFlight(item.max_in_flight);
+    if (!maxInFlight.ok) {
+      skipped++;
+      errors.push(`Endpoint #${i + 1}: ${maxInFlight.error}`);
+      continue;
+    }
+    const drainPolicy = parseDrainPolicy(item.drain_policy);
+    if (!drainPolicy.ok) {
+      skipped++;
+      errors.push(`Endpoint #${i + 1}: ${drainPolicy.error}`);
+      continue;
+    }
+    const httpMethod = parseHttpMethod(item.http_method);
+    if (!httpMethod.ok) {
+      skipped++;
+      errors.push(`Endpoint #${i + 1}: ${httpMethod.error}`);
+      continue;
+    }
+    const initialDelay = parseInitialDelayMs(item.initial_delay_ms);
+    if (!initialDelay.ok) {
+      skipped++;
+      errors.push(`Endpoint #${i + 1}: ${initialDelay.error}`);
+      continue;
+    }
+    const batch = parseBatchConfig(item.batch_size, item.batch_window_ms);
+    if (!batch.ok) {
+      skipped++;
+      errors.push(`Endpoint #${i + 1}: ${batch.error}`);
+      continue;
+    }
+    if (typeof item.transform_script === 'string' && item.transform_script.trim()) {
+      const syntaxErr = validateTransformScript(item.transform_script);
+      if (syntaxErr) {
+        skipped++;
+        errors.push(`Endpoint #${i + 1}: ${syntaxErr}`);
+        continue;
+      }
+    }
+
+    const existing = await db.query(
+      'SELECT id, locked, unlocked_until FROM endpoints WHERE workspace_id = $1 AND url = $2',
+      [workspaceId, item.url.trim()],
+    );
+
+    if (existing.rows[0] && isArtifactLocked(existing.rows[0])) {
+      skipped++;
+      errors.push(`Endpoint #${i + 1}: endpoint "${item.url.trim()}" is locked; temporarily unlock it first.`);
+      continue;
+    }
+
+    const eventFilter = item.event_filter ? JSON.stringify(item.event_filter) : null;
+    const customHeaders = item.headers ? JSON.stringify(item.headers) : null;
+    const transformScript =
+      typeof item.transform_script === 'string' && item.transform_script.trim()
+        ? item.transform_script
+        : null;
+    const activeInt = item.active === false ? 0 : 1;
+    const http = parseEndpointHttpSettings(
+      {
+        timeout_ms: item.timeout_ms,
+        connect_timeout_ms: item.connect_timeout_ms,
+        allow_insecure_tls: item.allow_insecure_tls,
+      },
+      { defaultTimeoutMs: defaults.default_timeout },
+    );
+    if (!http.ok) {
+      skipped++;
+      errors.push(`Endpoint #${i + 1}: ${http.error}`);
+      continue;
+    }
+    const allowInsecure = http.value.allowInsecureTls ? 1 : 0;
+    const endpointName = parseArtifactName(item.name);
+    if (!endpointName.ok) {
+      skipped++;
+      errors.push(`Endpoint #${i + 1}: ${endpointName.error}`);
+      continue;
+    }
+    const endpointNotes = parseArtifactNotes(item.notes);
+    if (!endpointNotes.ok) {
+      skipped++;
+      errors.push(`Endpoint #${i + 1}: ${endpointNotes.error}`);
+      continue;
+    }
+
+    if (existing.rows[0]) {
+      await db.query(
+        `UPDATE endpoints
+         SET http_method = $1, event_filter = $2, headers = $3, timeout_ms = $4, max_retries = $5,
+             rate_limit_count = $6, rate_limit_window_sec = $7, max_in_flight = $8,
+             initial_delay_ms = $9, drain_policy = $10, batch_size = $11, batch_window_ms = $12,
+             transform_script = $13, transform_failure_policy = $14, active = $15,
+             connect_timeout_ms = $16, allow_insecure_tls = $17,
+             name = $18, notes = $19
+         WHERE id = $20`,
+        [
+          httpMethod.value,
+          eventFilter,
+          customHeaders,
+          http.value.timeoutMs,
+          item.max_retries ?? defaults.default_max_retries,
+          rateLimit.count,
+          rateLimit.windowSec,
+          maxInFlight.value,
+          initialDelay.value,
+          drainPolicy.value,
+          batch.size,
+          batch.windowMs,
+          transformScript,
+          parseTransformFailurePolicy(item.transform_failure_policy),
+          activeInt,
+          http.value.connectTimeoutMs,
+          allowInsecure,
+          endpointName.value,
+          endpointNotes.value,
+          existing.rows[0].id,
+        ],
+      );
+      updated++;
+    } else {
+      const endpointId = `ep_${nanoid(12)}`;
+      await db.query(
+        `INSERT INTO endpoints (
+           id, workspace_id, url, name, notes, http_method, event_filter, headers, timeout_ms, max_retries,
+           rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy,
+           batch_size, batch_window_ms, transform_script, transform_failure_policy, active, connect_timeout_ms, allow_insecure_tls
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)`,
+        [
+          endpointId,
+          workspaceId,
+          item.url.trim(),
+          endpointName.value,
+          endpointNotes.value,
+          httpMethod.value,
+          eventFilter,
+          customHeaders,
+          http.value.timeoutMs,
+          item.max_retries ?? defaults.default_max_retries,
+          rateLimit.count,
+          rateLimit.windowSec,
+          maxInFlight.value,
+          initialDelay.value,
+          drainPolicy.value,
+          batch.size,
+          batch.windowMs,
+          transformScript,
+          parseTransformFailurePolicy(item.transform_failure_policy),
+          activeInt,
+          http.value.connectTimeoutMs,
+          allowInsecure,
+        ],
+      );
+      await attachEndpointToDefaultRouter(db, workspaceId, endpointId);
+      created++;
+    }
+  }
+
+  return { created, updated, skipped, errors };
+}
+
 function serializeEndpoint(ep: any) {
   return {
     ...ep,
@@ -167,28 +383,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
        ORDER BY e.url ASC`,
       [ws.id],
     );
-    const endpoints = res.rows.map((ep: any) => ({
-      url: ep.url,
-      name: ep.name ?? null,
-      notes: ep.notes ?? null,
-      http_method: ep.http_method === 'GET' ? 'GET' : 'POST',
-      event_filter: ep.event_filter ? JSON.parse(ep.event_filter) : null,
-      headers: ep.headers ? JSON.parse(ep.headers) : null,
-      timeout_ms: ep.timeout_ms,
-      connect_timeout_ms: Number(ep.connect_timeout_ms),
-      allow_insecure_tls: Number(ep.allow_insecure_tls) === 1,
-      max_retries: ep.max_retries,
-      rate_limit_count: ep.rate_limit_count ?? null,
-      rate_limit_window_sec: ep.rate_limit_window_sec ?? null,
-      max_in_flight: ep.max_in_flight ?? null,
-      initial_delay_ms: Number(ep.initial_delay_ms),
-      drain_policy: ep.drain_policy,
-      batch_size: ep.batch_size ?? null,
-      batch_window_ms: ep.batch_window_ms ?? null,
-      transform_script: ep.transform_script ?? null,
-      transform_failure_policy: parseTransformFailurePolicy(ep.transform_failure_policy),
-      active: Number(ep.active) === 1,
-    }));
+    const endpoints = res.rows.map((ep: any) => serializePortableEndpoint(ep));
 
     const dateTag = new Date().toISOString().slice(0, 10);
     return reply
@@ -218,187 +413,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     const defaults = await getDeliverySettings(db, fastify.hookrelayConfig?.delivery);
-
-    let created = 0;
-    let updated = 0;
-    let skipped = 0;
-    const errors: string[] = [];
-
-    for (let i = 0; i < list.length; i++) {
-      const item = list[i] as any;
-      if (!item || typeof item.url !== 'string' || !item.url.trim()) {
-        skipped++;
-        errors.push(`Item #${i + 1}: url is required.`);
-        continue;
-      }
-
-      const rateLimit = parseRateLimit(item.rate_limit_count, item.rate_limit_window_sec);
-      if (!rateLimit.ok) {
-        skipped++;
-        errors.push(`Item #${i + 1}: ${rateLimit.error}`);
-        continue;
-      }
-      const maxInFlight = parseMaxInFlight(item.max_in_flight);
-      if (!maxInFlight.ok) {
-        skipped++;
-        errors.push(`Item #${i + 1}: ${maxInFlight.error}`);
-        continue;
-      }
-      const drainPolicy = parseDrainPolicy(item.drain_policy);
-      if (!drainPolicy.ok) {
-        skipped++;
-        errors.push(`Item #${i + 1}: ${drainPolicy.error}`);
-        continue;
-      }
-      const httpMethod = parseHttpMethod(item.http_method);
-      if (!httpMethod.ok) {
-        skipped++;
-        errors.push(`Item #${i + 1}: ${httpMethod.error}`);
-        continue;
-      }
-      const initialDelay = parseInitialDelayMs(item.initial_delay_ms);
-      if (!initialDelay.ok) {
-        skipped++;
-        errors.push(`Item #${i + 1}: ${initialDelay.error}`);
-        continue;
-      }
-      const batch = parseBatchConfig(item.batch_size, item.batch_window_ms);
-      if (!batch.ok) {
-        skipped++;
-        errors.push(`Item #${i + 1}: ${batch.error}`);
-        continue;
-      }
-      if (typeof item.transform_script === 'string' && item.transform_script.trim()) {
-        const syntaxErr = validateTransformScript(item.transform_script);
-        if (syntaxErr) {
-          skipped++;
-          errors.push(`Item #${i + 1}: ${syntaxErr}`);
-          continue;
-        }
-      }
-
-      const existing = await db.query<{
-        id: string;
-        locked: number;
-        unlocked_until: Date | string | null;
-      }>(
-        'SELECT id, locked, unlocked_until FROM endpoints WHERE workspace_id = $1 AND url = $2',
-        [ws.id, item.url.trim()],
-      );
-
-      if (existing.rows[0] && isArtifactLocked(existing.rows[0])) {
-        skipped++;
-        errors.push(`Item #${i + 1}: endpoint "${item.url.trim()}" is locked; temporarily unlock it first.`);
-        continue;
-      }
-
-      const eventFilter = item.event_filter ? JSON.stringify(item.event_filter) : null;
-      const customHeaders = item.headers ? JSON.stringify(item.headers) : null;
-      const transformScript =
-        typeof item.transform_script === 'string' && item.transform_script.trim()
-          ? item.transform_script
-          : null;
-      const activeInt = item.active === false ? 0 : 1;
-      const http = parseEndpointHttpSettings(
-        {
-          timeout_ms: item.timeout_ms,
-          connect_timeout_ms: item.connect_timeout_ms,
-          allow_insecure_tls: item.allow_insecure_tls,
-        },
-        { defaultTimeoutMs: defaults.default_timeout },
-      );
-      if (!http.ok) {
-        skipped++;
-        errors.push(`Item #${i + 1}: ${http.error}`);
-        continue;
-      }
-      const allowInsecure = http.value.allowInsecureTls ? 1 : 0;
-      const endpointName = parseArtifactName(item.name);
-      if (!endpointName.ok) {
-        skipped++;
-        errors.push(`Item #${i + 1}: ${endpointName.error}`);
-        continue;
-      }
-      const endpointNotes = parseArtifactNotes(item.notes);
-      if (!endpointNotes.ok) {
-        skipped++;
-        errors.push(`Item #${i + 1}: ${endpointNotes.error}`);
-        continue;
-      }
-
-      if (existing.rows[0]) {
-        await db.query(
-          `UPDATE endpoints
-           SET http_method = $1, event_filter = $2, headers = $3, timeout_ms = $4, max_retries = $5,
-               rate_limit_count = $6, rate_limit_window_sec = $7, max_in_flight = $8,
-               initial_delay_ms = $9, drain_policy = $10, batch_size = $11, batch_window_ms = $12,
-               transform_script = $13, transform_failure_policy = $14, active = $15,
-               connect_timeout_ms = $16, allow_insecure_tls = $17,
-               name = $18, notes = $19
-           WHERE id = $20`,
-          [
-            httpMethod.value,
-            eventFilter,
-            customHeaders,
-            http.value.timeoutMs,
-            item.max_retries ?? defaults.default_max_retries,
-            rateLimit.count,
-            rateLimit.windowSec,
-            maxInFlight.value,
-            initialDelay.value,
-            drainPolicy.value,
-            batch.size,
-            batch.windowMs,
-            transformScript,
-            parseTransformFailurePolicy(item.transform_failure_policy),
-            activeInt,
-            http.value.connectTimeoutMs,
-            allowInsecure,
-            endpointName.value,
-            endpointNotes.value,
-            existing.rows[0].id,
-          ],
-        );
-        updated++;
-      } else {
-        const endpointId = `ep_${nanoid(12)}`;
-        await db.query(
-          `INSERT INTO endpoints (
-             id, workspace_id, url, name, notes, http_method, event_filter, headers, timeout_ms, max_retries,
-             rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy,
-             batch_size, batch_window_ms, transform_script, transform_failure_policy, active, connect_timeout_ms, allow_insecure_tls
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)`,
-          [
-            endpointId,
-            ws.id,
-            item.url.trim(),
-            endpointName.value,
-            endpointNotes.value,
-            httpMethod.value,
-            eventFilter,
-            customHeaders,
-            http.value.timeoutMs,
-            item.max_retries ?? defaults.default_max_retries,
-            rateLimit.count,
-            rateLimit.windowSec,
-            maxInFlight.value,
-            initialDelay.value,
-            drainPolicy.value,
-            batch.size,
-            batch.windowMs,
-            transformScript,
-            parseTransformFailurePolicy(item.transform_failure_policy),
-            activeInt,
-            http.value.connectTimeoutMs,
-            allowInsecure,
-          ],
-        );
-        await attachEndpointToDefaultRouter(db, ws.id, endpointId);
-        created++;
-      }
-    }
-
-    return { success: true, created, updated, skipped, errors };
+    const result = await importPortableEndpoints(db, ws.id, list, defaults);
+    return { success: true, ...result };
   });
 
   // POST /api/endpoints/transform/preview

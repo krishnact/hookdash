@@ -575,6 +575,7 @@ export default function App() {
           key={activeWorkspaceSlug}
           onCreate={() => navigate({ page: 'routers', subTab: 'new' })}
           onEdit={(id) => navigate({ page: 'routers', subTab: id })}
+          onImported={loadSharedData}
           isAdmin={!authEnabled || currentUser?.role === 'admin'}
         />
       )}

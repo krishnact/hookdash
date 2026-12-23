@@ -8,7 +8,7 @@ Start the local receiver first:
 node examples/receiver.mjs
 ```
 
-Then import in this order (Dashboard **Import**, or the matching `/api/*/import` routes). Routers resolve membership by source name and endpoint URL, so sources and endpoints must exist first.
+Then import in this order (Dashboard **Import**, or the matching `/api/*/import` routes). Router import also accepts a combined file that already contains `sources` and `endpoints`; in that case those artifacts are created first. Combined router import fails if any source path or endpoint destination already exists. The example sets keep the three files separate, so import them in this order:
 
 1. `{set}.sources.json`
 2. `{set}.endpoints.json`

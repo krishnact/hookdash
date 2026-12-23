@@ -4,6 +4,7 @@ import { TransformEditor } from './TransformEditor.tsx';
 import { TransformFailurePolicyFields, type TransformFailurePolicy } from './TransformFailurePolicyFields.tsx';
 import { ArrowLeftIcon, XIcon } from './Icons.tsx';
 import { endpointLabel } from '../utils/artifact-label.ts';
+import { downloadJsonFile, todayDateTag } from '../utils/download.ts';
 import type { RouterItem } from './RouterList.tsx';
 
 interface RouterFormProps {
@@ -168,10 +169,32 @@ export function RouterForm({ routerId, onBack }: RouterFormProps) {
       onSubmit={handleSubmit}
       className={`animate-fade-in artifact-form${activeTab === 'transform' ? ' artifact-form-fill' : ''}`}
     >
-      <div>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
         <button type="button" className="btn btn-ghost btn-sm" onClick={onBack}>
           <ArrowLeftIcon size={13} /> Back to Routers
         </button>
+        {isEdit && routerId && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-xs"
+            onClick={async () => {
+              try {
+                setFeedback(null);
+                const data = await api.exportRouter(routerId);
+                const filename = `hookrelay-router-${name || 'router'}-${todayDateTag()}.json`;
+                downloadJsonFile(data, filename);
+                setFeedback({
+                  type: 'success',
+                  message: `Exported this router with ${data.sources?.length ?? 0} source(s) and ${data.endpoints?.length ?? 0} endpoint(s).`,
+                });
+              } catch (err: any) {
+                setFeedback({ type: 'error', message: `Export failed: ${err.message}` });
+              }
+            }}
+          >
+            Export
+          </button>
+        )}
       </div>
 
       {locked && (

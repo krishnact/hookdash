@@ -15,6 +15,9 @@ import { invalidateRouteCache } from '../routing.js';
 import { ensureDefaultRouter } from '../default-router.js';
 import { parseTransformFailurePolicy, reprocessTransformFailed } from '../delivery/transform-failure.js';
 import { deliveryEvents } from '../delivery/worker.js';
+import { getDeliverySettings } from '../delivery/settings.js';
+import { importPortableSources, serializePortableSource } from './sources.js';
+import { importPortableEndpoints, serializePortableEndpoint } from './endpoints.js';
 
 const ROUTER_NAME_REGEX = /^[a-z0-9-]+$/;
 
@@ -65,6 +68,62 @@ async function loadMembership(db: any, routerId: string): Promise<{ sourceIds: s
     sourceIds: sources.rows.map((r: { source_id: string }) => r.source_id),
     endpointIds: endpoints.rows.map((r: { endpoint_id: string }) => r.endpoint_id),
   };
+}
+
+async function findRouterImportCollisions(
+  db: any,
+  workspaceId: string,
+  sources: unknown[],
+  endpoints: unknown[],
+): Promise<string[]> {
+  const collisions: string[] = [];
+  const sourceNames: string[] = [];
+  const seenSources = new Set<string>();
+  for (const item of sources) {
+    const name = typeof (item as any)?.name === 'string' ? (item as any).name.trim() : '';
+    if (!name) continue;
+    if (seenSources.has(name)) {
+      collisions.push(`source path "${name}" is duplicated in the import file`);
+      continue;
+    }
+    seenSources.add(name);
+    sourceNames.push(name);
+  }
+
+  const endpointUrls: string[] = [];
+  const seenEndpoints = new Set<string>();
+  for (const item of endpoints) {
+    const url = typeof (item as any)?.url === 'string' ? (item as any).url.trim() : '';
+    if (!url) continue;
+    if (seenEndpoints.has(url)) {
+      collisions.push(`endpoint destination "${url}" is duplicated in the import file`);
+      continue;
+    }
+    seenEndpoints.add(url);
+    endpointUrls.push(url);
+  }
+
+  if (sourceNames.length > 0) {
+    const existingSources = await db.query(
+      'SELECT name FROM sources WHERE workspace_id = $1 AND name = ANY($2::text[]) ORDER BY name ASC',
+      [workspaceId, sourceNames],
+    );
+    for (const row of existingSources.rows as Array<{ name: string }>) {
+      collisions.push(`source path "${row.name}" already exists`);
+    }
+  }
+
+  if (endpointUrls.length > 0) {
+    const existingEndpoints = await db.query(
+      'SELECT url FROM endpoints WHERE workspace_id = $1 AND url = ANY($2::text[]) ORDER BY url ASC',
+      [workspaceId, endpointUrls],
+    );
+    for (const row of existingEndpoints.rows as Array<{ url: string }>) {
+      collisions.push(`endpoint destination "${row.url}" already exists`);
+    }
+  }
+
+  return collisions;
 }
 
 async function replaceMembership(
@@ -129,13 +188,13 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
     );
   });
 
-  // GET /api/routers/export — download portable routers JSON
-  fastify.get('/export', async (request, reply) => {
-    const ws = await requireWorkspace(request, reply, db);
-    if (!ws) return;
-    await ensureDefaultRouter(db, ws.id);
+  async function buildRouterExport(workspaceId: string, routerId?: string) {
+    const params: unknown[] = [workspaceId];
+    const routerFilter = routerId ? ' AND r.id = $2' : '';
+    if (routerId) params.push(routerId);
+
     const res = await db.query(
-      `SELECT r.name, r.notes, r.event_filter, r.transform_script, r.transform_failure_policy, r.is_default, r.active,
+      `SELECT r.id, r.name, r.notes, r.event_filter, r.transform_script, r.transform_failure_policy, r.is_default, r.active,
               COALESCE(
                 JSON_AGG(DISTINCT s.name) FILTER (WHERE s.name IS NOT NULL),
                 '[]'::json
@@ -149,10 +208,10 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
        LEFT JOIN sources s ON s.id = rs.source_id
        LEFT JOIN router_endpoints re ON re.router_id = r.id
        LEFT JOIN endpoints e ON e.id = re.endpoint_id
-       WHERE r.workspace_id = $1
+       WHERE r.workspace_id = $1${routerFilter}
        GROUP BY r.id
        ORDER BY r.is_default DESC, r.name ASC`,
-      [ws.id],
+      params,
     );
     const routers = res.rows.map((r: any) => ({
       name: r.name,
@@ -166,6 +225,38 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
       endpoint_urls: Array.isArray(r.endpoint_urls) ? r.endpoint_urls : [],
     }));
 
+    const sourceRes = await db.query(
+      `SELECT DISTINCT s.name, s.notes, s.provider, s.signing_secret, s.rate_limit_count, s.rate_limit_window_sec, s.allow_get, s.active
+       FROM sources s
+       JOIN router_sources rs ON rs.source_id = s.id
+       JOIN routers r ON r.id = rs.router_id
+       WHERE r.workspace_id = $1${routerFilter}
+       ORDER BY s.name ASC`,
+      params,
+    );
+    const endpointRes = await db.query(
+      `SELECT DISTINCT e.*
+       FROM endpoints e
+       JOIN router_endpoints re ON re.endpoint_id = e.id
+       JOIN routers r ON r.id = re.router_id
+       WHERE r.workspace_id = $1${routerFilter}
+       ORDER BY e.url ASC`,
+      params,
+    );
+
+    return {
+      routers,
+      sources: sourceRes.rows.map((row: any) => serializePortableSource(row, false)),
+      endpoints: endpointRes.rows.map((row: any) => serializePortableEndpoint(row)),
+    };
+  }
+
+  // GET /api/routers/export — download portable routers JSON with connected sources and endpoints
+  fastify.get('/export', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
+    await ensureDefaultRouter(db, ws.id);
+    const payload = await buildRouterExport(ws.id);
     const dateTag = new Date().toISOString().slice(0, 10);
     return reply
       .header('Content-Type', 'application/json; charset=utf-8')
@@ -175,7 +266,9 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
         version: 1,
         workspace: ws.slug,
         exported_at: new Date().toISOString(),
-        routers,
+        sources: payload.sources,
+        endpoints: payload.endpoints,
+        routers: payload.routers,
       });
   });
 
@@ -194,10 +287,33 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     const defaultRouterId = await ensureDefaultRouter(db, ws.id);
+    const sourceList = Array.isArray(raw?.sources) ? raw.sources : [];
+    const endpointList = Array.isArray(raw?.endpoints) ? raw.endpoints : [];
+    const collisions = await findRouterImportCollisions(db, ws.id, sourceList, endpointList);
+    if (collisions.length > 0) {
+      return reply.status(409).send({
+        error: `Import failed because source paths or endpoint destinations collide: ${collisions.join('; ')}`,
+        collisions,
+      });
+    }
+    const sourcesImported =
+      sourceList.length > 0
+        ? await importPortableSources(db, ws.id, sourceList)
+        : { created: 0, updated: 0, skipped: 0, errors: [] as string[] };
+    const endpointsImported =
+      endpointList.length > 0
+        ? await importPortableEndpoints(
+            db,
+            ws.id,
+            endpointList,
+            await getDeliverySettings(db, fastify.hookrelayConfig?.delivery),
+          )
+        : { created: 0, updated: 0, skipped: 0, errors: [] as string[] };
+
     let created = 0;
     let updated = 0;
     let skipped = 0;
-    const errors: string[] = [];
+    const errors: string[] = [...sourcesImported.errors, ...endpointsImported.errors];
 
     for (let i = 0; i < list.length; i++) {
       const item = list[i] as any;
@@ -325,7 +441,44 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     await invalidateRouteCache(ws.id);
-    return { success: true, created, updated, skipped, errors };
+    return {
+      success: true,
+      created,
+      updated,
+      skipped,
+      errors,
+      sources: sourcesImported,
+      endpoints: endpointsImported,
+    };
+  });
+
+  // GET /api/routers/:id/export — download one router with its connected sources and endpoints
+  fastify.get('/:id/export', async (request, reply) => {
+    const ws = await requireWorkspace(request, reply, db);
+    if (!ws) return;
+    const { id } = request.params as { id: string };
+    const existing = await db.query<{ id: string; name: string }>(
+      'SELECT id, name FROM routers WHERE id = $1 AND workspace_id = $2',
+      [id, ws.id],
+    );
+    if (!existing.rows[0]) return reply.status(404).send({ error: 'Router not found' });
+    const payload = await buildRouterExport(ws.id, id);
+    const dateTag = new Date().toISOString().slice(0, 10);
+    return reply
+      .header('Content-Type', 'application/json; charset=utf-8')
+      .header(
+        'Content-Disposition',
+        `attachment; filename="hookrelay-router-${existing.rows[0].name}-${dateTag}.json"`,
+      )
+      .send({
+        format: 'hookrelay-routers',
+        version: 1,
+        workspace: ws.slug,
+        exported_at: new Date().toISOString(),
+        sources: payload.sources,
+        endpoints: payload.endpoints,
+        routers: payload.routers,
+      });
   });
 
   fastify.get('/:id', async (request, reply) => {
