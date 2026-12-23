@@ -142,6 +142,7 @@ node dist/index.js start               # add --no-worker to run `node dist/worke
 | [Adding Workers on Remote Machines](./docs/remote-workers.md) | `SKIP LOCKED` coordination, firewall/Tailscale setup, Docker Compose / CLI / `systemd` workers, connection budgeting |
 | [Kafka, RabbitMQ & Other Event Brokers](./docs/event-brokers.md) | Optional Compose overrides that bridge Kafka and RabbitMQ into hookrelay HTTP sources and endpoints |
 | [API Reference](./docs/api-reference.md) | Ingestion, health/drain, events + JSONB payload filters + bulk actions, sources, routers, auth tokens, endpoints, transforms, metrics |
+| [SQL Cron Job Examples](./docs/cron-sql-examples.md) | Enable/disable an endpoint at 17:00 UTC, delete yesterday’s queue events, delete failed events, abort yesterday’s deliveries, and the `events`-only delete guard |
 | [Cron Jobs, Retries & Troubleshooting](./docs/cron-and-troubleshooting.md) | Example SQL cleanup cron jobs (yesterday / >90m), retry backoff, circuit breaker, common fixes |
 
 ---

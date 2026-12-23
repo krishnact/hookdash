@@ -122,12 +122,10 @@ export function EventTransformationDetails({
               <EventCodeCard title="Transformed Headers" value={transformedHeaders} maxHeight="220px" />
             </div>
 
-            {(originalQuery || transformedQuery) ? (
-              <div className="split-layout-even">
-                <EventCodeCard title="Original Query" value={originalQuery} maxHeight="140px" />
-                <EventCodeCard title="Transformed Query" value={transformedQuery} maxHeight="140px" />
-              </div>
-            ) : null}
+            <div className="split-layout-even">
+              <EventCodeCard title="Original Query" value={originalQuery} maxHeight="140px" emptyLabel="(none)" />
+              <EventCodeCard title="Transformed Query" value={transformedQuery} maxHeight="140px" emptyLabel="(none)" />
+            </div>
           </div>
         );
       })}

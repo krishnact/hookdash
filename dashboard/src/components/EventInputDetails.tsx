@@ -65,11 +65,21 @@ export function EventInputDetails({ event }: EventInputDetailsProps) {
         </div>
       </div>
 
+      <div className="split-layout-even">
+        <EventCodeCard
+          title="Query Parameters"
+          value={event.query}
+          maxHeight="220px"
+          emptyLabel="(none)"
+        />
+        <EventCodeCard
+          title="Request Headers"
+          value={prettyJson(event.headers) || event.headers}
+          maxHeight="220px"
+        />
+      </div>
+
       <EventCodeCard title="Payload Body" value={event.body} maxHeight="420px" />
-
-      {event.query ? <EventCodeCard title="Query Parameters" value={event.query} maxHeight="160px" /> : null}
-
-      <EventCodeCard title="Request Headers" value={prettyJson(event.headers) || event.headers} maxHeight="220px" />
     </div>
   );
 }

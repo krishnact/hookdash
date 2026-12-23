@@ -3,8 +3,10 @@ import { nanoid } from 'nanoid';
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { withTransaction } from '../db/connection.js';
+import { getCronPool } from '../db/cron-role.js';
 import { buildProviderSignatureHeader } from '../api/playground.js';
 import type { Source } from '../types/index.js';
+import { validateCronSql } from './sql-guard.js';
 
 export type CronTargetType = 'http' | 'webhook' | 'sql';
 
@@ -165,7 +167,11 @@ export class CronScheduler {
         if (!job.sql_query || !job.sql_query.trim()) {
           throw new Error('sql_query is empty');
         }
-        const result = await this.db.query(job.sql_query);
+        const sqlCheck = validateCronSql(job.sql_query);
+        if (!sqlCheck.ok) {
+          throw new Error(sqlCheck.error);
+        }
+        const result = await getCronPool().query(job.sql_query);
         const summary = Array.isArray(result)
           ? result.map((r) => `${r.command} (${r.rowCount ?? 0} rows)`).join('; ')
           : `${result.command ?? 'QUERY'} (${result.rowCount ?? 0} rows)`;

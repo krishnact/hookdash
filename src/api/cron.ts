@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { computeNextRun, validateCronExpression, type CronJobRow } from '../cron/scheduler.js';
+import { validateCronSql } from '../cron/sql-guard.js';
 import { requireWorkspace } from '../workspaces.js';
 
 const targetTypeSchema = z.enum(['http', 'webhook', 'sql']);
@@ -79,6 +80,12 @@ export const cronRoutes: FastifyPluginAsync = async (fastify) => {
     if (data.target_type === 'sql' && !data.sql_query?.trim()) {
       return reply.status(400).send({ error: 'sql_query is required for SQL cron jobs' });
     }
+    if (data.target_type === 'sql') {
+      const sqlCheck = validateCronSql(data.sql_query ?? '');
+      if (!sqlCheck.ok) {
+        return reply.status(400).send({ error: sqlCheck.error });
+      }
+    }
 
     const id = `cron_${nanoid(12)}`;
     const nextRun = computeNextRun(data.schedule).toISOString();
@@ -152,6 +159,13 @@ export const cronRoutes: FastifyPluginAsync = async (fastify) => {
     const nextSqlQuery = 'sql_query' in data ? data.sql_query ?? null : existing.sql_query;
     const nextEnabled = data.enabled !== undefined ? (data.enabled ? 1 : 0) : existing.enabled;
     const nextRun = computeNextRun(nextSchedule).toISOString();
+
+    if (nextTargetType === 'sql') {
+      const sqlCheck = validateCronSql(nextSqlQuery ?? '');
+      if (!sqlCheck.ok) {
+        return reply.status(400).send({ error: sqlCheck.error });
+      }
+    }
 
     try {
       await db.query(

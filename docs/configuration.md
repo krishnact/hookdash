@@ -191,6 +191,7 @@ With `format: pretty`, stdout is the one-line form above. The rotating file is s
 | `HOOKRELAY_METRICS_PUBLIC` | `false` | **Starting default** (live-editable in **Settings → Limits**). Set `true` to allow unauthenticated scraping of `GET /metrics`. |
 | `HOOKRELAY_EMBED_WORKER` | `true` (`false` in Compose) | Set to `false` on API nodes when running separate `hookrelay worker` pods. |
 | `DATABASE_URL` | `postgres://hookrelay:hookrelay@localhost:5432/hookrelay` | PostgreSQL 19 connection string. |
+| `HOOKRELAY_CRON_PASSWORD` | *(DATABASE_URL password)* | Password for the restricted `hookrelay_cron` role used by SQL cron jobs. The role can `DELETE` only from `events`. |
 | `POSTGRES_USER` | `hookrelay` | PostgreSQL container user (`docker-compose.yml`). |
 | `POSTGRES_PASSWORD` | `hookrelay` | PostgreSQL container password (`docker-compose.yml`). |
 | `POSTGRES_DB` | `hookrelay` | PostgreSQL container database name (`docker-compose.yml`). |

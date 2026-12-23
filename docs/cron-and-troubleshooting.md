@@ -1,12 +1,14 @@
 # Cron Jobs, Retry Strategy & Troubleshooting
 
-[← Back to README](../README.md) · [API Reference](./api-reference.md)
+[← Back to README](../README.md) · [SQL Cron Job Examples](./cron-sql-examples.md) · [API Reference](./api-reference.md)
 
 ---
 
 ## Example SQL Cron Jobs
 
 All cron schedules run in **UTC** (15s scheduler tick on API nodes, coordinated across replicas via `FOR UPDATE SKIP LOCKED`). Always keep `d.locked_at IS NULL` so actively in-flight worker deliveries are never disturbed.
+
+SQL cron jobs run as the restricted PostgreSQL role `hookrelay_cron` and may `DELETE` only from `events`. Copy-paste jobs for endpoint hours, queue cleanup, failed-event deletion, and aborting yesterday’s deliveries are in [SQL Cron Job Examples](./cron-sql-examples.md).
 
 ### 1. Clear all pending events that arrived yesterday (UTC)
 
@@ -55,10 +57,14 @@ WHERE e.received_at < NOW() - INTERVAL '90 minutes'
 
 ### Useful Variations
 
-- **Keep event payloads (cancel deliveries only):**
+- **Keep event payloads (abort deliveries only):**
   ```sql
-  DELETE FROM deliveries d
-  USING events e
+  UPDATE deliveries d
+  SET status = 'dead',
+      next_retry_at = NULL,
+      last_error = 'Aborted by cron',
+      completed_at = NOW()
+  FROM events e
   WHERE d.event_id = e.id
     AND d.status = 'pending'
     AND d.locked_at IS NULL

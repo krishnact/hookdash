@@ -7,6 +7,7 @@ import { parseEndpointHttpSettings } from '../delivery/http-client.js';
 import { parseArtifactName, parseArtifactNotes } from '../artifact-meta.js';
 import { attachEndpointToDefaultRouter, attachSourceToDefaultRouter, ensureDefaultRouter } from '../default-router.js';
 import { parseTransformFailurePolicy } from '../delivery/transform-failure.js';
+import { closeCronPool, initCronRole } from './cron-role.js';
 
 let pool: Pool | null = null;
 let lastConnectionUrl: string | null = null;
@@ -91,6 +92,7 @@ export async function initDatabase(config?: HookRelayConfig): Promise<Pool> {
   });
 
   await applySchema(pool);
+  await initCronRole(pool, url);
 
   const safeDisplay = url.replace(/:\/\/([^:]+):[^@]+@/, '://$1:***@');
   console.log(`[hookrelay] PostgreSQL ready (${safeDisplay}, pool max: ${maxPool})`);
@@ -116,6 +118,7 @@ async function applySchema(pgPool: Pool): Promise<void> {
  * Close the PostgreSQL connection pool gracefully.
  */
 export async function closeDatabase(): Promise<void> {
+  await closeCronPool();
   if (pool) {
     const active = pool;
     pool = null;

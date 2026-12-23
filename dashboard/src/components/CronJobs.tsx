@@ -413,7 +413,7 @@ export function CronJobs({ sources }: CronJobsProps) {
               <div className="setting-row-head">
                 <span className="setting-label-group">
                   <label htmlFor="cron-type" className="field-label">Action Type</label>
-                  <HelpTooltip label="Action Type" text="HTTP sends an outbound request; Webhook triggers a local source; SQL runs a PostgreSQL script directly." />
+                  <HelpTooltip label="Action Type" text="HTTP sends an outbound request; Webhook triggers a local source; SQL runs as a restricted role that can DELETE only from events." />
                 </span>
               </div>
               <select id="cron-type" className="input" value={targetType} onChange={(e) => setTargetType(e.target.value as any)}>
@@ -507,7 +507,7 @@ export function CronJobs({ sources }: CronJobsProps) {
                   style={{ fontSize: '11.5px' }}
                   required
                 />
-                <span className="field-hint">Runs directly against your PostgreSQL 19 database.</span>
+                <span className="field-hint">Runs as a restricted database role. DELETE is allowed only on the events table.</span>
               </div>
             )}
 

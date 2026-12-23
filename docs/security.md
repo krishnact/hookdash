@@ -80,11 +80,13 @@ When connecting remote workers (see [Remote Workers](./remote-workers.md)):
 
 ## 7. Treat Cron Jobs (`sql` type) as Privileged Access
 
-Cron jobs of type `sql` execute SQL statements directly against PostgreSQL. Because of this:
+Cron jobs of type `sql` execute as the restricted PostgreSQL role `hookrelay_cron`. That role can delete rows only from `events`. It cannot drop tables or delete from sources, endpoints, deliveries, users, or other tables. Because SQL jobs can still delete events and abort deliveries:
 
 - Keep Basic Auth enabled with a strong password.
 - Restrict dashboard access to trusted operators on a private network/VPN.
 - Do not expose `/api/cron-jobs` publicly.
+- Optionally set `HOOKRELAY_CRON_PASSWORD` to a dedicated password for `hookrelay_cron`. When unset, the role reuses the `DATABASE_URL` password.
+- Copy-paste SQL jobs are in [SQL Cron Job Examples](./cron-sql-examples.md).
 
 ---
 

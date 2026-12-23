@@ -1,6 +1,6 @@
 # API Reference
 
-[← Back to README](../README.md) · [Security Guide](./security.md) · [Cron & Troubleshooting](./cron-and-troubleshooting.md)
+[← Back to README](../README.md) · [Security Guide](./security.md) · [SQL Cron Examples](./cron-sql-examples.md) · [Cron & Troubleshooting](./cron-and-troubleshooting.md)
 
 All `/api/*` routes require HTTP Basic Auth when `HOOKRELAY_USERNAME` & `HOOKRELAY_PASSWORD` are set (except `GET /api/health`).
 
@@ -222,7 +222,7 @@ Available inside `transform_script`: `payload`, `headers`, `event_type`, `source
 | `GET` | `/api/cron-jobs/:id/runs` | View last 30 runs |
 | `POST` | `/api/cron-jobs/validate` | Validate 5-field UTC cron expression & preview next runs |
 
-See [Cron Jobs & Troubleshooting](./cron-and-troubleshooting.md) for copy-paste SQL cleanup examples.
+See [SQL Cron Job Examples](./cron-sql-examples.md) for copy-paste scripts, and [Cron Jobs & Troubleshooting](./cron-and-troubleshooting.md) for retry and cleanup notes. SQL jobs run as `hookrelay_cron` and may `DELETE` only from `events`.
 
 ---
 
