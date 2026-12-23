@@ -628,9 +628,10 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     const delRes = await db.query(
-      `SELECT d.*, e.url AS endpoint_url, e.name AS endpoint_name
+      `SELECT d.*, e.url AS endpoint_url, e.name AS endpoint_name, r.name AS router_name
        FROM deliveries d
        JOIN endpoints e ON d.endpoint_id = e.id
+       LEFT JOIN routers r ON r.id = d.router_id
        WHERE d.event_id = $1
        ORDER BY d.created_at ASC`,
       [id],

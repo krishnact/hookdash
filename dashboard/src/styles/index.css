@@ -635,6 +635,77 @@ body {
   max-width: 100%;
 }
 
+.event-timeline {
+  display: flex;
+  flex-direction: column;
+}
+
+.event-timeline-item {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.event-timeline-item:hover .event-timeline-title {
+  color: #93c5fd;
+}
+
+.event-timeline-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: 52px;
+}
+
+.event-timeline-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-top: 5px;
+  flex-shrink: 0;
+}
+
+.event-timeline-line {
+  width: 2px;
+  flex: 1;
+  margin-top: 4px;
+  background: var(--border-color);
+}
+
+.event-timeline-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 16px;
+  min-width: 0;
+}
+
+.event-timeline-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.event-timeline-subtitle {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.event-timeline-time {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  padding-top: 2px;
+}
+
 .attempt-time[data-tooltip]:hover::after {
   content: attr(data-tooltip);
   position: absolute;

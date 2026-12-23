@@ -46,7 +46,7 @@ const PAGE_META: Record<string, { title: string; subtitle: string }> = {
   },
   'event-detail': {
     title: 'Event Detail',
-    subtitle: 'Inspect payload, headers, signature verification, and delivery timeline',
+    subtitle: 'Inspect the timeline, input, transformation, and delivery attempts',
   },
   sources: {
     title: 'Sources',
