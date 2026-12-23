@@ -564,6 +564,94 @@ body {
   border-radius: 5px;
 }
 
+.sig-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.sig-dot-valid {
+  background: var(--success-color);
+  box-shadow: 0 0 0 3px var(--success-soft);
+}
+
+.sig-dot-invalid {
+  background: var(--error-color);
+  box-shadow: 0 0 0 3px var(--error-soft);
+}
+
+.sig-dot-unchecked {
+  background: #52525b;
+}
+
+.route-cell {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.route-arrow {
+  color: var(--text-muted);
+  flex-shrink: 0;
+  font-size: 12px;
+}
+
+.route-endpoint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.attempt-time {
+  position: relative;
+  display: inline-flex;
+  cursor: default;
+}
+
+.event-log-table {
+  table-layout: fixed;
+  width: 100%;
+}
+
+.event-log-table thead th,
+.event-log-table tbody td {
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
+.event-log-table .route-cell {
+  max-width: 100%;
+}
+
+.attempt-time[data-tooltip]:hover::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: #181a22;
+  border: 1px solid var(--border-hover);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 400;
+  white-space: nowrap;
+  z-index: 20;
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
 .code-block {
   font-family: var(--font-mono);
   font-size: 12px;

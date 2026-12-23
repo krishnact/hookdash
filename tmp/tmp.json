@@ -1,0 +1,24 @@
+{
+    "agent-apply": {
+        "manager":{
+            "name": "Zach",
+            "email": "kc@axadcapital.com",
+            "phone": "6783579855",
+            "email_subject_template": "New Agent Application",
+            "email_body_template": null,
+            "email_attachments": null,
+            "sms_template": "Thanks. ${handling_context.handler_name} will reach out to you from ${handling_context.handeler_phone} soon."
+        },
+        "prospect":{
+            "email_subject_template": "Welcome to Axad Realty",
+            "email_body_template": "https://www.dropbox.com/scl/fi/l90hgc4zt5dslonnvo1rn/prosp.email.template.html?rlkey=xf97t7a6jjrt836c9xk2btpcp&st=08wzxj7t&dl=0",
+            "email_attachments": [
+                {
+                    "url": "https://www.dropbox.com/scl/fi/jm9s8cf39xyym719w3nk0/S97f6373215864946844948c70f6ec8ebF.pdf?rlkey=tvicxn75t4wfefjotg74lxzep&st=qw240xca&dl=0",
+                    "name": "Welcome.pdf"
+                }
+            ],
+            "sms_template": "Thanks. ${handling_context.handler_name} will reach out to you from ${handling_context.handeler_phone} soon."
+        } 
+    }
+  }

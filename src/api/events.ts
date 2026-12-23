@@ -257,11 +257,38 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
               COUNT(CASE WHEN d.status = 'success' THEN 1 END)::int AS success_count,
               COUNT(CASE WHEN d.status IN ('failed', 'retrying', 'dead') THEN 1 END)::int AS failed_count,
               COUNT(CASE WHEN d.status = 'pending' THEN 1 END)::int AS pending_count,
+              COUNT(CASE WHEN d.status = 'retrying' THEN 1 END)::int AS retrying_count,
               COUNT(CASE WHEN d.status = 'dead' THEN 1 END)::int AS dead_count,
-              COUNT(CASE WHEN d.status = 'transform_failed' THEN 1 END)::int AS transform_failed_count
+              COUNT(CASE WHEN d.status = 'transform_failed' THEN 1 END)::int AS transform_failed_count,
+              COALESCE(
+                json_agg(
+                  DISTINCT jsonb_build_object(
+                    'id', ep.id,
+                    'name', NULLIF(BTRIM(ep.name), ''),
+                    'url', ep.url
+                  )
+                ) FILTER (WHERE ep.id IS NOT NULL),
+                '[]'::json
+              ) AS endpoints,
+              MAX(d.completed_at) AS last_completed_at,
+              MIN(
+                CASE WHEN d.status IN ('pending', 'retrying') THEN
+                  COALESCE(GREATEST(d.first_eligible_at, d.next_retry_at), NOW())
+                END
+              ) AS next_attempt_at,
+              COALESCE(
+                (
+                  SELECT MAX(a.attempted_at)
+                  FROM delivery_attempts a
+                  INNER JOIN deliveries d_att ON d_att.id = a.delivery_id
+                  WHERE d_att.event_id = e.id
+                ),
+                MAX(CASE WHEN COALESCE(d.attempts, 0) > 0 THEN d.completed_at END)
+              ) AS last_attempt_at
        FROM events e
        JOIN sources s ON e.source_id = s.id
        LEFT JOIN deliveries d ON d.event_id = e.id
+       LEFT JOIN endpoints ep ON ep.id = d.endpoint_id
        ${whereClause}
        GROUP BY e.id, s.name, s.provider
        ORDER BY e.received_at DESC
@@ -269,10 +296,45 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
       [...params, perPage, offset],
     );
 
-    const events = eventsRes.rows.map((ev: any) => ({
-      ...ev,
-      received_at: ev.received_at instanceof Date ? ev.received_at.toISOString() : ev.received_at,
-    })) as EventWithSource[];
+    const toIso = (value: unknown): string | null => {
+      if (value == null) return null;
+      if (value instanceof Date) return value.toISOString();
+      return String(value);
+    };
+
+    const events = eventsRes.rows.map((ev: any) => {
+      const receivedAt = toIso(ev.received_at) ?? ev.received_at;
+      const lastAttemptAt = toIso(ev.last_attempt_at);
+      const nextAttemptAt = toIso(ev.next_attempt_at);
+      const lastCompletedAt = toIso(ev.last_completed_at);
+      const receivedMs = Date.parse(receivedAt);
+      const inProgress = Number(ev.pending_count ?? 0) > 0 || Number(ev.retrying_count ?? 0) > 0;
+      let durationMs: number | null = null;
+      if (Number(ev.delivery_count ?? 0) > 0 && Number.isFinite(receivedMs)) {
+        const endMs = inProgress
+          ? Date.now()
+          : Date.parse(lastCompletedAt || lastAttemptAt || receivedAt);
+        if (Number.isFinite(endMs)) {
+          durationMs = Math.max(0, endMs - receivedMs);
+        }
+      }
+
+      const endpoints = Array.isArray(ev.endpoints)
+        ? ev.endpoints
+        : typeof ev.endpoints === 'string'
+          ? JSON.parse(ev.endpoints)
+          : [];
+
+      return {
+        ...ev,
+        received_at: receivedAt,
+        last_attempt_at: lastAttemptAt,
+        next_attempt_at: nextAttemptAt,
+        last_completed_at: lastCompletedAt,
+        duration_ms: durationMs,
+        endpoints,
+      };
+    }) as EventWithSource[];
 
     const response: PaginatedResponse<EventWithSource> = {
       data: events,

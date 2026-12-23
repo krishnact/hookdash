@@ -104,12 +104,27 @@ export interface DeliveryAttempt {
 }
 
 // ─── API Response Types ─────────────────────────────────────────
+export interface EventEndpointSummary {
+  id: string;
+  name: string | null;
+  url: string;
+}
+
 export interface EventWithSource extends WebhookEvent {
   source_name: string;
   source_provider: string;
   delivery_count: number;
   success_count: number;
   failed_count: number;
+  pending_count?: number;
+  retrying_count?: number;
+  dead_count?: number;
+  transform_failed_count?: number;
+  endpoints?: EventEndpointSummary[];
+  last_attempt_at?: string | null;
+  next_attempt_at?: string | null;
+  last_completed_at?: string | null;
+  duration_ms?: number | null;
 }
 
 export interface DeliveryWithDetails extends Delivery {

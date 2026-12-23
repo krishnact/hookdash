@@ -1,15 +1,16 @@
 import { useState, useEffect, useRef } from 'react';
 import { api } from '../api/client.ts';
+import { copyToClipboard } from '../utils/clipboard.ts';
 import { StatusBadge } from './StatusBadge.tsx';
 import { MultiSelectDropdown } from './MultiSelectDropdown.tsx';
 import { SavedFiltersMenu, type SavedEventFilter } from './SavedFiltersMenu.tsx';
 import {
+  CheckIcon,
   ClockIcon,
+  CopyIcon,
   PauseIcon,
   RefreshIcon,
   SearchIcon,
-  ShieldAlertIcon,
-  ShieldCheckIcon,
   TrashIcon,
   XIcon,
 } from './Icons.tsx';
@@ -126,6 +127,57 @@ function localInputToIso(value: string, endOfMinute = false): string {
   return parsed.toISOString();
 }
 
+function parseEventDate(value: unknown): Date | null {
+  if (value == null || value === '') return null;
+  const raw =
+    typeof value === 'string' && !value.includes('T')
+      ? `${value.replace(' ', 'T')}Z`
+      : value;
+  const parsed = new Date(raw as string | number | Date);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function formatClock(date: Date): { timeStr: string; dateStr: string } {
+  return {
+    timeStr: date.toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    }),
+    dateStr: date.toLocaleDateString([], {
+      month: 'short',
+      day: 'numeric',
+    }),
+  };
+}
+
+function formatElapsed(ms: number | null | undefined): string {
+  if (ms == null || !Number.isFinite(ms) || ms < 0) return '—';
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const totalSec = Math.round(ms / 1000);
+  const hours = Math.floor(totalSec / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = totalSec % 60;
+  const parts: string[] = [];
+  if (hours > 0) parts.push(`${hours}h`);
+  if (minutes > 0) parts.push(`${minutes}m`);
+  if (seconds > 0 || parts.length === 0) parts.push(`${seconds}s`);
+  return parts.join(' ');
+}
+
+function endpointLabel(endpoint: { name?: string | null; url?: string | null }): string {
+  const name = endpoint.name?.trim();
+  if (name) return name;
+  const url = endpoint.url?.trim();
+  if (!url) return 'Endpoint';
+  try {
+    const parsed = new URL(url);
+    return `${parsed.host}${parsed.pathname === '/' ? '' : parsed.pathname}`;
+  } catch {
+    return url;
+  }
+}
+
 export interface EventFilterState {
   search: string;
   selectedSources: string[];
@@ -216,6 +268,7 @@ export function EventList({
   const [selectAllMatching, setSelectAllMatching] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const headerCheckboxRef = useRef<HTMLInputElement | null>(null);
   const filterEffectMountedRef = useRef(false);
@@ -555,6 +608,16 @@ export function EventList({
     toIso,
     payloadRules,
     filtersExpanded,
+  };
+
+  const handleCopyEventId = async (id: string) => {
+    const ok = await copyToClipboard(id);
+    if (ok) {
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
+    } else {
+      setFeedback({ type: 'error', message: 'Could not copy event ID. Please copy it manually.' });
+    }
   };
 
   const loadSavedFilter = (flt: SavedEventFilter) => {
@@ -1124,7 +1187,18 @@ export function EventList({
       )}
 
       <div className="table-wrap">
-        <table className="data-table" style={{ minWidth: '760px' }}>
+        <table className="data-table event-log-table">
+          <colgroup>
+            <col style={{ width: '36px' }} />
+            <col style={{ width: '40px' }} />
+            <col />
+            <col style={{ width: '108px' }} />
+            <col style={{ width: '40px' }} />
+            <col style={{ width: '128px' }} />
+            <col style={{ width: '96px' }} />
+            <col style={{ width: '76px' }} />
+            <col style={{ width: '142px' }} />
+          </colgroup>
           <thead>
             <tr>
               <th style={{ width: '36px', paddingRight: '4px' }}>
@@ -1138,18 +1212,20 @@ export function EventList({
                   style={{ cursor: 'pointer', accentColor: 'var(--accent-color)' }}
                 />
               </th>
-              <th>Event ID</th>
-              <th>Source</th>
+              <th style={{ width: '44px' }} aria-label="Copy event ID" />
+              <th>Source → Endpoint</th>
               <th>Event Type</th>
-              <th>Signature</th>
+              <th title="Signature" aria-label="Signature" style={{ width: '36px', textAlign: 'center' }}>Sig</th>
               <th>Delivery</th>
+              <th>Attempt</th>
+              <th>Duration</th>
               <th style={{ textAlign: 'right' }}>Received</th>
             </tr>
           </thead>
           <tbody>
             {events.length === 0 ? (
               <tr>
-                <td colSpan={7}>
+                <td colSpan={9}>
                   <div className="empty-state">
                     <span style={{ color: 'var(--text-secondary)', fontWeight: 500 }}>
                       {hasFilters ? 'No events match your current filters' : 'No webhook events received yet'}
@@ -1186,20 +1262,38 @@ export function EventList({
                   overallStatus = 'failed';
                 }
 
-                const receivedDate = new Date(
-                  typeof ev.received_at === 'string' && !ev.received_at.includes('T')
-                    ? `${ev.received_at.replace(' ', 'T')}Z`
-                    : ev.received_at,
-                );
-                const timeStr = receivedDate.toLocaleTimeString([], {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                  second: '2-digit',
-                });
-                const dateStr = receivedDate.toLocaleDateString([], {
-                  month: 'short',
-                  day: 'numeric',
-                });
+                const receivedDate = parseEventDate(ev.received_at);
+                const receivedClock = receivedDate ? formatClock(receivedDate) : null;
+                const lastAttemptDate = parseEventDate(ev.last_attempt_at);
+                const nextAttemptDate = parseEventDate(ev.next_attempt_at);
+                const lastAttemptClock = lastAttemptDate ? formatClock(lastAttemptDate) : null;
+                const lastAttemptLabel = lastAttemptClock
+                  ? `${lastAttemptClock.timeStr} ${lastAttemptClock.dateStr}`
+                  : 'No attempt yet';
+                const failedAttempt =
+                  overallStatus === 'dead' ||
+                  overallStatus === 'transform_failed' ||
+                  (overallStatus === 'failed' && (ev.retrying_count ?? 0) === 0);
+                const attemptDate = failedAttempt
+                  ? lastAttemptDate
+                  : nextAttemptDate ?? lastAttemptDate;
+                const attemptClock = attemptDate ? formatClock(attemptDate) : null;
+                const endpoints = Array.isArray(ev.endpoints) ? ev.endpoints : [];
+                const endpointText =
+                  endpoints.length === 0
+                    ? '—'
+                    : endpoints.length === 1
+                      ? endpointLabel(endpoints[0])
+                      : `${endpointLabel(endpoints[0])} +${endpoints.length - 1}`;
+                const endpointTitle = endpoints.map(endpointLabel).join(', ');
+                const signatureTitle =
+                  ev.signature_valid === 1 ? 'Valid' : ev.signature_valid === 0 ? 'Invalid' : 'Unchecked';
+                const signatureClass =
+                  ev.signature_valid === 1
+                    ? 'sig-dot sig-dot-valid'
+                    : ev.signature_valid === 0
+                      ? 'sig-dot sig-dot-invalid'
+                      : 'sig-dot sig-dot-unchecked';
 
                 return (
                   <tr
@@ -1221,11 +1315,28 @@ export function EventList({
                         style={{ cursor: 'pointer', accentColor: 'var(--accent-color)' }}
                       />
                     </td>
-                    <td>
-                      <span className="code-chip">{ev.id}</span>
+                    <td
+                      style={{ width: '44px', paddingRight: '4px' }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xs"
+                        title={`Copy event ID ${ev.id}`}
+                        aria-label={`Copy event ID ${ev.id}`}
+                        onClick={() => void handleCopyEventId(ev.id)}
+                      >
+                        {copiedId === ev.id ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+                      </button>
                     </td>
                     <td>
-                      <span className="badge badge-neutral">{ev.source_name}</span>
+                      <span className="route-cell" title={`${ev.source_name} → ${endpointTitle || '—'}`}>
+                        <span className="badge badge-neutral">{ev.source_name}</span>
+                        <span className="route-endpoint">
+                          <span className="route-arrow">→</span>
+                          {endpointText}
+                        </span>
+                      </span>
                     </td>
                     <td>
                       {ev.event_type ? (
@@ -1236,18 +1347,8 @@ export function EventList({
                         <span style={{ color: 'var(--text-muted)' }}>—</span>
                       )}
                     </td>
-                    <td>
-                      {ev.signature_valid === 1 ? (
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#34d399', fontSize: '12px' }}>
-                          <ShieldCheckIcon size={13} /> Valid
-                        </span>
-                      ) : ev.signature_valid === 0 ? (
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#f87171', fontSize: '12px' }}>
-                          <ShieldAlertIcon size={13} /> Invalid
-                        </span>
-                      ) : (
-                        <span style={{ color: 'var(--text-muted)', fontSize: '12px' }}>Unchecked</span>
-                      )}
+                    <td style={{ textAlign: 'center' }}>
+                      <span className={signatureClass} title={signatureTitle} aria-label={signatureTitle} />
                     </td>
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -1257,13 +1358,52 @@ export function EventList({
                         </span>
                       </div>
                     </td>
-                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      {attemptClock ? (
+                        <span
+                          className="attempt-time"
+                          data-tooltip={`Last attempt: ${lastAttemptLabel}`}
+                          title={`Last attempt: ${lastAttemptLabel}`}
+                        >
+                          <span
+                            className="mono"
+                            style={{
+                              fontSize: '12px',
+                              color: failedAttempt ? '#f87171' : 'var(--text-secondary)',
+                            }}
+                          >
+                            {attemptClock.timeStr}
+                          </span>
+                        </span>
+                      ) : (
+                        <span
+                          className="attempt-time"
+                          data-tooltip={`Last attempt: ${lastAttemptLabel}`}
+                          title={`Last attempt: ${lastAttemptLabel}`}
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          —
+                        </span>
+                      )}
+                    </td>
+                    <td>
                       <span className="mono" style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
-                        {timeStr}
+                        {formatElapsed(ev.duration_ms)}
                       </span>
-                      <span style={{ fontSize: '11px', color: 'var(--text-muted)', marginLeft: '6px' }}>
-                        {dateStr}
-                      </span>
+                    </td>
+                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      {receivedClock ? (
+                        <>
+                          <span className="mono" style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                            {receivedClock.timeStr}
+                          </span>
+                          <span style={{ fontSize: '11px', color: 'var(--text-muted)', marginLeft: '6px' }}>
+                            {receivedClock.dateStr}
+                          </span>
+                        </>
+                      ) : (
+                        <span style={{ color: 'var(--text-muted)' }}>—</span>
+                      )}
                     </td>
                   </tr>
                 );
