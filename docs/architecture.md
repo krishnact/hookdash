@@ -98,7 +98,7 @@ Webhook intake on this process uses the disk spool. Dashboard and `/api` traffic
 | Health, drain, diagnostics | `src/api/system.ts`, `src/api/diagnostics.ts`, `src/system-state.ts` |
 | Cron jobs | `src/cron/scheduler.ts`, `src/api/cron.ts`, `src/cron/sql-guard.ts`, `src/db/cron-role.ts` |
 | Retention | `src/db/retention.ts` |
-| Metrics | `src/metrics.ts` |
+| Metrics | `src/metrics.ts`, `src/metrics-auth.ts` |
 | Runtime limits | `src/runtime-limits.ts` |
 | Logging | `src/logging.ts` |
 
@@ -358,6 +358,7 @@ Useful probes:
 - `/healthz` — process is alive
 - `/readyz` — ready to accept traffic
 - `/api/health` — PostgreSQL, Redis, and spool checks
+- `/metrics` — Prometheus scrape on the API process, authenticated with `HOOKRELAY_METRICS_API_KEY`
 
 Drain mode makes ingest and readiness return `503` so a load balancer can stop sending traffic while in-flight work finishes.
 
@@ -408,3 +409,4 @@ See [Security](./security.md) and [Users, roles & SSO](./auth-and-sso.md).
 - [Caddy](./deployment-caddy.md) and [Dokploy](./deployment-dokploy.md) for HTTPS deployment
 - [Event brokers](./event-brokers.md) for non-HTTP sources and destinations
 - [SQL cron examples](./cron-sql-examples.md) for scheduled maintenance
+- [Prometheus metrics](./metrics.md) for scrape setup and the metric catalog

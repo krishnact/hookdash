@@ -113,6 +113,7 @@ node dist/index.js start
 | [API reference](./docs/api-reference.md) | Ingestion, events, routing, auth, and metrics |
 | [SQL cron examples](./docs/cron-sql-examples.md) | Scheduled endpoint, cleanup, and abort jobs |
 | [Cron, retries & troubleshooting](./docs/cron-and-troubleshooting.md) | Retry timing, circuit breaker, and common fixes |
+| [Prometheus metrics](./docs/metrics.md) | Scrape key, metric catalog, and alert rules |
 
 ---
 

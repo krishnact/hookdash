@@ -16,6 +16,8 @@ import { WebhookSpool } from './ingestion/spool.js';
 import { loadAuthConfig, createAuthHook } from './auth.js';
 import { EndpointRateLimiter } from './delivery/rate-limiter.js';
 import { renderPrometheusMetrics } from './metrics.js';
+import { authorizeMetricsRequest } from './metrics-auth.js';
+import { inspectWalDirectory } from './ingestion/wal.js';
 import { startSsePgListener, stopSsePgListener } from './api/sse.js';
 import { evaluateReadiness } from './api/system.js';
 import {
@@ -140,7 +142,10 @@ export async function createServer(config: HookRelayConfig) {
   });
 
   // ─── Prometheus Metrics ───────────────────────────────
-  app.get('/metrics', async (_request, reply) => {
+  app.get('/metrics', async (request, reply) => {
+    if (!(await authorizeMetricsRequest(request, reply))) {
+      return;
+    }
     const status = await retentionCleaner.getStatus();
     const spoolStatus = webhookSpool.getStatus();
     const body = await renderPrometheusMetrics({
@@ -148,12 +153,20 @@ export async function createServer(config: HookRelayConfig) {
       inFlightCount: app.getInFlightCount(),
       dbSizeBytes: status.db_size_bytes,
       redisConnected: rateLimiter.getStatus().redis_connected,
-      spoolPendingFiles: spoolStatus.pending_files,
-      spoolRejectedFiles: spoolStatus.rejected_files,
-      spoolRecycleBinFiles: spoolStatus.recycle_bin_files,
-      spoolMovedToRecycleBinTotal: spoolStatus.moved_to_recycle_bin_total,
-      spoolWarning: spoolStatus.warning,
-      spoolCountsApproximate: spoolStatus.counts_approximate,
+      spool: {
+        pendingFiles: spoolStatus.pending_files,
+        rejectedFiles: spoolStatus.rejected_files,
+        recycleBinFiles: spoolStatus.recycle_bin_files,
+        movedToRecycleBinTotal: spoolStatus.moved_to_recycle_bin_total,
+        warning: spoolStatus.warning,
+        countsApproximate: spoolStatus.counts_approximate,
+        oldestPendingAgeMs: spoolStatus.oldest_pending_age_ms,
+        draining: spoolStatus.draining,
+        writtenTotal: spoolStatus.written_total,
+        drainedTotal: spoolStatus.drained_total,
+        rejectedTotal: spoolStatus.rejected_total,
+      },
+      wal: inspectWalDirectory(),
     });
     return reply.header('Content-Type', 'text/plain; version=0.0.4; charset=utf-8').send(body);
   });

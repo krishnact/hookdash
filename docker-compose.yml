@@ -56,6 +56,7 @@ services:
       REDIS_URL: redis://redis:6379
       HOOKRELAY_EMBED_WORKER: "false"
       SPOOL_DIR: /app/spool
+      WAL_DIR: /app/wal
     entrypoint: ["/bin/sh", "/usr/local/bin/app-as-user.sh"]
     command: ["node", "dist/index.js", "start"]
     depends_on:
@@ -68,6 +69,7 @@ services:
       - "${SERVER_BIND_IP:?Set SERVER_BIND_IP in .env}:${HOOKRELAY_PORT:-9090}:9090"
     volumes:
       - ${DATA_DIR:-./data}/spool:/app/spool
+      - ${DATA_DIR:-./data}/wal:/app/wal:ro
       - ./scripts/app-as-user.sh:/usr/local/bin/app-as-user.sh:ro
       # Optional: mount a declarative YAML file for GitOps seeding (see examples/hookrelay.config.example.yml)
       # - ./hookrelay.config.yml:/app/hookrelay.config.yml:ro

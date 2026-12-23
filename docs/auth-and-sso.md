@@ -8,7 +8,7 @@ hookrelay supports **three layers of authentication** working together through `
 2. **Local PostgreSQL-backed users** — hashed with **`bcryptjs`** (cost `12`), two roles (`operator` and `admin`), self-service password change, per-user saved filters, and CLI password reset script.
 3. **OpenID Connect (OIDC) SSO providers** — powered by the OpenID Certified™ **`openid-client` v6** library (Authorization Code + **PKCE `S256`**), supporting **Zitadel**, **Authentik**, **Keycloak**, **Google**, **Microsoft Entra ID**, **Okta**, **Auth0**, **GitLab**, and any generic OIDC provider.
 
-> **Default configuration note:** No local users and **no SSO providers are pre-configured by default**. Sign in using `HOOKRELAY_USERNAME` / `HOOKRELAY_PASSWORD` and add local users under **Settings → Users** or SSO providers under **Settings → SSO / OIDC**. Runtime limits in `.env` (`SPOOL_*`, `SHUTDOWN_*`, `ALLOW_WEBHOOK_LOOPS`, `HOOKRELAY_METRICS_PUBLIC`) are **starting defaults only** and can be overridden live in **Settings → Limits**.
+> **Default configuration note:** No local users and **no SSO providers are pre-configured by default**. Sign in using `HOOKRELAY_USERNAME` / `HOOKRELAY_PASSWORD` and add local users under **Settings → Users** or SSO providers under **Settings → SSO / OIDC**. Runtime limits in `.env` (`SPOOL_*`, `SHUTDOWN_*`, `ALLOW_WEBHOOK_LOOPS`, `HOOKRELAY_METRICS_PUBLIC`) are **starting defaults only** and can be overridden live in **Settings → Limits**. Prometheus scraping uses `HOOKRELAY_METRICS_API_KEY`, not dashboard login.
 
 ---
 
@@ -25,7 +25,8 @@ hookrelay supports **three layers of authentication** working together through `
 | Modify/delete a **locked** Source, Router, or Endpoint | ❌ (`423` until unlocked) | ❌ (`423` until unlocked) | ❌ (`423` until unlocked) |
 | **Lock** or **temporarily unlock** (e.g. 4h) Sources, Routers & Endpoints | ✅ | ✅ | ❌ (`403`) |
 | Auth Tokens, Cron Jobs, Settings, Limits, Retention, Backup/Restore, Drain, Spool cleanup | ✅ | ✅ | ❌ (`403`) |
-| Secrets-bearing exports/imports (`/sources/export`, `/routers/export`, `/endpoints/export`, `/backup/export`, `/metrics`) | ✅ | ✅ | ❌ (`403`) |
+| Secrets-bearing exports/imports (`/sources/export`, `/routers/export`, `/endpoints/export`, `/backup/export`) | ✅ | ✅ | ❌ (`403`) |
+| Prometheus `/metrics` | Metrics API key | Metrics API key | Metrics API key |
 | Create/edit/disable/delete **Local Users** (`/api/users*`) | **✅ (exclusive)** | ❌ (`403`) | ❌ (`403`) |
 | Create/edit/delete/test **SSO / OIDC Providers** (`/api/oidc-providers*`) | **✅ (exclusive)** | ❌ (`403`) | ❌ (`403`) |
 

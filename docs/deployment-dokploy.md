@@ -57,9 +57,11 @@ services:
       REDIS_URL: redis://redis:6379
       HOOKRELAY_EMBED_WORKER: "false"
       SPOOL_DIR: /app/spool
+      WAL_DIR: /app/wal
       HOOKRELAY_USERNAME: ${HOOKRELAY_USERNAME:-admin}
       HOOKRELAY_PASSWORD: ${HOOKRELAY_PASSWORD:?Set HOOKRELAY_PASSWORD}
       HOOKRELAY_METRICS_PUBLIC: "false"
+      HOOKRELAY_METRICS_API_KEY: ${HOOKRELAY_METRICS_API_KEY:?Set HOOKRELAY_METRICS_API_KEY}
       SHUTDOWN_PRE_STOP_MS: "3000"
       SHUTDOWN_DRAIN_TIMEOUT_MS: "30000"
     depends_on:
@@ -69,6 +71,7 @@ services:
         condition: service_healthy
     volumes:
       - ../files/data/spool:/app/spool
+      - ../files/data/wal:/app/wal:ro
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9090/readyz >/dev/null || exit 1"]
       interval: 10s
@@ -106,6 +109,7 @@ services:
    POSTGRES_DB=hookrelay
    HOOKRELAY_USERNAME=admin
    HOOKRELAY_PASSWORD=<generate-64-char-hex>
+   HOOKRELAY_METRICS_API_KEY=<generate-64-char-hex>
    WORKER_REPLICAS=2
    ```
    > **Tip:** You don't need `hookrelay.config.yml` — manage sources, auth tokens, endpoints, retry policy, retention, and cron jobs directly in the Web UI.

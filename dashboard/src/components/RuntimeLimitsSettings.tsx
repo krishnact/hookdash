@@ -342,10 +342,10 @@ export function RuntimeLimitsSettings({ readOnly = false }: RuntimeLimitsSetting
                 onChange={(e) => setForm({ ...form, metrics_public: e.target.checked })}
                 disabled={readOnly || saving || resetting}
               />
-              <span>Expose <code className="mono">GET /metrics</code> without authentication</span>
+              <span>Expose <code className="mono">GET /metrics</code> without the metrics API key</span>
               <HelpTooltip
                 label="Public Prometheus Metrics"
-                text="Allow Prometheus scrapers to fetch /metrics without logging in when auth is enabled. Starting ENV: HOOKRELAY_METRICS_PUBLIC."
+                text="Allow Prometheus scrapers to fetch /metrics without the metrics API key. Leave this off and scrape with HOOKRELAY_METRICS_API_KEY. Starting ENV: HOOKRELAY_METRICS_PUBLIC."
                 defaultValue={String(defaults.metrics_public)}
               />
             </label>

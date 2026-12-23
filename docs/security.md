@@ -22,7 +22,7 @@ When enabled, session cookies (`hr_session`) or HTTP Basic Auth protect the Dash
 - `POST /webhook/:source` — protected by named source auth tokens (when assigned) and/or provider HMAC signature verification
 - `GET` / `HEAD` `/healthz`, `/readyz`, `/api/health` — for Caddy / Docker / Kubernetes health probes
 - `OPTIONS *` — CORS preflight requests
-- `GET` / `HEAD` `/metrics` — **only** if `HOOKRELAY_METRICS_PUBLIC=true` (otherwise requires Basic Auth)
+- `GET` / `HEAD` `/metrics` — requires `HOOKRELAY_METRICS_API_KEY` (`Authorization: Bearer` or `X-API-Key`), unless `HOOKRELAY_METRICS_PUBLIC=true`
 
 ---
 
@@ -92,7 +92,7 @@ Cron jobs of type `sql` execute as the restricted PostgreSQL role `hookrelay_cro
 
 ## 8. Protect Prometheus Metrics
 
-Leave `HOOKRELAY_METRICS_PUBLIC=false` (default). Configure Prometheus to scrape via Basic Auth (`basic_auth:` block) or over your private/internal Docker network.
+Set `HOOKRELAY_METRICS_API_KEY` and scrape with that key. Leave `HOOKRELAY_METRICS_PUBLIC=false` (default). Dashboard admin credentials cannot scrape `/metrics`. See [Prometheus Metrics](./metrics.md).
 
 ---
 

@@ -15,6 +15,7 @@ import {
   SegmentedWal,
   encodeWalFrame,
   formatSegmentFilename,
+  inspectWalDirectory,
   verifyWalFrame,
 } from '../src/ingestion/wal.js';
 import { SourceTokenCache } from '../src/ingestion/token-cache.js';
@@ -546,5 +547,32 @@ describe('SourceTokenCache', () => {
     expect(cache2.verify('stripe', { authorization: `Bearer ${expiredToken}` }).allowed).toBe(false);
     expect(cache2.verify('stripe', { authorization: `Bearer ${validToken}` }).allowed).toBe(true);
     expect(cache2.verify('stripe', { 'x-hookrelay-token': validToken }).allowed).toBe(true);
+  });
+});
+
+describe('inspectWalDirectory', () => {
+  it('returns present=false when the WAL directory does not exist', () => {
+    const snapshot = inspectWalDirectory(join(tmpdir(), `hookrelay-missing-wal-${Date.now()}`));
+    expect(snapshot.present).toBe(false);
+    expect(snapshot.pending_bytes).toBe(0);
+  });
+
+  it('reports pending bytes from checkpoint without opening the WAL for write', async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), 'hookrelay-wal-inspect-'));
+    const wal = new SegmentedWal(tmpDir, async () => 'accepted');
+    try {
+      await wal.appendAndVerify({
+        sourceName: 'inspect',
+        headers: { 'content-type': 'application/json' },
+        rawBody: Buffer.from('{"ok":true}'),
+      });
+      const snapshot = inspectWalDirectory(tmpDir);
+      expect(snapshot.present).toBe(true);
+      expect(snapshot.segment_count).toBeGreaterThan(0);
+      expect(snapshot.pending_bytes).toBeGreaterThan(0);
+    } finally {
+      wal.close();
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

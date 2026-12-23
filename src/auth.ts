@@ -2,7 +2,6 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import bcrypt from 'bcryptjs';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
-import { getLiveRuntimeLimits } from './runtime-limits.js';
 
 export type UserRole = 'operator' | 'admin';
 
@@ -389,11 +388,7 @@ export function isPublicRoute(method: string, routeUrl: string | undefined): boo
   ) {
     return true;
   }
-  if (
-    routeUrl === '/metrics' &&
-    (method === 'GET' || method === 'HEAD') &&
-    getLiveRuntimeLimits().metrics_public
-  ) {
+  if (routeUrl === '/metrics' && (method === 'GET' || method === 'HEAD')) {
     return true;
   }
   if (
@@ -411,7 +406,7 @@ export function isPublicRoute(method: string, routeUrl: string | undefined): boo
 
 function isProtectedPath(url: string): boolean {
   const path = url.split('?')[0];
-  return path.startsWith('/api/') || path === '/metrics';
+  return path.startsWith('/api/');
 }
 
 function checkAuthorization(
@@ -454,7 +449,6 @@ function checkAuthorization(
     path === '/api/routers/import' ||
     /^\/api\/routers\/[^/]+\/export$/.test(path) ||
     path === '/api/backup/export' ||
-    path === '/metrics' ||
     /^\/api\/(sources|endpoints|routers)\/[^/]+\/(lock|unlock)$/.test(path)
   ) {
     if (user.role !== 'admin') {

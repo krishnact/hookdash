@@ -241,7 +241,7 @@ See [SQL Cron Job Examples](./cron-sql-examples.md) for copy-paste scripts, and 
 | `POST` | `/api/backup/import` | Restore config idempotently (`{ backup, import_pending_events }`; strictly ignores any delivered/`success` rows) |
 | `GET` | `/api/stats` | Aggregate metrics & 24h volume |
 | `GET` | `/api/stream` | SSE real-time coalesced updates (5s batch) |
-| `GET` | `/metrics` | Prometheus metrics (`text/plain; version=0.0.4`) |
+| `GET` | `/metrics` | Prometheus metrics (`text/plain; version=0.0.4`). Auth: `HOOKRELAY_METRICS_API_KEY` as Bearer or `X-API-Key`. See [Prometheus Metrics](./metrics.md). |
 
 ---
 

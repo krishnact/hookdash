@@ -1115,6 +1115,113 @@ export class SegmentedWal {
   }
 }
 
+export interface WalDiskSnapshot {
+  present: boolean;
+  wal_dir: string;
+  segment_count: number;
+  pending_bytes: number;
+  rejected_bytes: number;
+  recycle_bin_bytes: number;
+  recycle_bin_non_empty: boolean;
+  checkpoint_segment: number;
+  checkpoint_offset: number;
+  available_bytes: number | null;
+  disk_pressure: WalDiskPressure | 'unknown';
+}
+
+/**
+ * Read-only WAL directory snapshot for Prometheus.
+ * Does not create the directory, open segments for write, or recover tails.
+ */
+export function inspectWalDirectory(walDir = process.env.WAL_DIR || './data/wal'): WalDiskSnapshot {
+  const resolved = resolve(walDir);
+  const empty: WalDiskSnapshot = {
+    present: false,
+    wal_dir: resolved,
+    segment_count: 0,
+    pending_bytes: 0,
+    rejected_bytes: 0,
+    recycle_bin_bytes: 0,
+    recycle_bin_non_empty: false,
+    checkpoint_segment: 0,
+    checkpoint_offset: 0,
+    available_bytes: null,
+    disk_pressure: 'unknown',
+  };
+
+  if (!existsSync(resolved)) {
+    return empty;
+  }
+
+  const segments: number[] = [];
+  const sizes = new Map<number, number>();
+  for (const file of readdirSync(resolved)) {
+    const match = SEGMENT_FILE_REGEX.exec(file);
+    if (!match) continue;
+    const segment = Number.parseInt(match[1], 10);
+    segments.push(segment);
+    sizes.set(segment, statSync(join(resolved, formatSegmentFilename(segment))).size);
+  }
+  segments.sort((a, b) => a - b);
+
+  let checkpoint: WalCheckpoint = { segment: 1, offset: 0 };
+  const checkpointPath = join(resolved, 'wal.checkpoint');
+  if (existsSync(checkpointPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(checkpointPath, 'utf8')) as Partial<WalCheckpoint>;
+      const segment = Number(parsed.segment);
+      const offset = Number(parsed.offset);
+      if (Number.isInteger(segment) && segment >= 1 && Number.isInteger(offset) && offset >= 0) {
+        checkpoint = { segment, offset };
+      }
+    } catch {
+      // Keep the default checkpoint when the file is unreadable.
+    }
+  }
+  if (segments.length > 0 && checkpoint.segment < segments[0]) {
+    checkpoint = { segment: segments[0], offset: 0 };
+  }
+
+  let pendingBytes = 0;
+  for (const [segment, size] of sizes.entries()) {
+    if (segment < checkpoint.segment) continue;
+    if (segment === checkpoint.segment) {
+      pendingBytes += Math.max(0, size - checkpoint.offset);
+    } else {
+      pendingBytes += size;
+    }
+  }
+
+  const rejectedPath = join(resolved, 'rejected.log');
+  const recyclePath = join(resolved, 'recycle-bin.log');
+  const rejectedBytes = existsSync(rejectedPath) ? statSync(rejectedPath).size : 0;
+  const recycleBinBytes = existsSync(recyclePath) ? statSync(recyclePath).size : 0;
+  const availableBytes = readFilesystemFreeBytes(resolved);
+  const warnBytes = parseNonNegativeEnv('WAL_FREE_SPACE_WARN_BYTES', WAL_DEFAULT_FREE_WARN_BYTES);
+  const criticalBytes = parseNonNegativeEnv('WAL_FREE_SPACE_CRITICAL_BYTES', WAL_DEFAULT_FREE_CRITICAL_BYTES);
+
+  let diskPressure: WalDiskPressure | 'unknown' = 'unknown';
+  if (availableBytes !== null) {
+    if (availableBytes <= criticalBytes) diskPressure = 'critical';
+    else if (availableBytes <= warnBytes) diskPressure = 'warning';
+    else diskPressure = 'ok';
+  }
+
+  return {
+    present: true,
+    wal_dir: resolved,
+    segment_count: segments.length,
+    pending_bytes: pendingBytes,
+    rejected_bytes: rejectedBytes,
+    recycle_bin_bytes: recycleBinBytes,
+    recycle_bin_non_empty: recycleBinBytes > 0,
+    checkpoint_segment: checkpoint.segment,
+    checkpoint_offset: checkpoint.offset,
+    available_bytes: availableBytes,
+    disk_pressure: diskPressure,
+  };
+}
+
 function readFilesystemFreeBytes(dirPath: string): number | null {
   try {
     const stats = statfsSync(dirPath);
