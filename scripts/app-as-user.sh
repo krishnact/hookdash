@@ -23,6 +23,13 @@ fi
 
 for dir in /app/spool /app/wal; do
   if [ -d "$dir" ]; then
+    # The API mounts ingest WAL read-only for Prometheus. Root still reports
+    # -w on that mount, but chown/chmod fail with EROFS. Probe with touch.
+    if ! touch "$dir/.app-as-user-write-test" 2>/dev/null; then
+      echo "app-as-user: $dir is read-only; skipping ownership change"
+      continue
+    fi
+    rm -f "$dir/.app-as-user-write-test"
     if ! chown -R "$uid:$gid" "$dir"; then
       echo "app-as-user: could not give $dir to ${uid}:${gid}; making it writable" >&2
       chmod -R a+rwx "$dir"

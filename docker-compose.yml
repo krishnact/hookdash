@@ -46,6 +46,7 @@ services:
       args:
         BUILDKIT_CONTEXT_KEEP_GIT_DIR: "1"
     # Root only long enough for scripts/app-as-user.sh to chown spool and drop to PUID:PGID.
+    # WAL is mounted read-only so /metrics can report ingest WAL depth.
     user: "0:0"
     env_file:
       - .env

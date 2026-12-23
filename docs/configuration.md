@@ -435,7 +435,7 @@ Endpoint, cron, and playground custom headers are stored as **plain JSON in Post
 | `./data/postgres` | `/var/lib/postgresql` | PostgreSQL 19 cluster data (PG 19 requires mounting `/var/lib/postgresql`, **not** `/var/lib/postgresql/data`) |
 | `./data/redis` | `/data` | Redis append-only file (`appendonly yes`) |
 | `./data/spool` | `/app/spool` | Durable write-ahead disk spool (`pending/`, `rejected/`, `recycle-bin/`, `.tmp/`) — owned by `PUID:PGID`, the same user as Postgres, Redis, ingest, and the workers |
-| `./data/wal` | `/app/wal` | Segmented append-only WAL used exclusively by the isolated `ingest` service (`wal-*.log`, `wal.checkpoint`, `auth-snapshot.json`, `rejected.log`, `recycle-bin.log`) |
+| `./data/wal` | `/app/wal` | Segmented append-only WAL written by the isolated `ingest` service (`wal-*.log`, `wal.checkpoint`, `auth-snapshot.json`, `rejected.log`, `recycle-bin.log`). The API mounts the same directory read-only so `/metrics` can report WAL depth. |
 
 > **Upgrading data written by another uid:** Run `scripts/init-env.sh` (or `scripts/init-env.ps1` on Windows). It records the current user's `PUID`/`PGID` and, on Linux, gives `./data` to that user. If ownership cannot be changed, run `sudo chown -R "$(id -u):$(id -g)" ./data` once before `docker compose up`.
 
