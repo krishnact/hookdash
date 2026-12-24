@@ -622,6 +622,7 @@ export default function App() {
           onSystemStatusChange={setSystemStatus}
           activeTab={(subTab as DiagnosticsTab) || 'overview'}
           onTabChange={handleDiagnosticsTabChange}
+          updatesPaused={updatesPaused}
         />
       )}
 

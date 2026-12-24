@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { api } from '../api/client.ts';
 import { copyToClipboard } from '../utils/clipboard.ts';
 import { HelpTooltip } from './HelpTooltip.tsx';
@@ -35,7 +35,10 @@ interface DiagnosticsProps {
   onSystemStatusChange?: (status: any) => void;
   activeTab?: DiagnosticsTab;
   onTabChange?: (tab: DiagnosticsTab) => void;
+  updatesPaused?: boolean;
 }
+
+const DIAGNOSTICS_REFRESH_MS = 5000;
 
 type DiagnosticsTab = 'overview' | 'queue' | 'workers';
 
@@ -43,6 +46,7 @@ export function Diagnostics({
   onSystemStatusChange,
   activeTab: controlledTab,
   onTabChange,
+  updatesPaused = false,
 }: DiagnosticsProps = {}) {
   const [internalTab, setInternalTab] = useState<DiagnosticsTab>('overview');
   const activeTab = controlledTab ?? internalTab;
@@ -60,8 +64,13 @@ export function Diagnostics({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const busyRef = useRef(busy);
+  const loadInFlightRef = useRef(false);
+  busyRef.current = busy;
 
   const load = useCallback(async () => {
+    if (loadInFlightRef.current) return;
+    loadInFlightRef.current = true;
     try {
       const [res, sysRes] = await Promise.all([
         api.getDiagnostics(),
@@ -75,6 +84,7 @@ export function Diagnostics({
     } catch (err: any) {
       setFeedback({ type: 'error', message: err.message || 'Failed to load diagnostics.' });
     } finally {
+      loadInFlightRef.current = false;
       setLoading(false);
     }
   }, [onSystemStatusChange]);
@@ -82,6 +92,15 @@ export function Diagnostics({
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    if (updatesPaused) return;
+    const timer = window.setInterval(() => {
+      if (busyRef.current || loadInFlightRef.current) return;
+      void load();
+    }, DIAGNOSTICS_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [load, updatesPaused]);
 
   const handleDrain = async () => {
     if (!window.confirm('Mark this instance DOWN (HTTP 503 on /readyz, /api/health, and /webhook/:source)? Load balancers like Caddy will stop sending new traffic to it.')) {
@@ -617,7 +636,12 @@ export function Diagnostics({
             <h3 className="card-title">Per-Endpoint Queue Status</h3>
             <p className="card-subtitle">Shows why each endpoint's queued deliveries are waiting</p>
           </div>
-          <span className="badge badge-neutral mono">{endpoints.length} endpoints</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <span className="badge badge-neutral mono">{endpoints.length} endpoints</span>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={load} disabled={busy}>
+              <RefreshIcon size={12} /> Refresh
+            </button>
+          </div>
         </div>
         <div className="table-wrap">
           <table className="data-table" style={{ minWidth: '760px' }}>
@@ -706,6 +730,9 @@ export function Diagnostics({
                     ? `${data.spool.pending_files.toLocaleString()}${data.spool.counts_approximate ? '+' : ''} waiting for DB`
                     : 'Synced'}
               </span>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={load} disabled={busy}>
+                <RefreshIcon size={12} /> Refresh
+              </button>
               {(data.spool.rejected_files ?? 0) > 0 && (
                 <button
                   type="button"
@@ -797,9 +824,16 @@ export function Diagnostics({
               <h3 className="card-title">Active Worker Pods</h3>
               <p className="card-subtitle">Scale horizontally with <code className="mono">docker compose up --scale worker=N</code></p>
             </div>
-            <span className={`badge ${data.worker_pods?.length > 0 ? 'badge-success' : 'badge-neutral'} mono`}>
-              {data.worker_pods?.length ?? 0} online
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <span className={`badge ${data.worker_pods?.length > 0 ? 'badge-success' : 'badge-neutral'} mono`}>
+                {data.worker_pods?.length ?? 0} online
+              </span>
+              {!data.spool && (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={load} disabled={busy}>
+                  <RefreshIcon size={12} /> Refresh
+                </button>
+              )}
+            </div>
           </div>
           {!data.worker_pods || data.worker_pods.length === 0 ? (
             <div className="empty-state">No active worker pod heartbeats detected in the last 30 seconds.</div>
