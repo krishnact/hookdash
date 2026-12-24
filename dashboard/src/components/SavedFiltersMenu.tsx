@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client.ts';
 import type { EventFilterState } from './EventList.tsx';
-import { ChevronDownIcon, TrashIcon } from './Icons.tsx';
+import { BookmarkIcon, ChevronDownIcon, TrashIcon } from './Icons.tsx';
 
 export interface SavedEventFilter {
   id: string;
@@ -110,7 +110,9 @@ export function SavedFiltersMenu({
     <div ref={rootRef} className="multi-select">
       <button
         type="button"
-        className="btn btn-secondary btn-xs"
+        className="btn btn-secondary btn-sm"
+        aria-label={filters.length > 0 ? `Saved filters (${filters.length})` : 'Saved filters'}
+        title="Saved filters"
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => {
@@ -119,7 +121,7 @@ export function SavedFiltersMenu({
           if (nextOpen) void loadList();
         }}
       >
-        Saved Filters{filters.length > 0 ? ` (${filters.length})` : ''}
+        <BookmarkIcon size={15} />
         <ChevronDownIcon size={12} />
       </button>
 
