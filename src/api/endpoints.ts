@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { nanoid } from 'nanoid';
 import { getDeliverySettings } from '../delivery/settings.js';
-import { applyTransform, validateTransformScript } from '../delivery/transform.js';
+import { applyTransform, invalidateTransformScript, validateTransformScript } from '../delivery/transform.js';
 import { buildDeliveryContext, renderHeadersTemplate } from '../delivery/templates.js';
 import { MAX_INITIAL_DELAY_MS } from '../delivery/delay.js';
 import { deliverHttp, parseEndpointHttpSettings } from '../delivery/http-client.js';
@@ -216,8 +216,13 @@ export async function importPortableEndpoints(
       }
     }
 
-    const existing = await db.query(
-      'SELECT id, locked, unlocked_until FROM endpoints WHERE workspace_id = $1 AND url = $2',
+    const existing = await db.query<{
+      id: string;
+      locked: number;
+      unlocked_until: Date | string | null;
+      transform_script: string | null;
+    }>(
+      'SELECT id, locked, unlocked_until, transform_script FROM endpoints WHERE workspace_id = $1 AND url = $2',
       [workspaceId, item.url.trim()],
     );
 
@@ -295,6 +300,8 @@ export async function importPortableEndpoints(
           kafkaReplyTopic.value,
         ],
       );
+      invalidateTransformScript(existing.rows[0].transform_script);
+      invalidateTransformScript(transformScript);
       updated++;
     } else {
       const endpointId = `ep_${nanoid(12)}`;
@@ -331,6 +338,7 @@ export async function importPortableEndpoints(
         ],
       );
       await attachEndpointToDefaultRouter(db, workspaceId, endpointId);
+      invalidateTransformScript(transformScript);
       created++;
     }
   }
@@ -598,6 +606,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       }
       throw err;
     }
+    invalidateTransformScript(transformScript);
 
     await attachEndpointToDefaultRouter(db, ws.id, id);
     const created = await db.query('SELECT * FROM endpoints WHERE id = $1', [id]);
@@ -739,6 +748,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         nextName, nextNotes, id, nextKafkaReplyTopic,
       ],
     );
+    invalidateTransformScript(existing.transform_script);
+    invalidateTransformScript(nextTransformScript);
     await invalidateRouteCache(ws.id);
 
     const updated = await db.query('SELECT * FROM endpoints WHERE id = $1', [id]);
@@ -751,7 +762,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     if (!ws) return;
     const { id } = request.params as { id: string };
     const existingRes = await db.query(
-      'SELECT id, url, locked, unlocked_until FROM endpoints WHERE id = $1 AND workspace_id = $2',
+      'SELECT id, url, locked, unlocked_until, transform_script FROM endpoints WHERE id = $1 AND workspace_id = $2',
       [id, ws.id],
     );
     const existing = existingRes.rows[0];
@@ -764,6 +775,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       });
     }
     await db.query('DELETE FROM endpoints WHERE id = $1', [id]);
+    invalidateTransformScript(existing.transform_script);
     await invalidateRouteCache(ws.id);
     return { success: true };
   });
