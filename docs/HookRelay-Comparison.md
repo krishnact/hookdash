@@ -5,6 +5,19 @@
 
 **Where HookRelay stands out** — A single router transform can choose destinations for each event. Each endpoint has its own in-flight request limit and FIFO, LIFO or Random queue policy. A partner can send a conversion as an HTTP GET, HookRelay can preserve the query string and deliver a bodyless GET to a tracking endpoint, and operators can schedule cleanup inside the same application. Ingest nodes and delivery workers can scale separately as traffic grows.
 
+## How to read the comparison
+
+This independent review covers HookRelay, Convoy, WebhookX, Svix server and Hookdeck Outpost. It focuses on self-hosted deployments. The two feature tables use the same definitions.
+
+| Label | Evidence required |
+|---|---|
+| **Supported** | The reviewed source code or official documentation explicitly describes the capability. |
+| **Partial** | The project documents part of the workflow. The cell explains which part. |
+| **Commercial** | An official source explicitly limits the capability to a paid edition. A license requirement alone is insufficient. |
+| **Not documented** | The reviewed public materials did not establish the specific behavior. Other versions, plugins or editions may support it. |
+
+The review used the HookRelay commit linked above and the peer references listed below. No installations, live tests or comparative benchmarks were performed. Recommendations reflect the use cases described. No feature is marked Commercial because the reviewed evidence did not establish paid-only availability for the controls compared here.
+
 ## HookRelay capabilities worth comparing first
 
 | Capability | What HookRelay does | Why an operator cares |
@@ -50,13 +63,13 @@ Use stable endpoint IDs if names change regularly. The sample deliberately requi
 
 | Project | Per-endpoint concurrent requests | FIFO / LIFO / Random per endpoint | Destination selection during transformation |
 |---|---|---|---|
-| **HookRelay** | Configurable per endpoint on each worker | All three exposed in the endpoint API | Include and exclude configured targets in the router’s return value |
-| **Convoy** | Endpoint rate limiting documented. Equivalent in-flight setting unconfirmed. | Three-way selector unconfirmed | Subscription filters and dynamic URL templates provide related routing options. Equivalent transform selector unconfirmed. |
-| **WebhookX** | Endpoint rate limit in the public model. Equivalent in-flight setting unconfirmed. | Three-way selector unconfirmed | Event subscriptions and plugins. Equivalent per-event include/exclude result unconfirmed. |
-| **Svix server** | Server configuration exposes concurrent worker tasks. Equivalent endpoint override unconfirmed. | Three-way selector unconfirmed | Event types and endpoint subscriptions. Equivalent router-script selector unconfirmed. |
-| **Outpost** | Equivalent per-destination in-flight control unconfirmed | Three-way selector unconfirmed | Topics and destination subscriptions support fan-out. Equivalent transform selector unconfirmed. |
+| **HookRelay** | **Supported** per endpoint on each worker | **Supported** for all three modes | **Supported** through include and exclude selectors |
+| **Convoy** | **Not documented** for simultaneous requests. Endpoint rate limits are documented. | **Not documented** | **Partial**. Subscription filters and dynamic URLs support conditional delivery. A transform returning a list of targets was not verified. |
+| **WebhookX** | **Not documented** for simultaneous requests. The endpoint model exposes a rate limit. | **Not documented** | **Partial**. Event subscriptions select targets. Selection from the transform result was not verified. |
+| **Svix server** | **Not documented** per endpoint. Server settings cover concurrent worker tasks. | **Not documented** | **Partial**. Event types and subscriptions guide delivery. A router-script selector was not verified. |
+| **Hookdeck Outpost** | **Not documented** per destination | **Not documented** | **Partial**. Topic subscriptions select destinations. A transform returning a target list was not verified. |
 
-**Finding.** HookRelay was the only project in the reviewed public materials for which I could verify all three controls together. The comparison distinguishes an explicit setting from a behavior that could be built using plugins or external infrastructure. It does not establish that every other version or commercial edition lacks these controls.
+**What matters operationally** — HookRelay lets an operator choose destinations in a script and configure queue order and in-flight limits separately for each receiver. A limit on requests per second does not establish how many may run simultaneously.
 
 **Implementation evidence** · [Endpoint settings](https://github.com/krishnact/hookrelay/blob/dbb760e0eb4ce64e15c5f9926cd9ee479dd57c1f/src/api/endpoints.ts) · [Worker scheduling](https://github.com/krishnact/hookrelay/blob/dbb760e0eb4ce64e15c5f9926cd9ee479dd57c1f/src/delivery/worker.ts) · [In-flight tests](https://github.com/krishnact/hookrelay/blob/dbb760e0eb4ce64e15c5f9926cd9ee479dd57c1f/tests/in-flight-cap.test.ts) · [Drain policy test](https://github.com/krishnact/hookrelay/blob/dbb760e0eb4ce64e15c5f9926cd9ee479dd57c1f/tests/drain-policy.test.ts) · [Router selector tests](https://github.com/krishnact/hookrelay/blob/dbb760e0eb4ce64e15c5f9926cd9ee479dd57c1f/tests/router-dispatch.test.ts)
 
@@ -64,17 +77,15 @@ Use stable endpoint IDs if names change regularly. The sample deliberately requi
 
 ### HTTP methods, scale-out and scheduling
 
-HookRelay also combines GET postbacks, preserved queries, independent scaling and operator-defined maintenance jobs. I found no equivalent end-to-end workflow documented for all four peers. A GET endpoint for reading an API resource or verifying a subscription does not demonstrate GET event delivery.
+This table evaluates GET as a webhook transport in both directions. Reading an API resource with GET or answering a subscription challenge does not establish that behavior. The scheduling column requires both operator-defined SQL cleanup and scheduled HTTP actions. Automatic retention alone covers a narrower use case.
 
-| Product | GET intake and query-preserving GET delivery | Scale-out model | Operator-defined SQL cleanup plus HTTP jobs |
+| Project | GET intake and query-preserving GET delivery | Horizontal scaling | Operator-defined SQL cleanup plus HTTP jobs |
 |---|---|---|---|
-| **HookRelay** | Both directions supported, with explicit forwarding tests | Independent ingest and remote delivery workers | Built in, with replica coordination |
-| **Convoy** | Equivalent round trip unconfirmed | Distributed worker architecture. Verify deployment sizing for the selected edition. | Equivalent programmable scheduler unconfirmed |
-| **WebhookX** | Source and endpoint models expose method fields. Exact GET and query behavior unconfirmed. | Multiple instances or separate control and data planes | Equivalent programmable scheduler unconfirmed |
-| **Svix server** | Outbound messaging is the documented focus. Equivalent round trip unconfirmed. | Verify the selected queue and worker deployment | Equivalent programmable scheduler unconfirmed |
-| **Outpost** | API and queue publishing are documented. Equivalent round trip unconfirmed. | API, delivery and log processing can scale independently | Equivalent programmable scheduler unconfirmed |
-
-**Comparison boundary.** A built-in retention interval, a background purge task and a user-defined SQL job offer different levels of control. The last column evaluates whether an administrator can schedule custom cleanup and HTTP actions in the product. Unconfirmed entries are open verification questions, not evidence that a feature is impossible.
+| **HookRelay** | **Supported** in both directions, with query-forwarding test cases | **Supported** through separate ingest nodes and remote delivery workers | **Supported** with coordination across API replicas |
+| **Convoy** | **Not documented** for the full workflow | **Supported** through distributed workers | **Not documented** |
+| **WebhookX** | **Not documented** for the full workflow. Source and endpoint models expose HTTP method fields. | **Supported** through multiple instances or separate control and data planes | **Not documented** |
+| **Svix server** | **Not documented** for the full workflow | **Not documented** in the reviewed materials for the deployment topology compared here | **Not documented** |
+| **Hookdeck Outpost** | **Not documented** for the full workflow | **Supported** through independently scalable API, delivery and log processing services | **Not documented** |
 
 ### A practical demonstration for a performance marketing team
 
@@ -101,8 +112,6 @@ The most useful difference is **where HookRelay accepts responsibility for an ev
 | **Svix server** | A software product sending signed notifications to customers | Application-oriented API, client libraries, verification tooling and delivery retries | Evaluate self-hosted capabilities separately from hosted services. Validate the extra ingress work for third-party provider traffic. |
 | **Hookdeck Outpost** | A multi-tenant product sending events to webhooks, queues and cloud destinations | Tenant portal, topic subscriptions, queue publishing and multiple native destination types | Additional queue infrastructure. Verify the provider-facing intake path if receiving external webhooks is the main job. |
 
-**How to read this comparison.** HookRelay was checked against the linked revision. Competitor columns reflect official project documentation reviewed on the same date, with no assumption that managed features ship in every self-hosted edition. These are workflow judgments. No product was benchmarked, installed or scored for throughput.
-
 ## 2. Side-by-side technical comparison
 
 | Capability | HookRelay | Convoy | WebhookX | Svix server | Outpost |
@@ -116,7 +125,7 @@ The most useful difference is **where HookRelay accepts responsibility for an ev
 | Beyond HTTP | External bridge such as Redpanda Connect | Confirm required connector per deployment | Verify plugin or bridge per sink | Review receiver integration for non-HTTP destinations | Native Kafka, SQS, S3, EventBridge and other destinations |
 | Buyer’s first check | Loss of ingest disk after acknowledgement | Licensed features and payload search at realistic volumes | Effort to deliver required admin UX | Required SDKs and self-hosted feature parity | Queue operation and tenant provisioning |
 
-“Verify” means the reviewed evidence did not settle that capability. It is not a claim of absence. A rate limit controls requests per interval. A concurrency cap controls simultaneous requests. Test both independently.
+A rate limit controls requests per interval. A concurrency cap controls simultaneous requests. Test both independently.
 
 ## 3. What changed in HookRelay
 
@@ -182,10 +191,18 @@ Use the same payload corpus, receiver behavior and hardware for comparable workf
 
 **Test definitions reviewed** · [tests/wal.test.ts](https://github.com/krishnact/hookrelay/blob/dbb760e0eb4ce64e15c5f9926cd9ee479dd57c1f/tests/wal.test.ts) · [tests/claim-fencing.test.ts](https://github.com/krishnact/hookrelay/blob/dbb760e0eb4ce64e15c5f9926cd9ee479dd57c1f/tests/claim-fencing.test.ts) · [tests/auth-tokens.test.ts](https://github.com/krishnact/hookrelay/blob/dbb760e0eb4ce64e15c5f9926cd9ee479dd57c1f/tests/auth-tokens.test.ts) · [tests/initial-delay.test.ts](https://github.com/krishnact/hookrelay/blob/dbb760e0eb4ce64e15c5f9926cd9ee479dd57c1f/tests/initial-delay.test.ts)
 
-**Competitor references**
+**Project references**
 
 - [Convoy repository and feature list](https://github.com/frain-dev/convoy) · [Dashboard redesign](https://www.getconvoy.io/changelog/generated-sdks-redesigned-dashboard-and-dynamic-event-acks)
 - [WebhookX repository and dependencies](https://github.com/webhookx-io/webhookx) · [Targeted retry API](https://openapi.webhookx.io/api-reference/event/manually-retry-an-event)
 - [Svix server and client libraries](https://github.com/svix/svix-webhooks) · [Default server configuration](https://github.com/svix/svix-webhooks/blob/main/server/svix-server/config.default.toml)
 - [Hookdeck Outpost features, supported destinations and deployment](https://github.com/hookdeck/outpost)
+
+## Disclaimer
+
+This comparison is based on publicly available documentation and source code reviewed as of December 23, 2026. Features may change over time and may differ between self-hosted, commercial and managed editions.
+
+All product names and trademarks belong to their respective owners. HookRelay is an independent project and is not affiliated with or endorsed by the products mentioned.
+
+We welcome corrections through [GitHub issues](https://github.com/krishnact/hookrelay/issues) or [pull requests](https://github.com/krishnact/hookrelay/pulls). Please include the relevant version, edition and a link to supporting documentation or source code.
 

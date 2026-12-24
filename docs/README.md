@@ -12,6 +12,7 @@ Use this index to find the right guide. The main README describes product featur
 | [Configuration & backups](./configuration.md) | Install settings, live limits, backup and restore |
 | [Security guide](./security.md) | Auth, tokens, signatures, network exposure |
 | [API reference](./api-reference.md) | HTTP endpoints for ingest, events, and administration |
+| [HookRelay comparison](./HookRelay-Comparison.md) | Where hookrelay stands out against other self-hosted gateways |
 
 ## Operate
 

@@ -6,15 +6,17 @@ hookrelay sits between webhook providers and your services. It accepts incoming 
 
 [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-[Features](#features) · [Quick Start](#quick-start) · [Documentation](#documentation) · [Technical Guide](./docs/architecture.md)
+[Features](#features) · [Where it stands out](#where-hookrelay-stands-out) · [Quick Start](#quick-start) · [Documentation](#documentation) · [Technical Guide](./docs/architecture.md)
 
 ---
 
 ## What you can do with hookrelay
 
-- Accept webhooks from Stripe, GitHub, Twilio, Shopify, or any generic HTTP sender
+- Accept webhooks from Stripe, GitHub, Twilio, Shopify, or any generic HTTP sender, including GET postbacks
 - Route one source to many destinations, or many sources to one destination
+- Let a router script choose which endpoints receive each event
 - Filter and reshape payloads before they leave the gateway
+- Deliver with GET or POST, and keep the original query string
 - Retry failed deliveries and inspect every attempt in the dashboard
 - Protect sources with signatures and named access tokens
 - Operate the gateway from a web UI, API, or scheduled jobs
@@ -35,13 +37,13 @@ flowchart LR
 Incoming webhooks are accepted only after they are stored durably. If the database is briefly unavailable, events wait on disk and are processed when the system recovers.
 
 ### Flexible routing
-Sources receive events. Routers decide which endpoints should get them. One workspace can fan out, join, or map many sources to many destinations.
+Sources receive events. Routers decide which endpoints should get them. One workspace can fan out, join, or map many sources to many destinations. A router transform can include or exclude destinations for a single event, so a sale can go to an audit service and a buyer while test traffic stays on the audit path.
 
 ### Transforms and filters
 Router and endpoint scripts can drop events, rewrite payloads, delay delivery, cap retries, or deduplicate. If a transform fails, you can park the event or pass it through unchanged, then reprocess it after the script is fixed.
 
 ### Delivery control
-Each destination can have its own timeout, retry policy, rate limit, batch size, and queue order. Slow receivers are isolated so they do not stall healthy ones. Failed deliveries retry automatically and can be replayed from the dashboard.
+Each destination can have its own timeout, retry policy, rate limit, batch size, in-flight cap, and FIFO, LIFO, or random queue order. Slow receivers are isolated so they do not stall healthy ones. Failed deliveries retry automatically and can be replayed from the dashboard.
 
 ### Visibility
 The dashboard shows the event log, a per-event timeline, input and transform details, delivery attempts, analytics, and diagnostics. Live updates can be paused while you inspect a problem.
@@ -50,10 +52,26 @@ The dashboard shows the event log, a per-event timeline, input and transform det
 Sources can require provider signatures and named tokens. The dashboard supports local users, roles, and SSO. Critical sources, routers, and endpoints can be locked to prevent accidental edits.
 
 ### Operations
-Export and import configuration, back up the gateway, run HTTP or SQL cron jobs, and drain traffic for maintenance. SQL cron jobs can delete only from the events table.
+Export and import configuration, back up the gateway, run HTTP, webhook, or SQL cron jobs, and drain traffic for maintenance. SQL cron jobs can delete only from the events table, so cleanup rules can keep failed events for investigation.
 
 ### Scale-out
-Run a single node for a small install, or split ingest, dashboard, and delivery workers across machines.
+Run a single node for a small install, or split ingest, dashboard, and delivery workers across machines. Each ingest node keeps its own write-ahead log. Extra workers claim from the shared PostgreSQL queue.
+
+---
+
+## Where hookrelay stands out
+
+These are the operating controls that matter most when one source feeds receivers with different latency, method, and freshness needs. A fuller comparison with other self-hosted gateways is in [HookRelay Comparison](./docs/HookRelay-Comparison.md).
+
+| Strength | What you get |
+|---|---|
+| **GET and POST in both directions** | Named sources can accept GET or POST and keep the original query string. Each destination can send GET or POST, including a bodyless GET to a tracking URL. |
+| **Router chooses destinations per event** | One router script can return `include_endpoints` or `exclude_endpoints` for that event, using endpoint ID, name, or URL. |
+| **Per-endpoint concurrency and queue order** | Each destination can set its own in-flight limit and drain as FIFO, LIFO, or random. A slow partner can stay at a few concurrent requests while a faster internal service uses more slots. |
+| **Durable intake before the database** | An event is acknowledged only after it is stored on disk. If PostgreSQL is briefly unavailable, the local spool or WAL keeps the payload until drain succeeds. |
+| **Independent ingest and delivery scale** | Add ingest nodes behind a load balancer, each with its own WAL directory, and add remote workers when receivers are slow. Redis shares routing state and rate counters. |
+| **Scheduled cleanup and callbacks** | Administrators can schedule restricted SQL cleanup plus HTTP or webhook jobs in the same application, with UTC schedules and PostgreSQL claim locks across API replicas. |
+| **Transform failure recovery** | Park events when a script throws, fix the script, and reprocess them without asking the sender to resubmit. |
 
 ---
 
@@ -114,6 +132,7 @@ node dist/index.js start
 | [SQL cron examples](./docs/cron-sql-examples.md) | Scheduled endpoint, cleanup, and abort jobs |
 | [Cron, retries & troubleshooting](./docs/cron-and-troubleshooting.md) | Retry timing, circuit breaker, and common fixes |
 | [Prometheus metrics](./docs/metrics.md) | Scrape key, metric catalog, and alert rules |
+| [HookRelay comparison](./docs/HookRelay-Comparison.md) | Where hookrelay stands out against other self-hosted gateways |
 
 ---
 
