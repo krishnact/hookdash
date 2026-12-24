@@ -347,16 +347,36 @@ export const api = {
     }),
 
   // Stats & Health
-  getStats: () => request('/api/stats'),
-  getStatsBreakdown: (params: { search?: string; type?: 'all' | 'source' | 'endpoint' } = {}) => {
+  getStats: (params: { from?: string; to?: string } = {}) => {
+    const sp = new URLSearchParams();
+    if (params.from) sp.set('from', params.from);
+    if (params.to) sp.set('to', params.to);
+    const qs = sp.toString();
+    return request(`/api/stats${qs ? `?${qs}` : ''}`);
+  },
+  getStatsBreakdown: (params: { search?: string; type?: 'all' | 'source' | 'endpoint'; from?: string; to?: string } = {}) => {
     const sp = new URLSearchParams();
     if (params.search) sp.set('search', params.search);
     if (params.type && params.type !== 'all') sp.set('type', params.type);
+    if (params.from) sp.set('from', params.from);
+    if (params.to) sp.set('to', params.to);
     const qs = sp.toString();
     return request(`/api/stats/breakdown${qs ? `?${qs}` : ''}`);
   },
-  getSourceStatsDetail: (id: string) => request(`/api/stats/sources/${id}`),
-  getEndpointStatsDetail: (id: string) => request(`/api/stats/endpoints/${id}`),
+  getSourceStatsDetail: (id: string, params: { from?: string; to?: string } = {}) => {
+    const sp = new URLSearchParams();
+    if (params.from) sp.set('from', params.from);
+    if (params.to) sp.set('to', params.to);
+    const qs = sp.toString();
+    return request(`/api/stats/sources/${id}${qs ? `?${qs}` : ''}`);
+  },
+  getEndpointStatsDetail: (id: string, params: { from?: string; to?: string } = {}) => {
+    const sp = new URLSearchParams();
+    if (params.from) sp.set('from', params.from);
+    if (params.to) sp.set('to', params.to);
+    const qs = sp.toString();
+    return request(`/api/stats/endpoints/${id}${qs ? `?${qs}` : ''}`);
+  },
   getHealth: () => request('/api/health'),
 
   // Auth & Local Users

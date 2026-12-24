@@ -14,80 +14,14 @@ import {
   TrashIcon,
   XIcon,
 } from './Icons.tsx';
+import {
+  computeDatePreset,
+  resolveTimeRange,
+  type DatePresetId,
+  type TimeRangeState,
+} from '../utils/timeRange.ts';
 
-type DatePresetId =
-  | 'all'
-  | '15m'
-  | '90m'
-  | '24h'
-  | 'today'
-  | 'yesterday'
-  | 'older_90m'
-  | '7d'
-  | '30d'
-  | 'custom';
-
-const DATE_PRESETS: { id: Exclude<DatePresetId, 'all' | 'custom'>; label: string }[] = [
-  { id: '15m', label: 'Last 15m' },
-  { id: '90m', label: 'Last 90m' },
-  { id: '24h', label: 'Last 24h' },
-  { id: 'today', label: 'Today' },
-  { id: 'yesterday', label: 'Yesterday' },
-  { id: 'older_90m', label: 'Older than 90m' },
-  { id: '7d', label: 'Last 7d' },
-  { id: '30d', label: 'Last 30d' },
-];
-
-function toLocalDateTimeInput(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-function computeDatePreset(preset: Exclude<DatePresetId, 'all' | 'custom'>): {
-  fromIso: string;
-  toIso: string;
-  fromLocal: string;
-  toLocal: string;
-} {
-  const now = new Date();
-  let fromDate: Date | null = null;
-  let toDate: Date | null = null;
-
-  switch (preset) {
-    case '15m':
-      fromDate = new Date(now.getTime() - 15 * 60_000);
-      break;
-    case '90m':
-      fromDate = new Date(now.getTime() - 90 * 60_000);
-      break;
-    case '24h':
-      fromDate = new Date(now.getTime() - 24 * 60 * 60_000);
-      break;
-    case 'today':
-      fromDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
-      break;
-    case 'yesterday':
-      fromDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 0, 0, 0, 0);
-      toDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 23, 59, 59, 999);
-      break;
-    case 'older_90m':
-      toDate = new Date(now.getTime() - 90 * 60_000);
-      break;
-    case '7d':
-      fromDate = new Date(now.getTime() - 7 * 24 * 60 * 60_000);
-      break;
-    case '30d':
-      fromDate = new Date(now.getTime() - 30 * 24 * 60 * 60_000);
-      break;
-  }
-
-  return {
-    fromIso: fromDate ? fromDate.toISOString() : '',
-    toIso: toDate ? toDate.toISOString() : '',
-    fromLocal: fromDate ? toLocalDateTimeInput(fromDate) : '',
-    toLocal: toDate ? toLocalDateTimeInput(toDate) : '',
-  };
-}
+export type { DatePresetId };
 
 type PayloadOp = 'eq' | 'neq' | 'contains' | 'exists' | 'not_exists' | 'gt' | 'gte' | 'lt' | 'lte';
 
@@ -115,16 +49,6 @@ function formatPayloadRule(rule: PayloadRule): string {
     return `${rule.path} ${opLabel}`;
   }
   return `${rule.path} ${opLabel} "${rule.value ?? ''}"`;
-}
-
-function localInputToIso(value: string, endOfMinute = false): string {
-  if (!value) return '';
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return '';
-  if (endOfMinute && value.length === 16) {
-    parsed.setSeconds(59, 999);
-  }
-  return parsed.toISOString();
 }
 
 function parseEventDate(value: unknown): Date | null {
@@ -216,6 +140,8 @@ interface EventListProps {
   sources: any[];
   endpoints: any[];
   initialFilterState?: EventFilterState;
+  timeRange?: TimeRangeState;
+  onTimeRangeChange?: (range: TimeRangeState) => void;
   onFilterStateChange?: (state: EventFilterState) => void;
   onPageChange: (page: number) => void;
   onFilterChange: (filters: any) => void;
@@ -240,6 +166,8 @@ export function EventList({
   sources,
   endpoints,
   initialFilterState,
+  timeRange,
+  onTimeRangeChange,
   onFilterStateChange,
   onPageChange,
   onFilterChange,
@@ -356,11 +284,9 @@ export function EventList({
       selectedEndpoints.length > 0 ||
       selectedStatuses.length > 0 ||
       eventType ||
-      fromIso ||
-      toIso ||
       payloadRules.length > 0,
   );
-  const advancedFilterCount = (fromIso || toIso ? 1 : 0) + payloadRules.length;
+  const advancedFilterCount = payloadRules.length;
   const totalPages = Math.max(1, Math.ceil(total / perPage));
 
   const addPayloadRule = () => {
@@ -382,34 +308,15 @@ export function EventList({
     onPageChange(1);
   };
 
-  const applyPreset = (preset: Exclude<DatePresetId, 'all' | 'custom'>) => {
-    if (datePreset === preset) {
-      // Toggle off when clicking the active preset again
-      setDatePreset('all');
-      setFromLocal('');
-      setToLocal('');
-      setFromIso('');
-      setToIso('');
-      onPageChange(1);
-      return;
-    }
-    const range = computeDatePreset(preset);
-    setDatePreset(preset);
-    setFromLocal(range.fromLocal);
-    setToLocal(range.toLocal);
-    setFromIso(range.fromIso);
-    setToIso(range.toIso);
-    onPageChange(1);
-  };
-
-  const clearDateRange = () => {
-    setDatePreset('all');
-    setFromLocal('');
-    setToLocal('');
-    setFromIso('');
-    setToIso('');
-    onPageChange(1);
-  };
+  useEffect(() => {
+    if (!timeRange) return;
+    const resolved = resolveTimeRange(timeRange);
+    setDatePreset(resolved.preset);
+    setFromLocal(resolved.fromLocal);
+    setToLocal(resolved.toLocal);
+    setFromIso(resolved.fromIso);
+    setToIso(resolved.toIso);
+  }, [timeRange]);
 
   const visibleIds = events.map((ev) => ev.id as string);
   const visibleSelectedCount = selectAllMatching
@@ -437,11 +344,6 @@ export function EventList({
     setSelectedEndpoints([]);
     setSelectedStatuses([]);
     setEventType('');
-    setDatePreset('all');
-    setFromLocal('');
-    setToLocal('');
-    setFromIso('');
-    setToIso('');
     setPayloadRules([]);
     setPayloadPathDraft('');
     setPayloadValueDraft('');
@@ -630,23 +532,27 @@ export function EventList({
 
     // Recompute relative date presets (e.g. "Yesterday", "Last 24h") at load time
     const preset = st.datePreset ?? 'all';
-    setDatePreset(preset);
-    if (preset !== 'all' && preset !== 'custom') {
-      const range = computeDatePreset(preset);
-      setFromLocal(range.fromLocal);
-      setToLocal(range.toLocal);
-      setFromIso(range.fromIso);
-      setToIso(range.toIso);
-    } else {
-      setFromLocal(st.fromLocal ?? '');
-      setToLocal(st.toLocal ?? '');
-      setFromIso(st.fromIso ?? '');
-      setToIso(st.toIso ?? '');
-    }
+    const nextRange: TimeRangeState =
+      preset !== 'all' && preset !== 'custom'
+        ? { preset, ...computeDatePreset(preset) }
+        : {
+            preset,
+            fromLocal: st.fromLocal ?? '',
+            toLocal: st.toLocal ?? '',
+            fromIso: st.fromIso ?? '',
+            toIso: st.toIso ?? '',
+          };
+    const resolved = resolveTimeRange(nextRange);
+    setDatePreset(resolved.preset);
+    setFromLocal(resolved.fromLocal);
+    setToLocal(resolved.toLocal);
+    setFromIso(resolved.fromIso);
+    setToIso(resolved.toIso);
+    onTimeRangeChange?.(resolved);
 
     const rules = Array.isArray(st.payloadRules) ? st.payloadRules : [];
     setPayloadRules(rules);
-    setFiltersExpanded(Boolean(st.filtersExpanded || rules.length > 0 || preset === 'custom'));
+    setFiltersExpanded(Boolean(st.filtersExpanded || rules.length > 0));
     clearSelection();
     onPageChange(1);
     setFeedback({ type: 'success', message: `Loaded filter "${flt.name}".` });
@@ -810,22 +716,6 @@ export function EventList({
         {/* Active advanced filter chips (visible even when drawer is collapsed) */}
         {!filtersExpanded && advancedFilterCount > 0 && (
           <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px', alignItems: 'center' }}>
-            {(fromIso || toIso) && (
-              <span className="badge badge-accent mono" style={{ fontSize: '11px', gap: '6px', paddingRight: '5px' }}>
-                Arrived:{' '}
-                {datePreset !== 'custom' && datePreset !== 'all'
-                  ? DATE_PRESETS.find((p) => p.id === datePreset)?.label
-                  : `${fromIso ? new Date(fromIso).toLocaleDateString() : 'Any'} → ${toIso ? new Date(toIso).toLocaleDateString() : 'Now'}`}
-                <button
-                  type="button"
-                  onClick={clearDateRange}
-                  aria-label="Clear arrival date filter"
-                  style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', display: 'inline-flex', padding: 0, opacity: 0.8 }}
-                >
-                  <XIcon size={11} />
-                </button>
-              </span>
-            )}
             {payloadRules.map((rule, idx) => (
               <span
                 key={`chip-${rule.path}-${rule.op}-${idx}`}
@@ -846,7 +736,7 @@ export function EventList({
           </div>
         )}
 
-        {/* Collapsible Arrival Date/Time Range & Payload Field Filters */}
+        {/* Collapsible payload field filters */}
         {filtersExpanded && (
         <div
           style={{
@@ -858,114 +748,9 @@ export function EventList({
             gap: '8px',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                fontSize: '11.5px',
-                fontWeight: 500,
-                color: 'var(--text-muted)',
-                marginRight: '4px',
-              }}
-            >
-              <ClockIcon size={12} />
-              Arrived:
-            </span>
-            {DATE_PRESETS.map((preset) => {
-              const active = datePreset === preset.id;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  className={`btn btn-xs ${active ? 'btn-primary' : 'btn-secondary'}`}
-                  onClick={() => applyPreset(preset.id)}
-                >
-                  {preset.label}
-                </button>
-              );
-            })}
-            {(fromIso || toIso) && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-xs"
-                onClick={clearDateRange}
-              >
-                <XIcon size={11} />
-                Any time
-              </button>
-            )}
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <label
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                fontSize: '12px',
-                color: 'var(--text-secondary)',
-              }}
-            >
-              <span>From</span>
-              <input
-                type="datetime-local"
-                className="input mono"
-                style={{ width: 'auto', padding: '4px 8px', fontSize: '11.5px' }}
-                value={fromLocal}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setFromLocal(val);
-                  setFromIso(localInputToIso(val, false));
-                  setDatePreset(val || toLocal ? 'custom' : 'all');
-                  onPageChange(1);
-                }}
-              />
-            </label>
-            <label
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                fontSize: '12px',
-                color: 'var(--text-secondary)',
-              }}
-            >
-              <span>To</span>
-              <input
-                type="datetime-local"
-                className="input mono"
-                style={{ width: 'auto', padding: '4px 8px', fontSize: '11.5px' }}
-                value={toLocal}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setToLocal(val);
-                  setToIso(localInputToIso(val, true));
-                  setDatePreset(fromLocal || val ? 'custom' : 'all');
-                  onPageChange(1);
-                }}
-              />
-            </label>
-            {invalidDateRange && (
-              <span style={{ fontSize: '11.5px', color: 'var(--error-text)' }}>
-                “From” must be earlier than “To”.
-              </span>
-            )}
-            {!invalidDateRange && (fromIso || toIso) && (
-              <span className="field-hint mono">
-                {fromIso ? new Date(fromIso).toLocaleString() : 'Any start'} →{' '}
-                {toIso ? new Date(toIso).toLocaleString() : 'Now'}
-              </span>
-            )}
-          </div>
-
           {/* PostgreSQL JSONB Payload Field Filters */}
           <div
             style={{
-              marginTop: '4px',
-              paddingTop: '10px',
-              borderTop: '1px solid var(--border-subtle)',
               display: 'flex',
               flexDirection: 'column',
               gap: '8px',

@@ -36,6 +36,14 @@ import {
   type PageId,
   type SettingsTab,
 } from './utils/router.ts';
+import {
+  loadTimeRange,
+  persistTimeRange,
+  resolveTimeRange,
+  timeRangeLabel,
+  timeRangeQuery,
+  type TimeRangeState,
+} from './utils/timeRange.ts';
 
 const PAUSED_STORAGE_KEY = 'hookrelay.updatesPaused';
 
@@ -102,7 +110,7 @@ const PAGE_META: Record<string, { title: string; subtitle: string }> = {
   },
   stats: {
     title: 'Analytics',
-    subtitle: '24-hour ingestion volume, top sources, and event type breakdown',
+    subtitle: 'Ingestion volume, top sources, and event type breakdown for the selected time range',
   },
   retry: {
     title: 'Settings',
@@ -139,24 +147,33 @@ export default function App() {
   const [events, setEvents] = useState<any[]>([]);
   const [totalEvents, setTotalEvents] = useState(0);
   const [page, setPage] = useState(1);
-  const [eventFilterState, setEventFilterState] = useState<EventFilterState>(
-    DEFAULT_EVENT_FILTER_STATE,
-  );
+  const [timeRange, setTimeRange] = useState<TimeRangeState>(() => loadTimeRange());
+  const initialResolvedRange = resolveTimeRange(timeRange);
+  const [eventFilterState, setEventFilterState] = useState<EventFilterState>({
+    ...DEFAULT_EVENT_FILTER_STATE,
+    datePreset: initialResolvedRange.preset,
+    fromLocal: initialResolvedRange.fromLocal,
+    toLocal: initialResolvedRange.toLocal,
+    fromIso: initialResolvedRange.fromIso,
+    toIso: initialResolvedRange.toIso,
+  });
   const [filters, setFilters] = useState({
     search: '',
     source: '',
     endpoint_id: '',
     status: '',
     event_type: '',
-    from: '',
-    to: '',
+    from: initialResolvedRange.fromIso,
+    to: initialResolvedRange.toIso,
     payload_filter: '',
   });
 
   const pageRef = useRef(page);
   const filtersRef = useRef(filters);
+  const timeRangeRef = useRef(timeRange);
   pageRef.current = page;
   filtersRef.current = filters;
+  timeRangeRef.current = timeRange;
 
   const loadWorkspaces = useCallback(async (preferredSlug?: string) => {
     try {
@@ -178,8 +195,12 @@ export default function App() {
 
   const loadSharedData = useCallback(async () => {
     try {
+      const rangeQuery = timeRangeQuery(timeRangeRef.current);
+      if (rangeQuery.from && rangeQuery.to && Date.parse(rangeQuery.from) > Date.parse(rangeQuery.to)) {
+        return;
+      }
       const [statsRes, sourcesRes, endpointsRes, sysRes] = await Promise.all([
-        api.getStats(),
+        api.getStats(rangeQuery),
         api.getSources(),
         api.getEndpoints().catch(() => []),
         api.getSystemStatus().catch(() => null),
@@ -198,10 +219,16 @@ export default function App() {
       try {
         const activePage = overridePage ?? pageRef.current;
         const activeFilters = overrideFilters ?? filtersRef.current;
+        const rangeQuery = timeRangeQuery(timeRangeRef.current);
+        if (rangeQuery.from && rangeQuery.to && Date.parse(rangeQuery.from) > Date.parse(rangeQuery.to)) {
+          return;
+        }
         const res = await api.getEvents({
           page: activePage,
           per_page: 20,
           ...activeFilters,
+          from: rangeQuery.from ?? '',
+          to: rangeQuery.to ?? '',
         });
         setEvents(res.data);
         setTotalEvents(res.total);
@@ -243,12 +270,12 @@ export default function App() {
   useEffect(() => {
     if (!isAuthenticated) return;
     loadSharedData();
-  }, [isAuthenticated, activeWorkspaceSlug, loadSharedData]);
+  }, [isAuthenticated, activeWorkspaceSlug, loadSharedData, timeRange]);
 
   useEffect(() => {
     if (!isAuthenticated) return;
     loadEvents(page, filters);
-  }, [isAuthenticated, activeWorkspaceSlug, page, filters, loadEvents]);
+  }, [isAuthenticated, activeWorkspaceSlug, page, filters, loadEvents, timeRange]);
 
   useEffect(() => {
     if (!isAuthenticated || updatesPaused) {
@@ -312,26 +339,44 @@ export default function App() {
     };
   }, [isAuthenticated, updatesPaused, activeWorkspaceSlug, loadSharedData, loadEvents]);
 
-  const handleSwitchWorkspace = useCallback((slug: string) => {
-    const normalized = (slug || 'default').trim().toLowerCase();
-    setActiveWorkspace(normalized);
-    setActiveWorkspaceSlugState(normalized);
-    setSelectedEventId(null);
-    setEventFilterState(DEFAULT_EVENT_FILTER_STATE);
+  const resetEventFilters = useCallback(() => {
+    const resolved = resolveTimeRange(timeRangeRef.current);
+    setEventFilterState({
+      ...DEFAULT_EVENT_FILTER_STATE,
+      datePreset: resolved.preset,
+      fromLocal: resolved.fromLocal,
+      toLocal: resolved.toLocal,
+      fromIso: resolved.fromIso,
+      toIso: resolved.toIso,
+    });
     setFilters({
       search: '',
       source: '',
       endpoint_id: '',
       status: '',
       event_type: '',
-      from: '',
-      to: '',
+      from: resolved.fromIso,
+      to: resolved.toIso,
       payload_filter: '',
     });
+  }, []);
+
+  const handleTimeRangeChange = useCallback((next: TimeRangeState) => {
+    persistTimeRange(next);
+    setTimeRange(next);
+    setPage(1);
+  }, []);
+
+  const handleSwitchWorkspace = useCallback((slug: string) => {
+    const normalized = (slug || 'default').trim().toLowerCase();
+    setActiveWorkspace(normalized);
+    setActiveWorkspaceSlugState(normalized);
+    setSelectedEventId(null);
+    resetEventFilters();
     setPage(1);
     setEvents([]);
     setTotalEvents(0);
-  }, []);
+  }, [resetEventFilters]);
 
   const handleWorkspacesChanged = useCallback(
     (nextSlug?: string) => {
@@ -429,17 +474,7 @@ export default function App() {
   const handleLoginSuccess = (user: AuthUserInfo) => {
     setCurrentUser(user);
     setAuthEnabled(true);
-    setEventFilterState(DEFAULT_EVENT_FILTER_STATE);
-    setFilters({
-      search: '',
-      source: '',
-      endpoint_id: '',
-      status: '',
-      event_type: '',
-      from: '',
-      to: '',
-      payload_filter: '',
-    });
+    resetEventFilters();
     setPage(1);
     if (user.must_change_password) {
       navigate({ page: 'retry', subTab: 'account' }, true);
@@ -455,17 +490,7 @@ export default function App() {
     setCurrentUser(null);
     setEvents([]);
     setTotalEvents(0);
-    setEventFilterState(DEFAULT_EVENT_FILTER_STATE);
-    setFilters({
-      search: '',
-      source: '',
-      endpoint_id: '',
-      status: '',
-      event_type: '',
-      from: '',
-      to: '',
-      payload_filter: '',
-    });
+    resetEventFilters();
     setPage(1);
   };
 
@@ -520,12 +545,14 @@ export default function App() {
       systemStatus={systemStatus}
       pageTitle={meta.title}
       pageSubtitle={meta.subtitle}
+      timeRange={!selectedEventId && (currentPage === 'events' || currentPage === 'stats') ? timeRange : undefined}
+      onTimeRangeChange={!selectedEventId && (currentPage === 'events' || currentPage === 'stats') ? handleTimeRangeChange : undefined}
     >
       {selectedEventId && <EventDetail key={`${activeWorkspaceSlug}:${selectedEventId}`} eventId={selectedEventId} onBack={handleBackToEvents} />}
 
       {!selectedEventId && currentPage === 'events' && (
         <>
-          <StatsCards stats={stats} />
+          <StatsCards stats={stats} rangeLabel={timeRangeLabel(timeRange)} />
           <EventList
             key={activeWorkspaceSlug}
             events={events}
@@ -535,6 +562,8 @@ export default function App() {
             sources={sources}
             endpoints={endpoints}
             initialFilterState={eventFilterState}
+            timeRange={timeRange}
+            onTimeRangeChange={handleTimeRangeChange}
             onFilterStateChange={setEventFilterState}
             onPageChange={setPage}
             onFilterChange={setFilters}
@@ -639,7 +668,12 @@ export default function App() {
       )}
 
       {!selectedEventId && currentPage === 'stats' && (
-        <Analytics key={activeWorkspaceSlug} stats={stats} onSelectEvent={handleSelectEvent} />
+        <Analytics
+          key={activeWorkspaceSlug}
+          stats={stats}
+          timeRange={timeRange}
+          onSelectEvent={handleSelectEvent}
+        />
       )}
     </Layout>
   );

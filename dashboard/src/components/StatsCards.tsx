@@ -1,11 +1,13 @@
 import { ActivityIcon, AlertTriangleIcon, ClockIcon, TargetIcon } from './Icons.tsx';
+import { formatBucketLabel } from '../utils/timeRange.ts';
 
 interface StatsCardsProps {
   stats: any;
   expandedChart?: boolean;
+  rangeLabel?: string;
 }
 
-export function StatsCards({ stats, expandedChart = false }: StatsCardsProps) {
+export function StatsCards({ stats, expandedChart = false, rangeLabel }: StatsCardsProps) {
   if (!stats) return null;
 
   const events: { hour: string; count: number }[] = stats.events_per_hour || [];
@@ -13,6 +15,11 @@ export function StatsCards({ stats, expandedChart = false }: StatsCardsProps) {
   const maxCount = Math.max(...counts, 1);
   const chartHeight = expandedChart ? 140 : 48;
   const chartWidth = expandedChart ? 640 : 280;
+  const grain = stats.bucket === 'day' ? 'day' : 'hour';
+  const volumeLabel = !rangeLabel || rangeLabel === 'All time'
+    ? 'Volume (Last 24h)'
+    : `Volume (${rangeLabel})`;
+  const peakUnit = grain === 'day' ? '/day' : '/hr';
 
   const points = events
     .map((h, i) => {
@@ -27,9 +34,9 @@ export function StatsCards({ stats, expandedChart = false }: StatsCardsProps) {
   const chartCard = events.length > 0 && (
     <div className={`stat-card ${expandedChart ? '' : 'kpi-strip-chart'}`} style={{ gap: '8px' }}>
       <div className="stat-label">
-        <span>Volume (Last 24h)</span>
+        <span>{volumeLabel}</span>
         <span className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-          Peak {maxCount}/hr
+          Peak {maxCount}{peakUnit}
         </span>
       </div>
       <div style={{ width: '100%', height: expandedChart ? '150px' : '50px' }}>
@@ -61,8 +68,8 @@ export function StatsCards({ stats, expandedChart = false }: StatsCardsProps) {
       </div>
       {expandedChart && (
         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: 'var(--text-muted)' }}>
-          <span>{events[0]?.hour?.slice(11, 16) || '24h ago'}</span>
-          <span>{events[Math.floor(events.length / 2)]?.hour?.slice(11, 16) || '12h ago'}</span>
+          <span>{formatBucketLabel(events[0]?.hour) || 'Start'}</span>
+          <span>{formatBucketLabel(events[Math.floor(events.length / 2)]?.hour) || ''}</span>
           <span>Now</span>
         </div>
       )}
@@ -78,7 +85,9 @@ export function StatsCards({ stats, expandedChart = false }: StatsCardsProps) {
         </div>
         <div className="stat-value">{stats.total_events.toLocaleString()}</div>
         <div className="stat-meta" style={{ color: 'var(--success-text)' }}>
-          +{stats.events_today.toLocaleString()} today
+          {rangeLabel && rangeLabel !== 'All time'
+            ? rangeLabel
+            : `+${stats.events_today.toLocaleString()} today`}
         </div>
       </div>
 

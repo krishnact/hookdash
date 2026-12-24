@@ -5,9 +5,16 @@ import { SideDrawer } from './SideDrawer.tsx';
 import { StatusBadge } from './StatusBadge.tsx';
 import { PlugIcon, RefreshIcon, SearchIcon, SendIcon, XIcon } from './Icons.tsx';
 import { endpointLabel } from '../utils/artifact-label.ts';
+import {
+  formatBucketLabel,
+  timeRangeLabel,
+  timeRangeQuery,
+  type TimeRangeState,
+} from '../utils/timeRange.ts';
 
 interface AnalyticsProps {
   stats: any;
+  timeRange: TimeRangeState;
   onSelectEvent?: (id: string) => void;
 }
 
@@ -61,6 +68,7 @@ function HourlyAreaChart({ points, label }: { points: HourlyPoint[]; label: stri
   const w = 600;
   const h = 130;
   const max = Math.max(...points.map((p) => p.count), 1);
+  const grain = points[0]?.hour && points[0].hour.length <= 10 ? 'day' : 'hour';
   const poly = points
     .map((p, idx) => {
       const x = (idx / Math.max(points.length - 1, 1)) * w;
@@ -74,7 +82,7 @@ function HourlyAreaChart({ points, label }: { points: HourlyPoint[]; label: stri
     <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '12px 14px' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11.5px', color: 'var(--text-secondary)', marginBottom: '8px' }}>
         <span>{label}</span>
-        <span className="mono" style={{ color: 'var(--text-muted)' }}>Peak {max}/hr</span>
+        <span className="mono" style={{ color: 'var(--text-muted)' }}>Peak {max}/{grain === 'day' ? 'day' : 'hr'}</span>
       </div>
       <div style={{ width: '100%', height: '130px' }}>
         <svg viewBox={`0 0 ${w} ${h}`} width="100%" height="100%" preserveAspectRatio="none">
@@ -85,8 +93,8 @@ function HourlyAreaChart({ points, label }: { points: HourlyPoint[]; label: stri
         </svg>
       </div>
       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '10.5px', color: 'var(--text-muted)', marginTop: '4px' }}>
-        <span>{points[0]?.hour?.slice(11, 16) || '24h ago'} UTC</span>
-        <span>{points[Math.floor(points.length / 2)]?.hour?.slice(11, 16) || '12h ago'} UTC</span>
+        <span>{formatBucketLabel(points[0]?.hour) || 'Start'} UTC</span>
+        <span>{formatBucketLabel(points[Math.floor(points.length / 2)]?.hour) || ''} UTC</span>
         <span>Now</span>
       </div>
     </div>
@@ -143,7 +151,8 @@ function StatusStackedBar({
   );
 }
 
-export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
+export function Analytics({ stats, timeRange, onSelectEvent }: AnalyticsProps) {
+  const rangeLabel = timeRangeLabel(timeRange);
   const [breakdown, setBreakdown] = useState<{ sources: any[]; endpoints: any[] }>({
     sources: [],
     endpoints: [],
@@ -160,7 +169,7 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
   const loadBreakdown = useCallback(async () => {
     try {
       setLoading(true);
-      const res = await api.getStatsBreakdown();
+      const res = await api.getStatsBreakdown(timeRangeQuery(timeRange));
       setBreakdown({
         sources: Array.isArray(res?.sources) ? res.sources : [],
         endpoints: Array.isArray(res?.endpoints) ? res.endpoints : [],
@@ -170,7 +179,7 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [timeRange.preset, timeRange.fromIso, timeRange.toIso]);
 
   useEffect(() => {
     loadBreakdown();
@@ -181,10 +190,11 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
     setDetail(null);
     setDetailLoading(true);
     try {
+      const query = timeRangeQuery(timeRange);
       const data =
         kind === 'source'
-          ? await api.getSourceStatsDetail(id)
-          : await api.getEndpointStatsDetail(id);
+          ? await api.getSourceStatsDetail(id, query)
+          : await api.getEndpointStatsDetail(id, query);
       setDetail(data);
     } catch (err) {
       console.error('Failed to load stats detail:', err);
@@ -234,7 +244,7 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }} className="animate-fade-in">
-      <StatsCards stats={stats} />
+      <StatsCards stats={stats} rangeLabel={rangeLabel} />
 
       {/* Filter & Sort Toolbar */}
       <div className="card">
@@ -381,7 +391,7 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
                       {src.total_events.toLocaleString()}
                       <span style={{ fontSize: '11.5px', fontWeight: 400, color: 'var(--text-muted)', marginLeft: '5px' }}>events</span>
                     </span>
-                    <span style={{ fontSize: '11px', color: 'var(--success-text)' }}>+{src.events_24h} / 24h</span>
+                    <span style={{ fontSize: '11px', color: 'var(--success-text)' }}>+{src.events_24h} / {rangeLabel}</span>
                   </div>
 
                   <div style={{ width: '100%' }}>
@@ -487,7 +497,7 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
                       {ep.total_deliveries.toLocaleString()}
                       <span style={{ fontSize: '11.5px', fontWeight: 400, color: 'var(--text-muted)', marginLeft: '5px' }}>deliveries</span>
                     </span>
-                    <span style={{ fontSize: '11px', color: 'var(--accent-icon)' }}>{ep.deliveries_24h} / 24h</span>
+                    <span style={{ fontSize: '11px', color: 'var(--accent-icon)' }}>{ep.deliveries_24h} / {rangeLabel}</span>
                   </div>
 
                   <div style={{ width: '100%' }}>
@@ -572,7 +582,7 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
                 <div className="stat-card">
                   <span className="stat-label">Events</span>
                   <span className="stat-value" style={{ fontSize: '18px' }}>{detail.summary.total_events.toLocaleString()}</span>
-                  <span className="stat-meta">{detail.summary.events_24h} / 24h</span>
+                  <span className="stat-meta">{detail.summary.events_24h} / {rangeLabel}</span>
                 </div>
                 <div className="stat-card">
                   <span className="stat-label">Success Rate</span>
@@ -597,7 +607,7 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
                 </div>
               </div>
 
-              <HourlyAreaChart points={detail.events_per_hour} label="Incoming Events (Last 24h)" />
+              <HourlyAreaChart points={detail.events_per_hour} label={`Incoming Events (${rangeLabel})`} />
 
               <div className="card card-body">
                 <StatusStackedBar
@@ -690,7 +700,7 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
                 <div className="stat-card">
                   <span className="stat-label">Deliveries</span>
                   <span className="stat-value" style={{ fontSize: '18px' }}>{detail.summary.total_deliveries.toLocaleString()}</span>
-                  <span className="stat-meta">{detail.summary.deliveries_24h} / 24h</span>
+                  <span className="stat-meta">{detail.summary.deliveries_24h} / {rangeLabel}</span>
                 </div>
                 <div className="stat-card">
                   <span className="stat-label">Success Rate</span>
@@ -715,7 +725,7 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
                 </div>
               </div>
 
-              <HourlyAreaChart points={detail.deliveries_per_hour} label="Deliveries (Last 24h)" />
+              <HourlyAreaChart points={detail.deliveries_per_hour} label={`Deliveries (${rangeLabel})`} />
 
               <div className="card card-body">
                 <StatusStackedBar

@@ -14,6 +14,8 @@ import {
   SettingsIcon,
 } from './Icons.tsx';
 import { ThemeSelector } from './ThemeSelector.tsx';
+import { TimeRangePicker } from './TimeRangePicker.tsx';
+import type { TimeRangeState } from '../utils/timeRange.ts';
 
 import type { AuthUserInfo } from './AccountSettings.tsx';
 import type { WorkspaceSummary } from './WorkspaceSettings.tsx';
@@ -51,6 +53,8 @@ interface LayoutProps {
   } | null;
   pageTitle: string;
   pageSubtitle: string;
+  timeRange?: TimeRangeState;
+  onTimeRangeChange?: (next: TimeRangeState) => void;
   children: React.ReactNode;
 }
 
@@ -100,10 +104,13 @@ export function Layout({
   systemStatus,
   pageTitle,
   pageSubtitle,
+  timeRange,
+  onTimeRangeChange,
   children,
 }: LayoutProps) {
   const sysMode = systemStatus?.system?.mode;
   const isSystemDown = sysMode === 'draining' || sysMode === 'shutting_down' || systemStatus?.status === 'unhealthy';
+  const feedLabel = updatesPaused ? 'Paused' : sseConnected ? 'Feed Connected' : 'Offline';
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -325,6 +332,9 @@ export function Layout({
             <p className="topbar-subtitle">{pageSubtitle}</p>
           </div>
           <div className="topbar-actions">
+            {timeRange && onTimeRangeChange && (
+              <TimeRangePicker value={timeRange} onChange={onTimeRangeChange} />
+            )}
             <ThemeSelector />
             {isSystemDown && (
               <button
@@ -343,12 +353,14 @@ export function Layout({
               </button>
             )}
             <span
-              className={`badge ${
-                updatesPaused ? 'badge-pending' : sseConnected ? 'badge-success' : 'badge-neutral'
+              className={`feed-status ${
+                updatesPaused ? 'feed-status-paused' : sseConnected ? 'feed-status-connected' : 'feed-status-offline'
               }`}
+              aria-label={feedLabel}
+              tabIndex={0}
             >
-              <span className="badge-dot" />
-              {updatesPaused ? 'Paused' : sseConnected ? 'Feed Connected' : 'Offline'}
+              <span className="feed-status-dot" />
+              <span className="feed-status-tooltip">{feedLabel}</span>
             </span>
           </div>
         </header>

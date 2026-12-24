@@ -146,6 +146,9 @@ export interface Stats {
   events_per_hour: { hour: string; count: number }[];
   top_sources: { name: string; count: number }[];
   top_event_types: { type: string; count: number }[];
+  range_from?: string | null;
+  range_to?: string | null;
+  bucket?: 'hour' | 'day';
 }
 
 // ─── Config Types ───────────────────────────────────────────────

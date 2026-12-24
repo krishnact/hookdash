@@ -49,6 +49,42 @@ describe('analytics per-source and per-endpoint stats API', () => {
     expect(body.endpoints).toHaveLength(0);
   });
 
+  it('applies from/to to breakdown queries and returns range-sized sparklines', async () => {
+    dbQuery
+      .mockResolvedValueOnce({
+        rows: [
+          { id: 'src_1', name: 'stripe', provider: 'stripe', active: 1, has_signing_secret: 1, auth_token_count: 1, rate_limit_count: null, rate_limit_window_sec: null, endpoint_count: 1, total_events: 4, events_today: 1, events_24h: 4, invalid_signatures: 0, last_event_at: new Date().toISOString() },
+        ],
+      })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({
+        rows: [
+          { id: 'ep_1', url: 'https://api.test/stripe', source_id: 'src_1', source_name: 'stripe', active: 1, circuit_state: 'closed', drain_policy: 'fifo', max_in_flight: 5, rate_limit_count: null, rate_limit_window_sec: null, batch_size: null, batch_window_ms: null, total_deliveries: 4, deliveries_24h: 4, success_count: 4, pending_count: 0, retrying_count: 0, failed_count: 0, dead_count: 0, last_delivery_at: new Date().toISOString(), last_error: null },
+        ],
+      })
+      .mockResolvedValueOnce({ rows: [] });
+
+    const from = '2026-12-16T00:00:00.000Z';
+    const to = '2026-12-23T00:00:00.000Z';
+    const res = await app.inject({ method: 'GET', url: `/api/stats/breakdown?from=${from}&to=${to}` });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.bucket).toBe('day');
+    expect(body.sources[0].events_24h).toBe(4);
+    expect(body.sources[0].sparkline_24h.length).toBeGreaterThan(1);
+    expect(body.endpoints[0].deliveries_24h).toBe(4);
+    const sourceSql = String(dbQuery.mock.calls[0]?.[0] ?? '');
+    expect(sourceSql).toContain('e.received_at >=');
+    expect(dbQuery.mock.calls[0]?.[1]).toEqual(expect.arrayContaining([from, to]));
+  });
+
+  it('rejects an invalid stats time range', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/stats?from=not-a-date' });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toMatch(/ISO timestamps/);
+  });
+
   it('returns 404 when source or endpoint detail does not exist', async () => {
     dbQuery.mockResolvedValue({ rows: [] });
     const srcRes = await app.inject({ method: 'GET', url: '/api/stats/sources/missing' });
