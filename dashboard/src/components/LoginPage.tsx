@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api/client.ts';
 import { GITHUB_REPO_URL } from '../utils/project.ts';
 import { AlertTriangleIcon, KeyIcon, ShieldCheckIcon } from './Icons.tsx';
+import { ThemeSelector } from './ThemeSelector.tsx';
 
 interface PublicOidcProvider {
   id: string;
@@ -84,11 +85,21 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
       style={{
         minHeight: '100dvh',
         display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '24px',
+        flexDirection: 'column',
       }}
     >
+      <div className="login-theme-bar">
+        <ThemeSelector />
+      </div>
+      <div
+        style={{
+          flex: 1,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '24px',
+        }}
+      >
       <div style={{ width: '100%', maxWidth: '410px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
       <div className="card">
         <div className="card-header" style={{ padding: '20px 22px' }}>
@@ -203,6 +214,7 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
       >
         GitHub
       </a>
+      </div>
       </div>
     </div>
   );

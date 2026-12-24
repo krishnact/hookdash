@@ -358,7 +358,7 @@ export function AuthTokens({ sources, onChanged }: AuthTokensProps) {
                           <div className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
                             {tok.token_prefix}…
                             {tok.expires_at && (
-                              <span style={{ marginLeft: '6px', color: tok.expired ? '#f87171' : 'var(--text-muted)' }}>
+                              <span style={{ marginLeft: '6px', color: tok.expired ? 'var(--error-text)' : 'var(--text-muted)' }}>
                                 · {tok.expired ? 'Expired' : `Exp ${new Date(tok.expires_at).toLocaleDateString()}`}
                               </span>
                             )}
@@ -392,7 +392,7 @@ export function AuthTokens({ sources, onChanged }: AuthTokensProps) {
                             >
                               <span
                                 className="badge-dot"
-                                style={{ background: tok.active ? 'var(--success-color)' : '#71717a' }}
+                                style={{ background: tok.active ? 'var(--success-color)' : 'var(--text-muted)' }}
                               />
                               {tok.active ? 'Enabled' : 'Disabled'}
                             </button>
@@ -422,7 +422,7 @@ export function AuthTokens({ sources, onChanged }: AuthTokensProps) {
                             <button
                               type="button"
                               className="btn btn-ghost btn-xs"
-                              style={{ color: '#f87171' }}
+                              style={{ color: 'var(--error-text)' }}
                               onClick={() => handleDelete(tok)}
                               title="Delete token"
                             >

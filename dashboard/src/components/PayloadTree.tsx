@@ -76,12 +76,12 @@ interface PayloadTreeProps {
 }
 
 function typeBadgeColor(val: unknown): string {
-  if (val === null) return '#a1a1aa';
-  if (typeof val === 'string') return '#34d399';
-  if (typeof val === 'number') return '#60a5fa';
-  if (typeof val === 'boolean') return '#f59e0b';
-  if (Array.isArray(val)) return '#c084fc';
-  return '#94a3b8';
+  if (val === null) return 'var(--payload-null)';
+  if (typeof val === 'string') return 'var(--payload-string)';
+  if (typeof val === 'number') return 'var(--payload-number)';
+  if (typeof val === 'boolean') return 'var(--payload-boolean)';
+  if (Array.isArray(val)) return 'var(--payload-array)';
+  return 'var(--payload-object)';
 }
 
 function valueSummary(val: unknown): string {
@@ -142,7 +142,7 @@ function TreeNode({ label, path, value, depth, insertMode, onInsertSnippet, root
           transition: 'background 0.1s ease',
         }}
         onMouseEnter={(e) => {
-          (e.currentTarget as HTMLDivElement).style.background = 'rgba(59, 130, 246, 0.12)';
+          (e.currentTarget as HTMLDivElement).style.background = 'var(--accent-soft)';
         }}
         onMouseLeave={(e) => {
           (e.currentTarget as HTMLDivElement).style.background = 'transparent';
@@ -174,7 +174,7 @@ function TreeNode({ label, path, value, depth, insertMode, onInsertSnippet, root
         ) : (
           <span style={{ width: '12px', flexShrink: 0 }} />
         )}
-        <span style={{ color: '#e4e4e7', fontWeight: 500 }}>{label}</span>
+        <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>{label}</span>
         <span style={{ color: 'var(--text-muted)' }}>:</span>
         <span
           style={{

@@ -41,11 +41,11 @@ export function EventInputDetails({ event }: EventInputDetailsProps) {
               <div className="field-hint">Signature</div>
               <div style={{ marginTop: '2px' }}>
                 {event.signature_valid === 1 ? (
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#34d399', fontSize: '12px' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: 'var(--success-text)', fontSize: '12px' }}>
                     <ShieldCheckIcon size={13} /> Valid
                   </span>
                 ) : event.signature_valid === 0 ? (
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#f87171', fontSize: '12px' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: 'var(--error-text)', fontSize: '12px' }}>
                     <ShieldAlertIcon size={13} /> Invalid
                   </span>
                 ) : (

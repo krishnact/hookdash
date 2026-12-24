@@ -232,7 +232,7 @@ export function RouterList({ onCreate, onEdit, onImported, isAdmin = true }: Rou
         </div>
 
         {error && (
-          <div style={{ padding: '12px 18px', color: '#f87171', fontSize: '12px' }}>{error}</div>
+          <div style={{ padding: '12px 18px', color: 'var(--error-text)', fontSize: '12px' }}>{error}</div>
         )}
 
         <div className="table-wrap">
@@ -301,7 +301,7 @@ export function RouterList({ onCreate, onEdit, onImported, isAdmin = true }: Rou
                         className={`toggle-pill ${router.active ? 'toggle-pill-active' : ''}`}
                         aria-label={router.active ? `Disable router ${router.name}` : `Enable router ${router.name}`}
                       >
-                        <span className="badge-dot" style={{ background: router.active ? 'var(--success-color)' : '#71717a' }} />
+                        <span className="badge-dot" style={{ background: router.active ? 'var(--success-color)' : 'var(--text-muted)' }} />
                         {router.active ? 'Enabled' : 'Disabled'}
                       </button>
                     </td>
@@ -341,7 +341,7 @@ export function RouterList({ onCreate, onEdit, onImported, isAdmin = true }: Rou
                           <button
                             type="button"
                             className="btn btn-ghost btn-xs"
-                            style={{ color: '#f87171' }}
+                            style={{ color: 'var(--error-text)' }}
                             onClick={() => handleDelete(router)}
                             disabled={Boolean(router.is_locked)}
                             title={router.is_locked ? 'Locked — unlock first to delete' : 'Delete router'}

@@ -450,7 +450,7 @@ export function RetrySettings({
                     {schedulePreview.map((row) => (
                       <tr key={row.attempt}>
                         <td className="mono" style={{ color: 'var(--text-secondary)' }}>#{row.attempt}</td>
-                        <td className="mono" style={{ color: '#60a5fa', fontSize: '12px' }}>
+                        <td className="mono" style={{ color: 'var(--accent-icon)', fontSize: '12px' }}>
                           {form.retry_jitter_factor > 0
                             ? `${formatDuration(row.minDelayMs)} – ${formatDuration(row.maxDelayMs)}`
                             : formatDuration(row.minDelayMs)}

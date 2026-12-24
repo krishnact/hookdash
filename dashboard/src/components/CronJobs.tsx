@@ -296,7 +296,7 @@ export function CronJobs({ sources }: CronJobsProps) {
                             className={`toggle-pill ${job.enabled ? 'toggle-pill-active' : ''}`}
                             onClick={() => handleToggle(job)}
                           >
-                            <span className="badge-dot" style={{ background: job.enabled ? 'var(--success-color)' : '#71717a' }} />
+                            <span className="badge-dot" style={{ background: job.enabled ? 'var(--success-color)' : 'var(--text-muted)' }} />
                             {job.enabled ? 'On' : 'Off'}
                           </button>
                         </td>
@@ -311,7 +311,7 @@ export function CronJobs({ sources }: CronJobsProps) {
                             <button type="button" className="btn btn-ghost btn-xs" onClick={() => startEdit(job)} title="Edit job">
                               <EditIcon size={12} />
                             </button>
-                            <button type="button" className="btn btn-ghost btn-xs" style={{ color: '#f87171' }} onClick={() => handleDelete(job)} title="Delete job">
+                            <button type="button" className="btn btn-ghost btn-xs" style={{ color: 'var(--error-text)' }} onClick={() => handleDelete(job)} title="Delete job">
                               <TrashIcon size={12} />
                             </button>
                           </div>
@@ -359,7 +359,7 @@ export function CronJobs({ sources }: CronJobsProps) {
                             </span>
                           </td>
                           <td className="mono" style={{ fontSize: '11.5px' }}>{r.duration_ms}ms</td>
-                          <td className="mono" style={{ fontSize: '11px', color: r.error ? '#fca5a5' : 'var(--text-muted)', wordBreak: 'break-word', maxWidth: '300px' }}>
+                          <td className="mono" style={{ fontSize: '11px', color: r.error ? 'var(--error-text-strong)' : 'var(--text-muted)', wordBreak: 'break-word', maxWidth: '300px' }}>
                             {r.error || r.output || '—'}
                           </td>
                         </tr>
@@ -401,7 +401,7 @@ export function CronJobs({ sources }: CronJobsProps) {
                   </button>
                 ))}
               </div>
-              {scheduleError && <span style={{ fontSize: '11px', color: '#f87171' }}>{scheduleError}</span>}
+              {scheduleError && <span style={{ fontSize: '11px', color: 'var(--error-text)' }}>{scheduleError}</span>}
               {nextRunsPreview && nextRunsPreview.length > 0 && (
                 <span className="field-hint mono">
                   Next: {new Date(nextRunsPreview[0]).toLocaleString()}

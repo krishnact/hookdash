@@ -271,7 +271,7 @@ export function UserManagement() {
                           className="btn btn-ghost btn-xs"
                           onClick={() => handleDelete(u)}
                           title="Delete user"
-                          style={{ color: '#f87171' }}
+                          style={{ color: 'var(--error-text)' }}
                         >
                           <TrashIcon size={12} />
                         </button>

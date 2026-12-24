@@ -787,7 +787,7 @@ export function EventList({
               className={`btn btn-sm ${filtersExpanded || advancedFilterCount > 0 ? 'btn-secondary' : 'btn-ghost'}`}
               style={
                 advancedFilterCount > 0
-                  ? { borderColor: 'var(--accent-border)', color: '#93c5fd' }
+                  ? { borderColor: 'var(--accent-border)', color: 'var(--accent-text)' }
                   : undefined
               }
               onClick={() => setFiltersExpanded((prev) => !prev)}
@@ -948,7 +948,7 @@ export function EventList({
               />
             </label>
             {invalidDateRange && (
-              <span style={{ fontSize: '11.5px', color: '#f87171' }}>
+              <span style={{ fontSize: '11.5px', color: 'var(--error-text)' }}>
                 “From” must be earlier than “To”.
               </span>
             )}
@@ -1082,7 +1082,7 @@ export function EventList({
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', fontSize: '12.5px' }}>
-            <strong style={{ color: '#dbeafe' }}>
+            <strong style={{ color: 'var(--accent-text-strong)' }}>
               {selectAllMatching
                 ? `All ${total.toLocaleString()} matching events selected`
                 : `${effectiveSelectedCount.toLocaleString()} selected`}
@@ -1092,7 +1092,7 @@ export function EventList({
               <button
                 type="button"
                 className="btn btn-secondary btn-xs"
-                style={{ borderColor: 'var(--accent-border)', color: '#93c5fd' }}
+                style={{ borderColor: 'var(--accent-border)', color: 'var(--accent-text)' }}
                 onClick={() => setSelectAllMatching(true)}
                 disabled={busy}
               >
@@ -1101,7 +1101,7 @@ export function EventList({
             )}
 
             {selectAllMatching && (
-              <span style={{ fontSize: '11.5px', color: '#93c5fd' }}>
+              <span style={{ fontSize: '11.5px', color: 'var(--accent-text)' }}>
                 Includes off-page events matching the active filter
               </span>
             )}
@@ -1128,7 +1128,7 @@ export function EventList({
             <button
               type="button"
               className="btn btn-secondary btn-xs"
-              style={{ borderColor: 'var(--error-border)', color: '#fca5a5' }}
+              style={{ borderColor: 'var(--error-border)', color: 'var(--error-text-strong)' }}
               onClick={handleBulkStopProcessing}
               disabled={busy}
             >
@@ -1138,7 +1138,7 @@ export function EventList({
             <button
               type="button"
               className="btn btn-secondary btn-xs"
-              style={{ borderColor: 'var(--error-border)', color: '#f87171' }}
+              style={{ borderColor: 'var(--error-border)', color: 'var(--error-text)' }}
               onClick={handleBulkDeleteEvents}
               disabled={busy}
             >
@@ -1300,7 +1300,7 @@ export function EventList({
                     key={ev.id}
                     className="clickable"
                     onClick={() => onSelectEvent(ev.id)}
-                    style={isSelected ? { background: 'rgba(59, 130, 246, 0.08)' } : undefined}
+                    style={isSelected ? { background: 'var(--accent-soft)' } : undefined}
                   >
                     <td
                       style={{ width: '36px', paddingRight: '4px' }}
@@ -1367,7 +1367,7 @@ export function EventList({
                             className="mono"
                             style={{
                               fontSize: '12px',
-                              color: failedAttempt ? '#f87171' : 'var(--text-secondary)',
+                              color: failedAttempt ? 'var(--error-text)' : 'var(--text-secondary)',
                             }}
                           >
                             {attemptClock.timeStr}

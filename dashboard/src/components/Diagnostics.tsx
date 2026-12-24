@@ -422,7 +422,7 @@ export function Diagnostics({
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
-                    style={{ borderColor: 'var(--error-border)', color: '#fca5a5' }}
+                    style={{ borderColor: 'var(--error-border)', color: 'var(--error-text-strong)' }}
                     onClick={handleDrain}
                     disabled={busy}
                   >
@@ -469,7 +469,7 @@ export function Diagnostics({
               <div style={{ display: 'flex', gap: '14px', fontSize: '12px', color: 'var(--text-secondary)', flexWrap: 'wrap' }}>
                 <span>
                   PostgreSQL:{' '}
-                  <strong style={{ color: sysStatus.checks?.postgres?.ok ? '#34d399' : '#f87171' }}>
+                  <strong style={{ color: sysStatus.checks?.postgres?.ok ? 'var(--success-text)' : 'var(--error-text)' }}>
                     {sysStatus.checks?.postgres?.ok
                       ? `OK (${sysStatus.checks.postgres.latency_ms ?? 0}ms)`
                       : 'Down'}
@@ -544,7 +544,7 @@ export function Diagnostics({
             </div>
             <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
               <div className="field-hint">Worker Errors</div>
-              <div className="mono" style={{ fontSize: '18px', fontWeight: 600, marginTop: '2px', color: worker.total_errors > 0 ? '#f87171' : 'var(--text-primary)' }}>
+              <div className="mono" style={{ fontSize: '18px', fontWeight: 600, marginTop: '2px', color: worker.total_errors > 0 ? 'var(--error-text)' : 'var(--text-primary)' }}>
                 {worker.total_errors}
               </div>
               <div className="field-hint mono">{worker.total_dispatched.toLocaleString()} dispatched</div>
@@ -562,7 +562,7 @@ export function Diagnostics({
             Due Now
             <HelpTooltip label="Due Now" text="Queued deliveries that are eligible to send right now. If this stays high while in-flight slots are free, click Wake Worker." />
           </span>
-          <span className="stat-value" style={{ color: summary.due_now > 0 ? '#fbbf24' : 'var(--text-primary)' }}>
+          <span className="stat-value" style={{ color: summary.due_now > 0 ? 'var(--warning-text)' : 'var(--text-primary)' }}>
             {summary.due_now.toLocaleString()}
           </span>
           <span className="stat-meta">of {summary.total_queued.toLocaleString()} queued</span>
@@ -573,7 +573,7 @@ export function Diagnostics({
             Deferred (Timer)
             <HelpTooltip label="Deferred" text="Queued deliveries excluded from due counts until a future time. That timer is the initial delivery delay, a rate-limit deferral, or retry backoff." />
           </span>
-          <span className="stat-value" style={{ color: summary.deferred_future > 0 ? '#60a5fa' : 'var(--text-primary)' }}>
+          <span className="stat-value" style={{ color: summary.deferred_future > 0 ? 'var(--accent-icon)' : 'var(--text-primary)' }}>
             {summary.deferred_future.toLocaleString()}
           </span>
           <span className="stat-meta">
@@ -588,7 +588,7 @@ export function Diagnostics({
             Circuit Open
             <HelpTooltip label="Circuit Open" text="Queued deliveries paused because the target endpoint failed repeatedly and opened its circuit breaker." />
           </span>
-          <span className="stat-value" style={{ color: summary.blocked_circuit_open > 0 ? '#f87171' : 'var(--text-primary)' }}>
+          <span className="stat-value" style={{ color: summary.blocked_circuit_open > 0 ? 'var(--error-text)' : 'var(--text-primary)' }}>
             {summary.blocked_circuit_open.toLocaleString()}
           </span>
           <span className="stat-meta">Paused during cooldown</span>
@@ -599,7 +599,7 @@ export function Diagnostics({
             Disabled / Orphaned
             <HelpTooltip label="Disabled / Orphaned" text="Queued rows pointing to a disabled endpoint (active=0) or deleted endpoint. Enable the endpoint to resume." />
           </span>
-          <span className="stat-value" style={{ color: summary.blocked_endpoint_inactive + summary.orphaned_endpoint > 0 ? '#f87171' : 'var(--text-primary)' }}>
+          <span className="stat-value" style={{ color: summary.blocked_endpoint_inactive + summary.orphaned_endpoint > 0 ? 'var(--error-text)' : 'var(--text-primary)' }}>
             {(summary.blocked_endpoint_inactive + summary.orphaned_endpoint).toLocaleString()}
           </span>
           <span className="stat-meta">
@@ -660,10 +660,10 @@ export function Diagnostics({
                     <td>{renderBlocker(ep)}</td>
                     <td className="mono">{ep.pending_count}</td>
                     <td className="mono">{ep.retrying_count}</td>
-                    <td className="mono" style={{ color: ep.dead_count > 0 ? '#c4b5fd' : 'var(--text-muted)' }}>
+                    <td className="mono" style={{ color: ep.dead_count > 0 ? 'var(--dead-text)' : 'var(--text-muted)' }}>
                       {ep.dead_count}
                     </td>
-                    <td style={{ maxWidth: '240px', fontSize: '11.5px', color: ep.last_error ? '#fca5a5' : 'var(--text-muted)', wordBreak: 'break-word' }}>
+                    <td style={{ maxWidth: '240px', fontSize: '11.5px', color: ep.last_error ? 'var(--error-text-strong)' : 'var(--text-muted)', wordBreak: 'break-word' }}>
                       {ep.last_error || '—'}
                     </td>
                     <td style={{ textAlign: 'right' }}>
@@ -720,7 +720,7 @@ export function Diagnostics({
                 <button
                   type="button"
                   className="btn btn-secondary btn-xs"
-                  style={{ borderColor: 'var(--error-border)', color: '#fca5a5' }}
+                  style={{ borderColor: 'var(--error-border)', color: 'var(--error-text-strong)' }}
                   onClick={handleEmptyRecycleBin}
                   disabled={busy}
                 >
@@ -746,7 +746,7 @@ export function Diagnostics({
             <div className="kpi-grid-4">
               <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
                 <div className="field-hint">Pending on Disk</div>
-                <div className="mono" style={{ fontSize: '18px', fontWeight: 600, marginTop: '2px', color: data.spool.pending_files > 0 ? '#fbbf24' : 'var(--text-primary)' }}>
+                <div className="mono" style={{ fontSize: '18px', fontWeight: 600, marginTop: '2px', color: data.spool.pending_files > 0 ? 'var(--warning-text)' : 'var(--text-primary)' }}>
                   {data.spool.pending_files.toLocaleString()}{data.spool.counts_approximate ? '+' : ''}
                 </div>
                 <div className="field-hint">
@@ -756,14 +756,14 @@ export function Diagnostics({
               </div>
               <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
                 <div className="field-hint">Drained to PG</div>
-                <div className="mono" style={{ fontSize: '18px', fontWeight: 600, marginTop: '2px', color: '#34d399' }}>
+                <div className="mono" style={{ fontSize: '18px', fontWeight: 600, marginTop: '2px', color: 'var(--success-text)' }}>
                   {data.spool.drained_total.toLocaleString()}
                 </div>
                 <div className="field-hint">{data.spool.written_total.toLocaleString()} spooled · {formatAge(data.spool.last_drain_at)}</div>
               </div>
               <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px 12px' }}>
                 <div className="field-hint">Rejected</div>
-                <div className="mono" style={{ fontSize: '18px', fontWeight: 600, marginTop: '2px', color: data.spool.rejected_files > 0 ? '#f87171' : 'var(--text-primary)' }}>
+                <div className="mono" style={{ fontSize: '18px', fontWeight: 600, marginTop: '2px', color: data.spool.rejected_files > 0 ? 'var(--error-text)' : 'var(--text-primary)' }}>
                   {data.spool.rejected_files.toLocaleString()}{data.spool.counts_approximate ? '+' : ''}
                 </div>
                 <div className="field-hint">
@@ -772,7 +772,7 @@ export function Diagnostics({
               </div>
               <div style={{ background: 'var(--surface-2)', border: `1px solid ${data.spool.recycle_bin_files > 0 ? 'var(--warning-border)' : 'var(--border-color)'}`, borderRadius: '8px', padding: '10px 12px' }}>
                 <div className="field-hint">Recycle Bin</div>
-                <div className="mono" style={{ fontSize: '18px', fontWeight: 600, marginTop: '2px', color: data.spool.recycle_bin_files > 0 ? '#fbbf24' : 'var(--text-primary)' }}>
+                <div className="mono" style={{ fontSize: '18px', fontWeight: 600, marginTop: '2px', color: data.spool.recycle_bin_files > 0 ? 'var(--warning-text)' : 'var(--text-primary)' }}>
                   {Number(data.spool.recycle_bin_files ?? 0).toLocaleString()}{data.spool.counts_approximate ? '+' : ''}
                 </div>
                 <div className="field-hint">
@@ -823,7 +823,7 @@ export function Diagnostics({
                     <td className="mono" style={{ fontSize: '11.5px', color: 'var(--text-secondary)' }}>{pod.hostname} · {pod.pid}</td>
                     <td className="mono">{pod.in_flight_count} / {pod.concurrency}</td>
                     <td className="mono">{pod.total_completed.toLocaleString()}</td>
-                    <td className="mono" style={{ color: pod.total_errors > 0 ? '#f87171' : 'var(--text-muted)' }}>{pod.total_errors}</td>
+                    <td className="mono" style={{ color: pod.total_errors > 0 ? 'var(--error-text)' : 'var(--text-muted)' }}>{pod.total_errors}</td>
                     <td style={{ textAlign: 'right', fontSize: '12px', color: 'var(--text-muted)' }}>{formatAge(pod.last_seen_at)}</td>
                   </tr>
                 ))}
@@ -857,7 +857,7 @@ export function Diagnostics({
                     <td className="mono" style={{ fontSize: '12px' }}>{item.id}</td>
                     <td style={{ wordBreak: 'break-all' }}>{item.endpoint_url}</td>
                     <td className="mono">{item.is_batch ? `${item.batch_size} events` : 'Single'}</td>
-                    <td className="mono" style={{ textAlign: 'right', color: item.elapsed_ms > 10000 ? '#fbbf24' : 'var(--text-secondary)' }}>
+                    <td className="mono" style={{ textAlign: 'right', color: item.elapsed_ms > 10000 ? 'var(--warning-text)' : 'var(--text-secondary)' }}>
                       {formatMs(item.elapsed_ms)}
                     </td>
                   </tr>

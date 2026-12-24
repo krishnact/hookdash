@@ -27,6 +27,11 @@ import {
 import { javascript } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
 import { oneDark } from '@codemirror/theme-one-dark';
+import {
+  THEME_CHANGE_EVENT,
+  getResolvedTheme,
+  type ResolvedTheme,
+} from '../utils/theme.ts';
 
 export interface FieldSuggestion {
   path: string;
@@ -58,52 +63,59 @@ interface CodeEditorProps {
 const HOOKRELAY_DRAG_MIME = 'application/x-hookrelay-field';
 
 const customTheme = EditorView.theme({
-  '&': {
-    backgroundColor: '#0a0b0f',
-    color: '#e4e4e7',
+  '&.cm-editor': {
+    backgroundColor: 'var(--code-bg)',
+    color: 'var(--code-text)',
     fontSize: '12px',
     fontFamily: "var(--font-mono, 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace)",
     borderRadius: '6px',
-    border: '1px solid var(--border-color, rgba(255,255,255,0.08))',
+    border: '1px solid var(--border-color)',
   },
-  '&.cm-focused': {
+  '&.cm-editor.cm-focused': {
     outline: 'none',
-    borderColor: 'var(--accent-color, #3b82f6)',
-    boxShadow: '0 0 0 2px rgba(59, 130, 246, 0.16)',
+    borderColor: 'var(--accent-color)',
+    boxShadow: '0 0 0 2px var(--focus-ring)',
   },
-  '.cm-scroller': {
+  '&.cm-editor .cm-scroller': {
     fontFamily: 'inherit',
     lineHeight: '1.55',
     overflow: 'auto',
   },
-  '.cm-gutters': {
-    backgroundColor: '#0e1017',
-    color: '#52525b',
-    borderRight: '1px solid rgba(255,255,255,0.06)',
+  '&.cm-editor .cm-gutters': {
+    backgroundColor: 'var(--code-gutter-bg)',
+    color: 'var(--code-gutter-text)',
+    borderRight: '1px solid var(--border-subtle)',
     borderTopLeftRadius: '6px',
     borderBottomLeftRadius: '6px',
   },
-  '.cm-activeLine': {
-    backgroundColor: 'rgba(59, 130, 246, 0.06)',
+  '&.cm-editor .cm-activeLine': {
+    backgroundColor: 'var(--accent-soft)',
   },
-  '.cm-activeLineGutter': {
-    backgroundColor: 'rgba(59, 130, 246, 0.12)',
-    color: '#93c5fd',
+  '&.cm-editor .cm-activeLineGutter': {
+    backgroundColor: 'var(--accent-soft)',
+    color: 'var(--accent-text)',
   },
-  '.cm-content': {
+  '&.cm-editor .cm-content': {
     padding: '8px 0',
   },
   '.cm-tooltip.cm-tooltip-autocomplete': {
-    backgroundColor: '#14161e',
-    border: '1px solid rgba(255,255,255,0.12)',
+    backgroundColor: 'var(--popover-bg)',
+    border: '1px solid var(--border-color)',
     borderRadius: '6px',
-    boxShadow: '0 10px 28px rgba(0,0,0,0.55)',
+    boxShadow: 'var(--shadow-lg)',
+    color: 'var(--text-primary)',
   },
   '.cm-tooltip-autocomplete ul li[aria-selected]': {
-    backgroundColor: 'rgba(59, 130, 246, 0.22)',
-    color: '#f4f4f5',
+    backgroundColor: 'var(--accent-soft)',
+    color: 'var(--text-primary)',
   },
 });
+
+function syntaxTheme(resolved: ResolvedTheme) {
+  return resolved === 'dark'
+    ? [oneDark, customTheme]
+    : [syntaxHighlighting(defaultHighlightStyle, { fallback: true }), customTheme];
+}
 
 const BUILTIN_JS_COMPLETIONS = [
   { label: 'payload', type: 'variable', detail: 'Parsed JSON body' },
@@ -154,6 +166,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   const contextSuggestionsRef = useRef<FieldSuggestion[]>(contextSuggestions);
   const extraCompletionsRef = useRef(extraCompletions);
   const readOnlyCompartment = useRef(new Compartment());
+  const themeCompartment = useRef(new Compartment());
   const [dragOver, setDragOver] = useState(false);
 
   onChangeRef.current = onChange;
@@ -254,9 +267,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       indentOnInput(),
       bracketMatching(),
       closeBrackets(),
-      syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-      oneDark,
-      customTheme,
+      themeCompartment.current.of(syntaxTheme(getResolvedTheme())),
       EditorView.theme({
         '&': {
           ...(height ? { height } : {}),
@@ -354,6 +365,18 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       effects: readOnlyCompartment.current.reconfigure(EditorState.readOnly.of(readOnly)),
     });
   }, [readOnly]);
+
+  useEffect(() => {
+    const applyEditorTheme = () => {
+      const view = viewRef.current;
+      if (!view) return;
+      view.dispatch({
+        effects: themeCompartment.current.reconfigure(syntaxTheme(getResolvedTheme())),
+      });
+    };
+    window.addEventListener(THEME_CHANGE_EVENT, applyEditorTheme);
+    return () => window.removeEventListener(THEME_CHANGE_EVENT, applyEditorTheme);
+  }, []);
 
   return (
     <div

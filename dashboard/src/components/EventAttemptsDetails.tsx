@@ -88,8 +88,8 @@ export function EventAttemptsDetails({
                       style={{
                         color:
                           delivery.last_status_code >= 200 && delivery.last_status_code < 300
-                            ? '#34d399'
-                            : '#f87171',
+                            ? 'var(--success-text)'
+                            : 'var(--error-text)',
                       }}
                     >
                       {delivery.last_status_code}
@@ -98,7 +98,7 @@ export function EventAttemptsDetails({
                 )}
                 {completed ? <span>Completed: {completed.toLocaleString()}</span> : null}
                 {nextRetry && delivery.status !== 'success' && delivery.status !== 'dead' ? (
-                  <span style={{ color: '#fbbf24' }}>Next attempt: {nextRetry.toLocaleString()}</span>
+                  <span style={{ color: 'var(--warning-text)' }}>Next attempt: {nextRetry.toLocaleString()}</span>
                 ) : null}
               </div>
 
@@ -107,7 +107,7 @@ export function EventAttemptsDetails({
                   className="mono"
                   style={{
                     fontSize: '11px',
-                    color: '#fca5a5',
+                    color: 'var(--error-text-strong)',
                     background: 'var(--error-soft)',
                     border: '1px solid var(--error-border)',
                     padding: '6px 8px',
@@ -139,7 +139,7 @@ export function EventAttemptsDetails({
                         }}
                       >
                         <span className="mono">#{attempt.attempt}</span>
-                        <span style={{ color: attempt.status === 'success' ? '#34d399' : '#f87171' }}>
+                        <span style={{ color: attempt.status === 'success' ? 'var(--success-text)' : 'var(--error-text)' }}>
                           {attempt.response_status ?? attempt.status}
                         </span>
                         <span style={{ color: 'var(--text-muted)' }}>

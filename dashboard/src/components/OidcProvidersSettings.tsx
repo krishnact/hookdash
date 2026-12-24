@@ -403,7 +403,7 @@ export function OidcProvidersSettings() {
                         <button type="button" className="btn btn-ghost btn-xs" onClick={() => openEdit(p)} title="Edit">
                           <EditIcon size={12} />
                         </button>
-                        <button type="button" className="btn btn-ghost btn-xs" onClick={() => handleDelete(p)} title="Delete" style={{ color: '#f87171' }}>
+                        <button type="button" className="btn btn-ghost btn-xs" onClick={() => handleDelete(p)} title="Delete" style={{ color: 'var(--error-text)' }}>
                           <TrashIcon size={12} />
                         </button>
                       </div>

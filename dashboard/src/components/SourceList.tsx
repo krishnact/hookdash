@@ -342,7 +342,7 @@ export function SourceList({ onSourcesChange, onCreate, onEdit, isAdmin = true }
         </div>
 
           {error && (
-            <div style={{ padding: '12px 18px', color: '#f87171', fontSize: '12px' }}>{error}</div>
+            <div style={{ padding: '12px 18px', color: 'var(--error-text)', fontSize: '12px' }}>{error}</div>
           )}
 
           <div className="table-wrap">
@@ -428,7 +428,7 @@ export function SourceList({ onSourcesChange, onCreate, onEdit, isAdmin = true }
                         <td>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
                             {src.has_signing_secret ? (
-                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#34d399', fontSize: '12px' }}>
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: 'var(--success-text)', fontSize: '12px' }}>
                                 <ShieldCheckIcon size={13} /> Signed
                               </span>
                             ) : (
@@ -471,7 +471,7 @@ export function SourceList({ onSourcesChange, onCreate, onEdit, isAdmin = true }
                             }
                             aria-label={src.active ? `Disable source ${src.name}` : `Enable source ${src.name}`}
                           >
-                            <span className="badge-dot" style={{ background: src.active ? 'var(--success-color)' : '#71717a' }} />
+                            <span className="badge-dot" style={{ background: src.active ? 'var(--success-color)' : 'var(--text-muted)' }} />
                             {src.active ? 'Enabled' : 'Disabled'}
                           </button>
                         </td>
@@ -510,7 +510,7 @@ export function SourceList({ onSourcesChange, onCreate, onEdit, isAdmin = true }
                             <button
                               type="button"
                               className="btn btn-ghost btn-xs"
-                              style={{ color: '#f87171' }}
+                              style={{ color: 'var(--error-text)' }}
                               onClick={() => handleDelete(src)}
                               disabled={Boolean(src.is_locked)}
                               title={src.is_locked ? 'Locked — unlock first to delete' : 'Delete source'}

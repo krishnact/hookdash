@@ -171,7 +171,7 @@ export function Playground({ sources, onInspectEvent, onNavigateToSources }: Pla
                     <button
                       type="button"
                       onClick={onNavigateToSources}
-                      style={{ background: 'none', border: 'none', color: '#60a5fa', cursor: 'pointer', textDecoration: 'underline', padding: 0 }}
+                      style={{ background: 'none', border: 'none', color: 'var(--accent-icon)', cursor: 'pointer', textDecoration: 'underline', padding: 0 }}
                     >
                       Create one in Sources
                     </button>

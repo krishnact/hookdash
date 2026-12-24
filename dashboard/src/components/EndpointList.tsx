@@ -297,7 +297,7 @@ export function EndpointList({ onCreate, onEdit, isAdmin = true }: EndpointListP
         </div>
 
           {error && (
-            <div style={{ padding: '12px 18px', color: '#f87171', fontSize: '12px' }}>{error}</div>
+            <div style={{ padding: '12px 18px', color: 'var(--error-text)', fontSize: '12px' }}>{error}</div>
           )}
 
           <div className="table-wrap">
@@ -478,7 +478,7 @@ export function EndpointList({ onCreate, onEdit, isAdmin = true }: EndpointListP
                             }
                             aria-label={ep.active ? `Disable endpoint ${endpointLabel(ep)}` : `Enable endpoint ${endpointLabel(ep)}`}
                           >
-                            <span className="badge-dot" style={{ background: ep.active ? 'var(--success-color)' : '#71717a' }} />
+                            <span className="badge-dot" style={{ background: ep.active ? 'var(--success-color)' : 'var(--text-muted)' }} />
                             {ep.active ? 'Enabled' : 'Disabled'}
                           </button>
                         </td>
@@ -526,7 +526,7 @@ export function EndpointList({ onCreate, onEdit, isAdmin = true }: EndpointListP
                             <button
                               type="button"
                               className="btn btn-ghost btn-xs"
-                              style={{ color: '#f87171' }}
+                              style={{ color: 'var(--error-text)' }}
                               onClick={() => handleDelete(ep.id)}
                               disabled={Boolean(ep.is_locked)}
                               title={ep.is_locked ? 'Locked — unlock first to delete' : 'Delete endpoint'}

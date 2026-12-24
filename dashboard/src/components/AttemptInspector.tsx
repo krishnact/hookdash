@@ -169,7 +169,7 @@ export function AttemptInspector({ attempt, endpointLabel }: AttemptInspectorPro
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', fontSize: '12px', color: 'var(--text-secondary)' }}>
             <span>
               Result:{' '}
-              <strong style={{ color: attempt.status === 'success' ? '#34d399' : '#f87171' }}>
+              <strong style={{ color: attempt.status === 'success' ? 'var(--success-text)' : 'var(--error-text)' }}>
                 {attempt.status}
               </strong>
             </span>
@@ -192,7 +192,7 @@ export function AttemptInspector({ attempt, endpointLabel }: AttemptInspectorPro
             style={{
               marginTop: '10px',
               fontSize: '11px',
-              color: '#fca5a5',
+              color: 'var(--error-text-strong)',
               background: 'var(--error-soft)',
               border: '1px solid var(--error-border)',
               padding: '6px 8px',

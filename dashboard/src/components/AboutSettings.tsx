@@ -153,7 +153,7 @@ export function AboutSettings() {
             </div>
             <div>
               <div className="field-hint">PostgreSQL</div>
-              <div style={{ marginTop: '4px', color: status?.checks?.postgres?.ok ? '#34d399' : '#f87171', fontWeight: 500 }}>
+              <div style={{ marginTop: '4px', color: status?.checks?.postgres?.ok ? 'var(--success-text)' : 'var(--error-text)', fontWeight: 500 }}>
                 {status?.checks?.postgres?.ok
                   ? `Connected (${status.checks.postgres.latency_ms ?? 0}ms)`
                   : 'Disconnected'}

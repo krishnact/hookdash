@@ -13,6 +13,7 @@ import {
   SendIcon,
   SettingsIcon,
 } from './Icons.tsx';
+import { ThemeSelector } from './ThemeSelector.tsx';
 
 import type { AuthUserInfo } from './AccountSettings.tsx';
 import type { WorkspaceSummary } from './WorkspaceSettings.tsx';
@@ -233,7 +234,7 @@ export function Layout({
                       width: '7px',
                       height: '7px',
                       borderRadius: '50%',
-                      background: updatesPaused ? 'var(--warning-color)' : '#52525b',
+                      background: updatesPaused ? 'var(--warning-color)' : 'var(--inactive-dot)',
                       display: 'inline-block',
                       flexShrink: 0,
                     }
@@ -323,7 +324,8 @@ export function Layout({
             <h1 className="topbar-title">{pageTitle}</h1>
             <p className="topbar-subtitle">{pageSubtitle}</p>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <div className="topbar-actions">
+            <ThemeSelector />
             {isSystemDown && (
               <button
                 type="button"

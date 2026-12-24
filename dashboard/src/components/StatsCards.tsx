@@ -40,8 +40,8 @@ export function StatsCards({ stats, expandedChart = false }: StatsCardsProps) {
               <stop offset="100%" stopColor="var(--accent-color)" stopOpacity="0.0" />
             </linearGradient>
           </defs>
-          <line x1="0" y1={chartHeight / 2} x2={chartWidth} y2={chartHeight / 2} stroke="rgba(255,255,255,0.04)" strokeWidth="1" />
-          <line x1="0" y1={chartHeight - 1} x2={chartWidth} y2={chartHeight - 1} stroke="rgba(255,255,255,0.07)" strokeWidth="1" />
+          <line x1="0" y1={chartHeight / 2} x2={chartWidth} y2={chartHeight / 2} stroke="var(--chart-grid)" strokeWidth="1" />
+          <line x1="0" y1={chartHeight - 1} x2={chartWidth} y2={chartHeight - 1} stroke="var(--chart-grid-strong)" strokeWidth="1" />
           {points && (
             <polygon
               points={filledPoints}
@@ -77,7 +77,7 @@ export function StatsCards({ stats, expandedChart = false }: StatsCardsProps) {
           <ActivityIcon size={14} style={{ color: 'var(--text-muted)' }} />
         </div>
         <div className="stat-value">{stats.total_events.toLocaleString()}</div>
-        <div className="stat-meta" style={{ color: '#34d399' }}>
+        <div className="stat-meta" style={{ color: 'var(--success-text)' }}>
           +{stats.events_today.toLocaleString()} today
         </div>
       </div>
@@ -89,7 +89,7 @@ export function StatsCards({ stats, expandedChart = false }: StatsCardsProps) {
         </div>
         <div
           className="stat-value"
-          style={{ color: stats.success_rate >= 95 ? '#34d399' : stats.success_rate >= 80 ? '#fbbf24' : '#f87171' }}
+          style={{ color: stats.success_rate >= 95 ? 'var(--success-text)' : stats.success_rate >= 80 ? 'var(--warning-text)' : 'var(--error-text)' }}
         >
           {stats.success_rate}%
         </div>
@@ -105,7 +105,7 @@ export function StatsCards({ stats, expandedChart = false }: StatsCardsProps) {
         </div>
         <div
           className="stat-value"
-          style={{ color: stats.pending_deliveries > 0 ? '#fbbf24' : 'var(--text-primary)' }}
+          style={{ color: stats.pending_deliveries > 0 ? 'var(--warning-text)' : 'var(--text-primary)' }}
         >
           {stats.pending_deliveries.toLocaleString()}
         </div>
@@ -119,7 +119,7 @@ export function StatsCards({ stats, expandedChart = false }: StatsCardsProps) {
         </div>
         <div
           className="stat-value"
-          style={{ color: stats.dead_deliveries > 0 ? '#f87171' : 'var(--text-primary)' }}
+          style={{ color: stats.dead_deliveries > 0 ? 'var(--error-text)' : 'var(--text-primary)' }}
         >
           {stats.dead_deliveries.toLocaleString()}
         </div>

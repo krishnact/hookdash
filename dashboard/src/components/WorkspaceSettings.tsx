@@ -227,7 +227,7 @@ export function WorkspaceSettings({
                               className="btn btn-ghost btn-xs"
                               onClick={() => handleDelete(ws)}
                               title="Delete workspace"
-                              style={{ color: '#f87171' }}
+                              style={{ color: 'var(--error-text)' }}
                             >
                               <TrashIcon size={12} />
                             </button>

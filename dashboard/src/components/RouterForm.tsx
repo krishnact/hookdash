@@ -155,7 +155,7 @@ export function RouterForm({ routerId, onBack }: RouterFormProps) {
     return (
       <div className="card">
         <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px', alignItems: 'flex-start' }}>
-          <div style={{ color: '#f87171' }}>{loadError}</div>
+          <div style={{ color: 'var(--error-text)' }}>{loadError}</div>
           <button type="button" className="btn btn-secondary btn-sm" onClick={onBack}>
             <ArrowLeftIcon size={13} /> Back to Routers
           </button>

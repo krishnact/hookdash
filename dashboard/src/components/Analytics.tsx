@@ -31,12 +31,12 @@ function formatAge(iso: string | null | undefined): string {
 }
 
 function rateColor(rate: number): string {
-  if (rate >= 95) return '#34d399';
-  if (rate >= 80) return '#fbbf24';
-  return '#f87171';
+  if (rate >= 95) return 'var(--success-text)';
+  if (rate >= 80) return 'var(--warning-text)';
+  return 'var(--error-text)';
 }
 
-function MiniSparkline({ points, color = '#3b82f6' }: { points: HourlyPoint[]; color?: string }) {
+function MiniSparkline({ points, color = 'var(--accent-color)' }: { points: HourlyPoint[]; color?: string }) {
   const w = 160;
   const h = 30;
   const max = Math.max(...points.map((p) => p.count), 1);
@@ -78,10 +78,10 @@ function HourlyAreaChart({ points, label }: { points: HourlyPoint[]; label: stri
       </div>
       <div style={{ width: '100%', height: '130px' }}>
         <svg viewBox={`0 0 ${w} ${h}`} width="100%" height="100%" preserveAspectRatio="none">
-          <line x1="0" y1={h / 2} x2={w} y2={h / 2} stroke="rgba(255,255,255,0.05)" strokeWidth="1" />
-          <line x1="0" y1={h - 1} x2={w} y2={h - 1} stroke="rgba(255,255,255,0.08)" strokeWidth="1" />
-          <polygon points={fill} fill="rgba(59,130,246,0.22)" />
-          <polyline points={poly} fill="none" stroke="#3b82f6" strokeWidth="2" strokeLinejoin="round" />
+          <line x1="0" y1={h / 2} x2={w} y2={h / 2} stroke="var(--chart-grid)" strokeWidth="1" />
+          <line x1="0" y1={h - 1} x2={w} y2={h - 1} stroke="var(--chart-grid-strong)" strokeWidth="1" />
+          <polygon points={fill} fill="var(--accent-soft)" />
+          <polyline points={poly} fill="none" stroke="var(--accent-color)" strokeWidth="2" strokeLinejoin="round" />
         </svg>
       </div>
       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '10.5px', color: 'var(--text-muted)', marginTop: '4px' }}>
@@ -124,19 +124,19 @@ function StatusStackedBar({
         }}
         title={`Success: ${success}, Pending: ${pending}, Retrying: ${retrying}, Failed: ${failed}, Dead: ${dead}`}
       >
-        {success > 0 && <div style={{ width: `${pct(success)}%`, background: '#10b981' }} />}
-        {pending > 0 && <div style={{ width: `${pct(pending)}%`, background: '#f59e0b' }} />}
-        {retrying > 0 && <div style={{ width: `${pct(retrying)}%`, background: '#3b82f6' }} />}
-        {failed > 0 && <div style={{ width: `${pct(failed)}%`, background: '#ef4444' }} />}
-        {dead > 0 && <div style={{ width: `${pct(dead)}%`, background: '#a855f7' }} />}
+        {success > 0 && <div style={{ width: `${pct(success)}%`, background: 'var(--success-color)' }} />}
+        {pending > 0 && <div style={{ width: `${pct(pending)}%`, background: 'var(--warning-color)' }} />}
+        {retrying > 0 && <div style={{ width: `${pct(retrying)}%`, background: 'var(--accent-color)' }} />}
+        {failed > 0 && <div style={{ width: `${pct(failed)}%`, background: 'var(--error-color)' }} />}
+        {dead > 0 && <div style={{ width: `${pct(dead)}%`, background: 'var(--dead-color)' }} />}
       </div>
       {showLegend && (
         <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', fontSize: '11.5px', color: 'var(--text-secondary)' }}>
-          <span><span style={{ color: '#10b981' }}>●</span> Success <strong className="mono">{success.toLocaleString()}</strong></span>
-          <span><span style={{ color: '#f59e0b' }}>●</span> Pending <strong className="mono">{pending.toLocaleString()}</strong></span>
-          <span><span style={{ color: '#3b82f6' }}>●</span> Retrying <strong className="mono">{retrying.toLocaleString()}</strong></span>
-          <span><span style={{ color: '#ef4444' }}>●</span> Failed <strong className="mono">{failed.toLocaleString()}</strong></span>
-          <span><span style={{ color: '#a855f7' }}>●</span> Dead <strong className="mono">{dead.toLocaleString()}</strong></span>
+          <span><span style={{ color: 'var(--success-color)' }}>●</span> Success <strong className="mono">{success.toLocaleString()}</strong></span>
+          <span><span style={{ color: 'var(--warning-color)' }}>●</span> Pending <strong className="mono">{pending.toLocaleString()}</strong></span>
+          <span><span style={{ color: 'var(--accent-color)' }}>●</span> Retrying <strong className="mono">{retrying.toLocaleString()}</strong></span>
+          <span><span style={{ color: 'var(--error-color)' }}>●</span> Failed <strong className="mono">{failed.toLocaleString()}</strong></span>
+          <span><span style={{ color: 'var(--dead-color)' }}>●</span> Dead <strong className="mono">{dead.toLocaleString()}</strong></span>
         </div>
       )}
     </div>
@@ -324,7 +324,7 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
         <section style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <h2 style={{ fontSize: '13.5px', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
-              <PlugIcon size={14} style={{ color: '#60a5fa' }} />
+              <PlugIcon size={14} style={{ color: 'var(--accent-icon)' }} />
               Sources
               <span className="badge badge-neutral mono" style={{ fontSize: '10.5px' }}>{filteredSources.length}</span>
             </h2>
@@ -381,11 +381,11 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
                       {src.total_events.toLocaleString()}
                       <span style={{ fontSize: '11.5px', fontWeight: 400, color: 'var(--text-muted)', marginLeft: '5px' }}>events</span>
                     </span>
-                    <span style={{ fontSize: '11px', color: '#34d399' }}>+{src.events_24h} / 24h</span>
+                    <span style={{ fontSize: '11px', color: 'var(--success-text)' }}>+{src.events_24h} / 24h</span>
                   </div>
 
                   <div style={{ width: '100%' }}>
-                    <MiniSparkline points={src.sparkline_24h} color="#3b82f6" />
+                    <MiniSparkline points={src.sparkline_24h} color="var(--accent-color)" />
                   </div>
 
                   <div style={{ width: '100%' }}>
@@ -402,7 +402,7 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
                     <span>
                       {src.endpoint_count} ep
                       {src.invalid_signatures > 0 && (
-                        <span style={{ color: '#f87171', marginLeft: '6px' }}>· {src.invalid_signatures} bad sig</span>
+                        <span style={{ color: 'var(--error-text)', marginLeft: '6px' }}>· {src.invalid_signatures} bad sig</span>
                       )}
                     </span>
                     <span>Last: {formatAge(src.last_event_at)}</span>
@@ -419,7 +419,7 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
         <section style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <h2 style={{ fontSize: '13.5px', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
-              <SendIcon size={14} style={{ color: '#34d399' }} />
+              <SendIcon size={14} style={{ color: 'var(--success-text)' }} />
               Endpoints
               <span className="badge badge-neutral mono" style={{ fontSize: '10.5px' }}>{filteredEndpoints.length}</span>
             </h2>
@@ -487,11 +487,11 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
                       {ep.total_deliveries.toLocaleString()}
                       <span style={{ fontSize: '11.5px', fontWeight: 400, color: 'var(--text-muted)', marginLeft: '5px' }}>deliveries</span>
                     </span>
-                    <span style={{ fontSize: '11px', color: '#60a5fa' }}>{ep.deliveries_24h} / 24h</span>
+                    <span style={{ fontSize: '11px', color: 'var(--accent-icon)' }}>{ep.deliveries_24h} / 24h</span>
                   </div>
 
                   <div style={{ width: '100%' }}>
-                    <MiniSparkline points={ep.sparkline_24h} color="#10b981" />
+                    <MiniSparkline points={ep.sparkline_24h} color="var(--success-color)" />
                   </div>
 
                   <div style={{ width: '100%' }}>
@@ -508,7 +508,7 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
                     <span>
                       {ep.pending_count + ep.retrying_count > 0 ? `${ep.pending_count + ep.retrying_count} queued` : '0 queued'}
                       {ep.dead_count > 0 && (
-                        <span style={{ color: '#c4b5fd', marginLeft: '6px' }}>· {ep.dead_count} dead</span>
+                        <span style={{ color: 'var(--dead-text)', marginLeft: '6px' }}>· {ep.dead_count} dead</span>
                       )}
                     </span>
                     <span>Last: {formatAge(ep.last_delivery_at)}</span>
@@ -540,7 +540,7 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
                       style={{
                         height: '100%',
                         width: `${(et.count / maxTypeCount) * 100}%`,
-                        background: 'linear-gradient(90deg, #10b981, #34d399)',
+                        background: 'linear-gradient(90deg, var(--success-color), var(--success-text))',
                         borderRadius: '999px',
                       }}
                     />
@@ -590,7 +590,7 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
                 </div>
                 <div className="stat-card">
                   <span className="stat-label">Bad Sigs</span>
-                  <span className="stat-value" style={{ fontSize: '18px', color: detail.summary.invalid_signatures > 0 ? '#f87171' : 'var(--text-primary)' }}>
+                  <span className="stat-value" style={{ fontSize: '18px', color: detail.summary.invalid_signatures > 0 ? 'var(--error-text)' : 'var(--text-primary)' }}>
                     {detail.summary.invalid_signatures}
                   </span>
                   <span className="stat-meta">{detail.source.provider}</span>
@@ -623,7 +623,7 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
                             <strong className="mono">{t.count}</strong>
                           </div>
                           <div style={{ height: '4px', background: 'var(--surface-3)', borderRadius: '999px', overflow: 'hidden' }}>
-                            <div style={{ height: '100%', width: `${(t.count / mx) * 100}%`, background: '#3b82f6' }} />
+                            <div style={{ height: '100%', width: `${(t.count / mx) * 100}%`, background: 'var(--accent-color)' }} />
                           </div>
                         </div>
                       );
@@ -651,7 +651,7 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
                             </td>
                             <td className="mono">{ep.total_deliveries}</td>
                             <td className="mono">{ep.queued_count}</td>
-                            <td className="mono" style={{ color: ep.error_count > 0 ? '#f87171' : 'var(--text-muted)' }}>{ep.error_count}</td>
+                            <td className="mono" style={{ color: ep.error_count > 0 ? 'var(--error-text)' : 'var(--text-muted)' }}>{ep.error_count}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -708,7 +708,7 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
                 </div>
                 <div className="stat-card">
                   <span className="stat-label">Dead / Failed</span>
-                  <span className="stat-value" style={{ fontSize: '18px', color: detail.summary.dead_count + detail.summary.failed_count > 0 ? '#f87171' : 'var(--text-primary)' }}>
+                  <span className="stat-value" style={{ fontSize: '18px', color: detail.summary.dead_count + detail.summary.failed_count > 0 ? 'var(--error-text)' : 'var(--text-primary)' }}>
                     {(detail.summary.dead_count + detail.summary.failed_count).toLocaleString()}
                   </span>
                   <span className="stat-meta">Cap: {detail.endpoint.max_in_flight ?? 'def'}</span>
@@ -742,7 +742,7 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
                             <strong className="mono">{sc.count}</strong>
                           </div>
                           <div style={{ height: '4px', background: 'var(--surface-3)', borderRadius: '999px', overflow: 'hidden' }}>
-                            <div style={{ height: '100%', width: `${(sc.count / mx) * 100}%`, background: isOk ? '#10b981' : '#f87171' }} />
+                            <div style={{ height: '100%', width: `${(sc.count / mx) * 100}%`, background: isOk ? 'var(--success-color)' : 'var(--error-text)' }} />
                           </div>
                         </div>
                       );
@@ -767,7 +767,7 @@ export function Analytics({ stats, onSelectEvent }: AnalyticsProps) {
                             <td><StatusBadge status={d.status} /></td>
                             <td className="mono" style={{ fontSize: '11.5px' }}>{d.last_status_code ?? '—'}</td>
                             <td className="mono" style={{ fontSize: '11.5px' }}>{d.attempts}</td>
-                            <td style={{ fontSize: '11px', color: d.last_error ? '#fca5a5' : 'var(--text-muted)', maxWidth: '180px', wordBreak: 'break-word' }}>
+                            <td style={{ fontSize: '11px', color: d.last_error ? 'var(--error-text-strong)' : 'var(--text-muted)', maxWidth: '180px', wordBreak: 'break-word' }}>
                               {d.last_error || '—'}
                             </td>
                             <td style={{ textAlign: 'right', fontSize: '11px', color: 'var(--text-muted)' }}>

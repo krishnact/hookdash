@@ -562,7 +562,7 @@ export function TransformEditor({
         </button>
       </div>
       {eventLoadError && (
-        <div style={{ fontSize: '11px', color: '#f87171' }}>{eventLoadError}</div>
+        <div style={{ fontSize: '11px', color: 'var(--error-text)' }}>{eventLoadError}</div>
       )}
     </div>
   );
@@ -579,7 +579,7 @@ export function TransformEditor({
             padding: '16px',
             fontSize: '12px',
             color: 'var(--text-muted)',
-            background: '#0a0b0f',
+            background: 'var(--code-bg)',
             border: '1px solid var(--border-color)',
             borderRadius: '6px',
             textAlign: 'center',
@@ -606,9 +606,9 @@ export function TransformEditor({
           style={{
             padding: '14px',
             borderRadius: '6px',
-            background: 'rgba(245, 158, 11, 0.1)',
-            border: '1px solid rgba(245, 158, 11, 0.3)',
-            color: '#fcd34d',
+            background: 'var(--warning-soft)',
+            border: '1px solid var(--warning-border)',
+            color: 'var(--warning-text-strong)',
             fontSize: '12.5px',
             display: 'flex',
             flexDirection: 'column',
@@ -779,7 +779,7 @@ export function TransformEditor({
             width: '100vw',
             height: '100dvh',
             zIndex: 1100,
-            background: 'rgba(5, 6, 10, 0.86)',
+            background: 'var(--overlay-scrim-strong)',
             backdropFilter: 'blur(8px)',
             display: 'flex',
             flexDirection: 'column',
@@ -794,13 +794,13 @@ export function TransformEditor({
               flexDirection: 'column',
               overflow: 'hidden',
               minHeight: 0,
-              boxShadow: '0 24px 64px rgba(0,0,0,0.7)',
+              boxShadow: 'var(--shadow-modal)',
             }}
           >
             {/* Modal Header */}
             <div className="card-header" style={{ padding: '12px 18px', flexShrink: 0 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                <CodeIcon size={16} style={{ color: '#60a5fa' }} />
+                <CodeIcon size={16} style={{ color: 'var(--accent-icon)' }} />
                 <div>
                   <h2 className="card-title">Payload Transform &amp; Filter Editor</h2>
                   <p className="card-subtitle">
@@ -904,7 +904,7 @@ export function TransformEditor({
                         flex: 1,
                         minHeight: 0,
                         overflowY: 'auto',
-                        background: '#0a0b0f',
+                        background: 'var(--code-bg)',
                         border: '1px solid var(--border-color)',
                         borderRadius: '6px',
                       }}

@@ -83,7 +83,7 @@ export function EventTransformationDetails({
                   </div>
                   <div>
                     <div className="field-hint">Result</div>
-                    <div style={{ marginTop: '2px', fontSize: '12px', color: failed ? '#f87171' : 'var(--text-secondary)' }}>
+                    <div style={{ marginTop: '2px', fontSize: '12px', color: failed ? 'var(--error-text)' : 'var(--text-secondary)' }}>
                       {failed
                         ? `Failed${delivery.transform_failed_stage ? ` at ${delivery.transform_failed_stage}` : ''}`
                         : bodyChanged
@@ -98,7 +98,7 @@ export function EventTransformationDetails({
                     style={{
                       marginTop: '12px',
                       fontSize: '11px',
-                      color: '#fca5a5',
+                      color: 'var(--error-text-strong)',
                       background: 'var(--error-soft)',
                       border: '1px solid var(--error-border)',
                       padding: '6px 8px',
