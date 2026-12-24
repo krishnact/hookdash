@@ -242,7 +242,7 @@ See [SQL Cron Job Examples](./cron-sql-examples.md) for copy-paste scripts, and 
 | `POST` | `/api/diagnostics/release-deferred` | Clear deferral timers on pending rows |
 | `GET` | `/api/backup/export` | Download `hookrelay-backup-YYYY-MM-DD.json` (sources, endpoints, routers, tokens, settings, cron; `?include_pending_events=true` & `?include_secrets=true` optional; never exports delivered events) |
 | `POST` | `/api/backup/import` | Restore config idempotently (`{ backup, import_pending_events }`; strictly ignores any delivered/`success` rows) |
-| `GET` | `/api/stats` | Aggregate metrics. Optional `from` / `to` ISO timestamps scope totals and volume buckets; omitted range keeps all-time totals with a 24h chart. Same query params apply to `/api/stats/breakdown`, `/api/stats/sources/:id`, and `/api/stats/endpoints/:id`. |
+| `GET` | `/api/stats` | Aggregate metrics. Optional `from` / `to` ISO timestamps scope totals and volume buckets; omitted range keeps all-time totals with a 24h chart. Same query params apply to `/api/stats/breakdown`, `/api/stats/sources/:id` (including linked endpoint totals), and `/api/stats/endpoints/:id`. |
 | `GET` | `/api/stream` | SSE real-time coalesced updates (5s batch) |
 | `GET` | `/metrics` | Prometheus metrics (`text/plain; version=0.0.4`). Auth: `HOOKRELAY_METRICS_API_KEY` as Bearer or `X-API-Key`. See [Prometheus Metrics](./metrics.md). |
 

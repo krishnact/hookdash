@@ -185,23 +185,37 @@ export function Analytics({ stats, timeRange, onSelectEvent }: AnalyticsProps) {
     loadBreakdown();
   }, [loadBreakdown]);
 
-  const openDetail = async (kind: 'source' | 'endpoint', id: string, label: string) => {
+  const openDetail = (kind: 'source' | 'endpoint', id: string, label: string) => {
     setSelected({ kind, id, label });
+  };
+
+  useEffect(() => {
+    if (!selected) {
+      setDetail(null);
+      return;
+    }
+    let cancelled = false;
     setDetail(null);
     setDetailLoading(true);
-    try {
-      const query = timeRangeQuery(timeRange);
-      const data =
-        kind === 'source'
-          ? await api.getSourceStatsDetail(id, query)
-          : await api.getEndpointStatsDetail(id, query);
-      setDetail(data);
-    } catch (err) {
-      console.error('Failed to load stats detail:', err);
-    } finally {
-      setDetailLoading(false);
-    }
-  };
+    const query = timeRangeQuery(timeRange);
+    const request =
+      selected.kind === 'source'
+        ? api.getSourceStatsDetail(selected.id, query)
+        : api.getEndpointStatsDetail(selected.id, query);
+    request
+      .then((data) => {
+        if (!cancelled) setDetail(data);
+      })
+      .catch((err) => {
+        console.error('Failed to load stats detail:', err);
+      })
+      .finally(() => {
+        if (!cancelled) setDetailLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selected, timeRange.preset, timeRange.fromIso, timeRange.toIso]);
 
   const filteredSources = useMemo(() => {
     if (typeFilter === 'endpoint') return [];
@@ -572,6 +586,8 @@ export function Analytics({ stats, timeRange, onSelectEvent }: AnalyticsProps) {
         title={selected?.kind === 'source' ? `Source: ${selected.label}` : 'Endpoint Analytics'}
         subtitle={selected?.kind === 'endpoint' ? selected.label : 'Detailed ingestion & delivery breakdown'}
         width="680px"
+        resizable
+        storageKey="hookrelay.analyticsDrawerWidth"
       >
         <div style={{ padding: '18px 22px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
           {detailLoading || !detail ? (
@@ -644,7 +660,10 @@ export function Analytics({ stats, timeRange, onSelectEvent }: AnalyticsProps) {
 
               {detail.endpoints?.length > 0 && (
                 <div className="card">
-                  <div className="card-header"><h4 className="card-title">Linked Endpoints ({detail.endpoints.length})</h4></div>
+                  <div className="card-header">
+                    <h4 className="card-title">Linked Endpoints ({detail.endpoints.length})</h4>
+                    <span className="badge badge-neutral">{rangeLabel}</span>
+                  </div>
                   <div className="table-wrap">
                     <table className="data-table">
                       <thead>

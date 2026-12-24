@@ -641,6 +641,33 @@ body {
   gap: 12px;
 }
 
+.side-drawer-resize {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 12px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: col-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2;
+}
+
+.side-drawer-resize:hover,
+.side-drawer-resize:focus-visible {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+.side-drawer .kpi-grid-4 {
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+}
+
 .split-layout {
   display: grid;
   grid-template-columns: minmax(0, 1.65fr) minmax(340px, 1fr);

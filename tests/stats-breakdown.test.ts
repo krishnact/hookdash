@@ -92,4 +92,32 @@ describe('analytics per-source and per-endpoint stats API', () => {
     const epRes = await app.inject({ method: 'GET', url: '/api/stats/endpoints/missing' });
     expect(epRes.statusCode).toBe(404);
   });
+
+  it('applies the shared from/to range to source detail linked endpoint stats', async () => {
+    dbQuery
+      .mockResolvedValueOnce({
+        rows: [{ id: 'src_1', name: 'stripe', provider: 'stripe', active: 1, has_signing_secret: 1, created_at: new Date().toISOString() }],
+      })
+      .mockResolvedValueOnce({
+        rows: [{ total_events: 2, events_24h: 2, invalid_signatures: 0, total_deliveries: 2, success_count: 2, pending_count: 0, retrying_count: 0, failed_count: 0, dead_count: 0 }],
+      })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({
+        rows: [{ id: 'ep_1', url: 'https://api.test/stripe', name: 'stripe', active: 1, circuit_state: 'closed', total_deliveries: 2, success_count: 2, queued_count: 0, error_count: 0 }],
+      })
+      .mockResolvedValueOnce({ rows: [] });
+
+    const from = '2026-12-23T00:00:00.000Z';
+    const to = '2026-12-23T12:00:00.000Z';
+    const res = await app.inject({ method: 'GET', url: `/api/stats/sources/src_1?from=${from}&to=${to}` });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().endpoints[0].total_deliveries).toBe(2);
+
+    const linkedCall = dbQuery.mock.calls.find((call) => String(call[0]).includes('router_endpoints'));
+    expect(linkedCall).toBeTruthy();
+    expect(String(linkedCall?.[0])).toContain('e.received_at >=');
+    expect(String(linkedCall?.[0])).toContain('e.source_id = $1');
+    expect(linkedCall?.[1]).toEqual(expect.arrayContaining(['src_1', from, to]));
+  });
 });

@@ -411,6 +411,8 @@ export const statsRoutes: FastifyPluginAsync = async (fastify) => {
     const typeTime = appendTimeFilter('received_at', range, typeParams);
     const recentParams: unknown[] = [id];
     const recentTime = appendTimeFilter('received_at', range, recentParams);
+    const linkedParams: unknown[] = [id];
+    const linkedTime = appendTimeFilter('e.received_at', range, linkedParams);
     const hourBucket = bucketSql('received_at', range.grain);
 
     const [summaryRes, hoursRes, typesRes, linkedEpsRes, recentEventsRes] = await Promise.all([
@@ -454,7 +456,8 @@ export const statsRoutes: FastifyPluginAsync = async (fastify) => {
                 COUNT(CASE WHEN d.status IN ('pending', 'retrying') THEN 1 END)::int AS queued_count,
                 COUNT(CASE WHEN d.status IN ('failed', 'dead') THEN 1 END)::int AS error_count
          FROM endpoints ep
-         LEFT JOIN deliveries d ON d.endpoint_id = ep.id
+         LEFT JOIN events e ON e.source_id = $1${linkedTime}
+         LEFT JOIN deliveries d ON d.event_id = e.id AND d.endpoint_id = ep.id
          WHERE EXISTS (
            SELECT 1 FROM router_sources rs
            JOIN router_endpoints re ON re.router_id = rs.router_id
@@ -462,7 +465,7 @@ export const statsRoutes: FastifyPluginAsync = async (fastify) => {
          )
          GROUP BY ep.id
          ORDER BY COUNT(d.id) DESC`,
-        [id],
+        linkedParams,
       ),
       db.query(
         `SELECT id, event_type, signature_valid, received_at
