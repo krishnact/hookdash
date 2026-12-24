@@ -977,9 +977,9 @@ export function EventList({
             <col style={{ width: '100px' }} />
             <col style={{ width: '36px' }} />
             <col style={{ width: '120px' }} />
-            <col style={{ width: '90px' }} />
-            <col style={{ width: '70px' }} />
-            <col style={{ width: '138px' }} />
+            <col style={{ width: '120px' }} />
+            <col style={{ width: '80px' }} />
+            <col style={{ width: '158px' }} />
           </colgroup>
           <thead>
             <tr>
