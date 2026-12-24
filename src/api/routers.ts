@@ -18,6 +18,7 @@ import { deliveryEvents } from '../delivery/worker.js';
 import { getDeliverySettings } from '../delivery/settings.js';
 import { importPortableSources, serializePortableSource } from './sources.js';
 import { importPortableEndpoints, serializePortableEndpoint } from './endpoints.js';
+import { toIsoTimestamp } from '../timestamps.js';
 
 const ROUTER_NAME_REGEX = /^[a-z0-9-]+$/;
 
@@ -55,7 +56,7 @@ function serializeRouter(row: any, sourceIds: string[] = [], endpointIds: string
     source_count: sourceIds.length,
     endpoint_count: endpointIds.length,
     ...serializeLockFields(row),
-    created_at: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
+    created_at: toIsoTimestamp(row.created_at) ?? String(row.created_at),
   };
 }
 

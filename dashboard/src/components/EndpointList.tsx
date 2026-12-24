@@ -13,6 +13,7 @@ import {
   XIcon,
 } from './Icons.tsx';
 import { endpointLabel } from '../utils/artifact-label.ts';
+import { formatTimestamp, formatTimestampTime } from '../utils/jsonHighlight.ts';
 
 interface EndpointListProps {
   onCreate: () => void;
@@ -177,7 +178,7 @@ export function EndpointList({ onCreate, onEdit, isAdmin = true }: EndpointListP
       setFeedback(null);
       const updated = await api.unlockEndpoint(ep.id, { duration_hours: hours });
       await fetchEndpoints();
-      const untilStr = updated.unlocked_until ? new Date(updated.unlocked_until).toLocaleString() : `${hours}h`;
+      const untilStr = updated.unlocked_until ? formatTimestamp(updated.unlocked_until) : `${hours}h`;
       setFeedback({ type: 'success', message: `Temporarily unlocked "${endpointLabel(ep)}" until ${untilStr}.` });
     } catch (err: any) {
       setFeedback({ type: 'error', message: err.message || 'Failed to unlock endpoint.' });
@@ -423,9 +424,9 @@ export function EndpointList({ onCreate, onEdit, isAdmin = true }: EndpointListP
                               <span
                                 className="badge badge-accent"
                                 style={{ fontSize: '10px', padding: '0px 6px', gap: '3px' }}
-                                title={`Auto-relocks at ${new Date(ep.unlocked_until).toLocaleString()}`}
+                                title={`Auto-relocks at ${formatTimestamp(ep.unlocked_until)}`}
                               >
-                                <UnlockIcon size={9} /> Unlocked until {new Date(ep.unlocked_until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                <UnlockIcon size={9} /> Unlocked until {formatTimestampTime(ep.unlocked_until)}
                               </span>
                             )}
                           </div>

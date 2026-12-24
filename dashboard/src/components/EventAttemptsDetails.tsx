@@ -1,7 +1,7 @@
 import { StatusBadge } from './StatusBadge.tsx';
 import { AttemptInspector, type DeliveryAttemptView } from './AttemptInspector.tsx';
 import { EventCodeCard } from './EventCodeCard.tsx';
-import { parseEventDate } from '../utils/jsonHighlight.ts';
+import { formatTimestamp, formatTimestampTime, parseEventDate } from '../utils/jsonHighlight.ts';
 
 export interface EventAttemptDelivery {
   id: string;
@@ -96,9 +96,9 @@ export function EventAttemptsDetails({
                     </strong>
                   </span>
                 )}
-                {completed ? <span>Completed: {completed.toLocaleString()}</span> : null}
+                {completed ? <span>Completed: {formatTimestamp(completed)}</span> : null}
                 {nextRetry && delivery.status !== 'success' && delivery.status !== 'dead' ? (
-                  <span style={{ color: 'var(--warning-text)' }}>Next attempt: {nextRetry.toLocaleString()}</span>
+                  <span style={{ color: 'var(--warning-text)' }}>Next attempt: {formatTimestamp(nextRetry)}</span>
                 ) : null}
               </div>
 
@@ -143,7 +143,7 @@ export function EventAttemptsDetails({
                           {attempt.response_status ?? attempt.status}
                         </span>
                         <span style={{ color: 'var(--text-muted)' }}>
-                          {attempted ? attempted.toLocaleTimeString() : '—'}
+                          {attempted ? formatTimestampTime(attempted) : '—'}
                         </span>
                       </button>
                     );

@@ -12,6 +12,7 @@ import {
   UnlockIcon,
   XIcon,
 } from './Icons.tsx';
+import { formatTimestamp, formatTimestampTime } from '../utils/jsonHighlight.ts';
 
 export interface SourceItem {
   id: string;
@@ -168,7 +169,7 @@ export function SourceList({ onSourcesChange, onCreate, onEdit, isAdmin = true }
       const updated = await api.unlockSource(source.id, { duration_hours: hours });
       await fetchSources();
       onSourcesChange();
-      const untilStr = updated.unlocked_until ? new Date(updated.unlocked_until).toLocaleString() : `${hours}h`;
+      const untilStr = updated.unlocked_until ? formatTimestamp(updated.unlocked_until) : `${hours}h`;
       setFeedback({ type: 'success', message: `Temporarily unlocked "${source.name}" until ${untilStr}.` });
     } catch (err: any) {
       setFeedback({ type: 'error', message: err.message || 'Failed to unlock source.' });
@@ -392,9 +393,9 @@ export function SourceList({ onSourcesChange, onCreate, onEdit, isAdmin = true }
                               <span
                                 className="badge badge-accent"
                                 style={{ fontSize: '10px', padding: '0 6px', gap: '3px' }}
-                                title={`Auto-relocks at ${new Date(src.unlocked_until).toLocaleString()}`}
+                                title={`Auto-relocks at ${formatTimestamp(src.unlocked_until)}`}
                               >
-                                <UnlockIcon size={9} /> Unlocked until {new Date(src.unlocked_until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                <UnlockIcon size={9} /> Unlocked until {formatTimestampTime(src.unlocked_until)}
                               </span>
                             )}
                           </div>

@@ -8,6 +8,7 @@ import {
   UnlockIcon,
   XIcon,
 } from './Icons.tsx';
+import { formatTimestamp, formatTimestampTime } from '../utils/jsonHighlight.ts';
 
 export interface RouterItem {
   id: string;
@@ -147,7 +148,7 @@ export function RouterList({ onCreate, onEdit, onImported, isAdmin = true }: Rou
       setFeedback(null);
       const updated = await api.unlockRouter(router.id, { duration_hours: hours });
       await fetchRouters();
-      const untilStr = updated.unlocked_until ? new Date(updated.unlocked_until).toLocaleString() : `${hours}h`;
+      const untilStr = updated.unlocked_until ? formatTimestamp(updated.unlocked_until) : `${hours}h`;
       setFeedback({ type: 'success', message: `Temporarily unlocked "${router.name}" until ${untilStr}.` });
     } catch (err: any) {
       setFeedback({ type: 'error', message: err.message || 'Failed to unlock router.' });
@@ -272,7 +273,7 @@ export function RouterList({ onCreate, onEdit, onImported, isAdmin = true }: Rou
                         )}
                         {router.temporarily_unlocked && router.unlocked_until && (
                           <span className="badge badge-accent" style={{ fontSize: '10px', padding: '0 6px', gap: '3px' }}>
-                            <UnlockIcon size={9} /> Unlocked until {new Date(router.unlocked_until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            <UnlockIcon size={9} /> Unlocked until {formatTimestampTime(router.unlocked_until)}
                           </span>
                         )}
                       </div>
