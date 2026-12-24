@@ -638,6 +638,44 @@ body {
   flex-wrap: wrap;
 }
 
+.event-list-header {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  grid-template-areas: 'title filters actions';
+}
+
+.event-list-heading {
+  grid-area: title;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.event-list-filter-bar {
+  grid-area: filters;
+  min-width: 0;
+  grid-template-columns: minmax(150px, 1.4fr) repeat(3, minmax(105px, 1fr)) minmax(125px, 1fr) auto;
+  gap: 6px;
+}
+
+.event-list-filter-bar > * {
+  min-width: 0;
+}
+
+.event-list-actions {
+  grid-area: actions;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.event-advanced-filters {
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--border-color);
+}
+
 .card-body {
   padding: 16px 18px;
 }
@@ -1050,7 +1088,7 @@ body.card-resize-mode .resizable-card {
   flex-wrap: wrap;
   gap: 12px;
   padding: 10px 18px;
-  border-top: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-color);
   color: var(--text-secondary);
   font-size: 12px;
 }
@@ -1850,6 +1888,15 @@ select.input option {
   .kpi-strip-chart {
     grid-column: 1 / -1;
   }
+  .event-list-header {
+    grid-template-columns: minmax(0, 1fr) max-content;
+    grid-template-areas:
+      'title actions'
+      'filters filters';
+  }
+  .event-list-header .event-list-filter-bar {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 1120px) {
@@ -1875,6 +1922,9 @@ select.input option {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .filter-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .event-list-header .event-list-filter-bar {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .form-grid-3 {
@@ -1905,6 +1955,9 @@ select.input option {
   .form-grid-2,
   .form-grid-3,
   .filter-bar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .event-list-header .event-list-filter-bar {
     grid-template-columns: minmax(0, 1fr);
   }
   .page-content {

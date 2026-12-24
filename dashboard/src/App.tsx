@@ -3,6 +3,7 @@ import { Layout } from './components/Layout.tsx';
 import { StatsCards } from './components/StatsCards.tsx';
 import {
   DEFAULT_EVENT_FILTER_STATE,
+  EVENT_PAGE_SIZE_OPTIONS,
   EventList,
   type EventFilterState,
 } from './components/EventList.tsx';
@@ -46,6 +47,17 @@ import {
 } from './utils/timeRange.ts';
 
 const PAUSED_STORAGE_KEY = 'hookrelay.updatesPaused';
+const EVENT_PAGE_SIZE_STORAGE_KEY = 'hookrelay.eventPageSize';
+const DEFAULT_EVENT_PAGE_SIZE = 20;
+
+function loadEventPageSize() {
+  try {
+    const savedPageSize = Number(window.localStorage.getItem(EVENT_PAGE_SIZE_STORAGE_KEY));
+    return EVENT_PAGE_SIZE_OPTIONS.find((size) => size === savedPageSize) ?? DEFAULT_EVENT_PAGE_SIZE;
+  } catch {
+    return DEFAULT_EVENT_PAGE_SIZE;
+  }
+}
 
 const PAGE_META: Record<string, { title: string; subtitle: string }> = {
   events: {
@@ -147,7 +159,7 @@ export default function App() {
   const [events, setEvents] = useState<any[]>([]);
   const [totalEvents, setTotalEvents] = useState(0);
   const [page, setPage] = useState(1);
-  const [eventPageSize, setEventPageSize] = useState(20);
+  const [eventPageSize, setEventPageSize] = useState<number>(loadEventPageSize);
   const [timeRange, setTimeRange] = useState<TimeRangeState>(() => loadTimeRange());
   const initialResolvedRange = resolveTimeRange(timeRange);
   const [eventFilterState, setEventFilterState] = useState<EventFilterState>({
@@ -572,6 +584,11 @@ export default function App() {
             onPageChange={setPage}
             onPageSizeChange={(size) => {
               setEventPageSize(size);
+              try {
+                window.localStorage.setItem(EVENT_PAGE_SIZE_STORAGE_KEY, String(size));
+              } catch {
+                // Ignore storage errors
+              }
               setPage(1);
             }}
             onFilterChange={setFilters}
