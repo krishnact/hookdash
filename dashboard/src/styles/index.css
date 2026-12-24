@@ -1043,6 +1043,46 @@ body.card-resize-mode .resizable-card {
   max-width: 100%;
 }
 
+.event-pagination {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 18px;
+  border-top: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.event-pagination-summary,
+.event-page-controls,
+.event-page-size,
+.event-page-jump {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.event-pagination-summary,
+.event-page-size,
+.event-page-jump {
+  white-space: nowrap;
+}
+
+.event-page-size .input {
+  width: 72px;
+  min-height: 30px;
+  padding: 4px 8px;
+}
+
+.event-page-jump .input {
+  width: 72px;
+  min-height: 30px;
+  padding: 4px 8px;
+}
+
 .event-timeline {
   display: flex;
   flex-direction: column;
@@ -1869,5 +1909,12 @@ select.input option {
   }
   .page-content {
     padding: 16px;
+  }
+  .event-pagination {
+    align-items: flex-start;
+    padding: 10px 12px;
+  }
+  .event-pagination-summary {
+    flex-wrap: wrap;
   }
 }

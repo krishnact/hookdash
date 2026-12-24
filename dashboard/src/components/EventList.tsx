@@ -141,6 +141,7 @@ interface EventListProps {
   onTimeRangeChange?: (range: TimeRangeState) => void;
   onFilterStateChange?: (state: EventFilterState) => void;
   onPageChange: (page: number) => void;
+  onPageSizeChange: (size: number) => void;
   onFilterChange: (filters: any) => void;
   onSelectEvent: (id: string) => void;
   onEventsChanged?: () => void;
@@ -167,6 +168,7 @@ export function EventList({
   onTimeRangeChange,
   onFilterStateChange,
   onPageChange,
+  onPageSizeChange,
   onFilterChange,
   onSelectEvent,
   onEventsChanged,
@@ -194,15 +196,21 @@ export function EventList({
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [pageInput, setPageInput] = useState(String(page));
 
   const headerCheckboxRef = useRef<HTMLInputElement | null>(null);
   const filterEffectMountedRef = useRef(false);
 
+  const totalPages = Math.max(1, Math.ceil(total / perPage));
   const invalidDateRange = Boolean(fromIso && toIso && Date.parse(fromIso) > Date.parse(toIso));
   const serializedPayloadFilter = payloadRules.length > 0 ? JSON.stringify(payloadRules) : '';
   const sourceParam = selectedSources.join(',');
   const endpointParam = selectedEndpoints.join(',');
   const statusParam = selectedStatuses.join(',');
+
+  useEffect(() => {
+    setPageInput(String(page));
+  }, [page]);
 
   // Persist UI filter state in parent so returning from Event Detail or other tabs restores it
   useEffect(() => {
@@ -284,7 +292,6 @@ export function EventList({
       payloadRules.length > 0,
   );
   const advancedFilterCount = payloadRules.length;
-  const totalPages = Math.max(1, Math.ceil(total / perPage));
 
   const addPayloadRule = () => {
     const path = payloadPathDraft.trim();
@@ -553,6 +560,15 @@ export function EventList({
     clearSelection();
     onPageChange(1);
     setFeedback({ type: 'success', message: `Loaded filter "${flt.name}".` });
+  };
+
+  const jumpToPage = () => {
+    const requestedPage = Number(pageInput);
+    if (!Number.isInteger(requestedPage)) {
+      setPageInput(String(page));
+      return;
+    }
+    onPageChange(Math.min(totalPages, Math.max(1, requestedPage)));
   };
 
   return (
@@ -1193,41 +1209,85 @@ export function EventList({
         </table>
       </div>
 
-      {total > perPage && (
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            padding: '10px 18px',
-            borderTop: '1px solid var(--border-color)',
-            fontSize: '12px',
-            color: 'var(--text-secondary)',
-          }}
-        >
+      <div className="event-pagination">
+        <div className="event-pagination-summary">
+          <label className="event-page-size">
+            Rows per page
+            <select
+              className="input"
+              aria-label="Rows per page"
+              value={perPage}
+              onChange={(event) => onPageSizeChange(Number(event.target.value))}
+            >
+              {[10, 20, 50, 100].map((size) => (
+                <option key={size} value={size}>{size}</option>
+              ))}
+            </select>
+          </label>
           <span>
-            Page <strong>{page}</strong> of <strong>{totalPages}</strong> · Showing {events.length} of {total.toLocaleString()}
+            Showing <strong>{total === 0 ? 0 : (page - 1) * perPage + 1}–{Math.min(page * perPage, total)}</strong> of{' '}
+            <strong>{total.toLocaleString()}</strong>
           </span>
-          <div style={{ display: 'flex', gap: '6px' }}>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              disabled={page <= 1}
-              onClick={() => onPageChange(page - 1)}
-            >
-              Previous
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              disabled={page >= totalPages}
-              onClick={() => onPageChange(page + 1)}
-            >
-              Next
-            </button>
-          </div>
         </div>
-      )}
+        <div className="event-page-controls" aria-label="Event pages">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            aria-label="First page"
+            disabled={page <= 1}
+            onClick={() => onPageChange(1)}
+          >
+            First
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            aria-label="Previous page"
+            disabled={page <= 1}
+            onClick={() => onPageChange(page - 1)}
+          >
+            Previous
+          </button>
+          <label className="event-page-jump">
+            Page
+            <input
+              className="input"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={totalPages}
+              aria-label="Jump to page"
+              value={pageInput}
+              onChange={(event) => setPageInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') jumpToPage();
+              }}
+            />
+            <span>of {totalPages}</span>
+          </label>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={jumpToPage}>
+            Go
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            aria-label="Next page"
+            disabled={page >= totalPages}
+            onClick={() => onPageChange(page + 1)}
+          >
+            Next
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            aria-label="Last page"
+            disabled={page >= totalPages}
+            onClick={() => onPageChange(totalPages)}
+          >
+            Last
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
