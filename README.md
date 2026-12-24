@@ -4,6 +4,9 @@
 
 hookrelay sits between webhook providers and your services. It accepts incoming events, stores them safely, applies your routing and transform rules, and delivers them with retries, rate limits, and a live dashboard.
 
+[![CI](https://img.shields.io/github/actions/workflow/status/krishnact/hookrelay/ci.yml?branch=main&label=CI)](https://github.com/krishnact/hookrelay/actions/workflows/ci.yml)
+[![Latest Release](https://img.shields.io/github/v/release/krishnact/hookrelay?display_name=tag)](https://github.com/krishnact/hookrelay/releases/latest)
+[![Node.js 26+](https://img.shields.io/badge/Node.js-26%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 [Features](#features) · [Where it stands out](#where-hookrelay-stands-out) · [Quick Start](#quick-start) · [Documentation](#documentation) · [Technical Guide](./docs/architecture.md)
