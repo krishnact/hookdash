@@ -706,6 +706,65 @@ body {
   gap: 12px;
 }
 
+.resizable-card-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+
+.resizable-card {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.resizable-card > .stat-card,
+.resizable-card > button.stat-card {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+}
+
+.resizable-card-handle {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: nwse-resize;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 2;
+  touch-action: none;
+}
+
+.resizable-card-handle::after {
+  content: '';
+  display: block;
+  width: 8px;
+  height: 8px;
+  margin-left: auto;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+}
+
+body.card-resize-mode .resizable-card-handle {
+  opacity: 1;
+  pointer-events: auto;
+  color: var(--text-primary);
+}
+
+body.card-resize-mode .resizable-card {
+  outline: 1px dashed var(--border-hover);
+  outline-offset: 2px;
+}
+
 /* KPI Card */
 .stat-card {
   background: var(--surface-1);
@@ -1738,6 +1797,12 @@ select.input option {
 }
 
 @media (max-width: 900px) {
+  .resizable-card {
+    grid-column: span 6 !important;
+  }
+  .stats-volume-card {
+    grid-column: 1 / -1 !important;
+  }
   .kpi-strip,
   .kpi-grid-4 {
     grid-template-columns: repeat(2, minmax(0, 1fr));

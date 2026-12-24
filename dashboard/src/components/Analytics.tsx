@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { api } from '../api/client.ts';
 import { StatsCards } from './StatsCards.tsx';
+import { ResizableCard, ResizableCardGrid } from './ResizableCardGrid.tsx';
 import { SideDrawer } from './SideDrawer.tsx';
 import { StatusBadge } from './StatusBadge.tsx';
 import { PlugIcon, RefreshIcon, SearchIcon, SendIcon, XIcon } from './Icons.tsx';
@@ -360,16 +361,10 @@ export function Analytics({ stats, timeRange, onSelectEvent }: AnalyticsProps) {
           ) : filteredSources.length === 0 ? (
             <div className="card empty-state">No sources match your filter.</div>
           ) : (
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))',
-                gap: '12px',
-              }}
-            >
+            <ResizableCardGrid>
               {filteredSources.map((src) => (
+                <ResizableCard key={src.id} id={`analytics.source.${src.id}`} defaultCols={6}>
                 <button
-                  key={src.id}
                   type="button"
                   onClick={() => openDetail('source', src.id, src.name)}
                   className="stat-card"
@@ -432,8 +427,9 @@ export function Analytics({ stats, timeRange, onSelectEvent }: AnalyticsProps) {
                     <span>Last: {formatAge(src.last_event_at)}</span>
                   </div>
                 </button>
+                </ResizableCard>
               ))}
-            </div>
+            </ResizableCardGrid>
           )}
         </section>
       )}
@@ -455,16 +451,10 @@ export function Analytics({ stats, timeRange, onSelectEvent }: AnalyticsProps) {
           ) : filteredEndpoints.length === 0 ? (
             <div className="card empty-state">No endpoints match your filter.</div>
           ) : (
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(310px, 1fr))',
-                gap: '12px',
-              }}
-            >
+            <ResizableCardGrid>
               {filteredEndpoints.map((ep) => (
+                <ResizableCard key={ep.id} id={`analytics.endpoint.${ep.id}`} defaultCols={6}>
                 <button
-                  key={ep.id}
                   type="button"
                   onClick={() => openDetail('endpoint', ep.id, endpointLabel(ep))}
                   className="stat-card"
@@ -538,8 +528,9 @@ export function Analytics({ stats, timeRange, onSelectEvent }: AnalyticsProps) {
                     <span>Last: {formatAge(ep.last_delivery_at)}</span>
                   </div>
                 </button>
+                </ResizableCard>
               ))}
-            </div>
+            </ResizableCardGrid>
           )}
         </section>
       )}

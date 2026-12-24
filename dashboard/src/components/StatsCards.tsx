@@ -1,4 +1,5 @@
 import { ActivityIcon, AlertTriangleIcon, ClockIcon, TargetIcon } from './Icons.tsx';
+import { ResizableCard, ResizableCardGrid } from './ResizableCardGrid.tsx';
 import { formatBucketLabel } from '../utils/timeRange.ts';
 
 interface StatsCardsProps {
@@ -32,6 +33,7 @@ export function StatsCards({ stats, expandedChart = false, rangeLabel }: StatsCa
   const filledPoints = events.length > 0 ? `0,${chartHeight} ${points} ${chartWidth},${chartHeight}` : '';
 
   const chartCard = events.length > 0 && (
+    <ResizableCard id="stats.volume" defaultCols={12} className="stats-volume-card">
     <div className={`stat-card ${expandedChart ? '' : 'kpi-strip-chart'}`} style={{ gap: '8px' }}>
       <div className="stat-label">
         <span>{volumeLabel}</span>
@@ -74,10 +76,12 @@ export function StatsCards({ stats, expandedChart = false, rangeLabel }: StatsCa
         </div>
       )}
     </div>
+    </ResizableCard>
   );
 
   const cards = (
     <>
+      <ResizableCard id="stats.total" defaultCols={3}>
       <div className="stat-card animate-fade-in">
         <div className="stat-label">
           <span>Total Webhooks</span>
@@ -90,7 +94,9 @@ export function StatsCards({ stats, expandedChart = false, rangeLabel }: StatsCa
             : `+${stats.events_today.toLocaleString()} today`}
         </div>
       </div>
+      </ResizableCard>
 
+      <ResizableCard id="stats.delivery" defaultCols={3}>
       <div className="stat-card animate-fade-in">
         <div className="stat-label">
           <span>Delivery Rate</span>
@@ -106,7 +112,9 @@ export function StatsCards({ stats, expandedChart = false, rangeLabel }: StatsCa
           {stats.successful_deliveries.toLocaleString()} / {stats.total_deliveries.toLocaleString()} deliveries
         </div>
       </div>
+      </ResizableCard>
 
+      <ResizableCard id="stats.pending" defaultCols={3}>
       <div className="stat-card animate-fade-in">
         <div className="stat-label">
           <span>Pending Queue</span>
@@ -120,7 +128,9 @@ export function StatsCards({ stats, expandedChart = false, rangeLabel }: StatsCa
         </div>
         <div className="stat-meta">Awaiting dispatch / retry</div>
       </div>
+      </ResizableCard>
 
+      <ResizableCard id="stats.dead" defaultCols={3}>
       <div className="stat-card animate-fade-in">
         <div className="stat-label">
           <span>Dead Letter</span>
@@ -134,22 +144,14 @@ export function StatsCards({ stats, expandedChart = false, rangeLabel }: StatsCa
         </div>
         <div className="stat-meta">Exceeded max retries</div>
       </div>
+      </ResizableCard>
     </>
   );
 
-  if (expandedChart) {
-    return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        <div className="kpi-grid-4">{cards}</div>
-        {chartCard}
-      </div>
-    );
-  }
-
   return (
-    <div className="kpi-strip">
+    <ResizableCardGrid>
       {cards}
       {chartCard}
-    </div>
+    </ResizableCardGrid>
   );
 }
