@@ -1,4 +1,4 @@
-import { parseEventDate } from '../utils/jsonHighlight.ts';
+import { formatTimestamp } from '../utils/jsonHighlight.ts';
 import type { DeliveryAttemptView } from './AttemptInspector.tsx';
 
 export type EventTimelineKind = 'reception' | 'transform' | 'attempt';
@@ -101,7 +101,6 @@ export function EventTimeline({ receivedAt, sourceName, deliveries, onSelect }: 
       <div className="card-body">
         <div className="event-timeline">
           {items.map((item, index) => {
-            const when = parseEventDate(item.at);
             return (
               <button
                 key={item.id}
@@ -118,7 +117,7 @@ export function EventTimeline({ receivedAt, sourceName, deliveries, onSelect }: 
                   <span className="event-timeline-subtitle">{item.subtitle}</span>
                 </span>
                 <span className="event-timeline-time mono">
-                  {when ? when.toLocaleString() : '—'}
+                  {formatTimestamp(item.at)}
                 </span>
               </button>
             );

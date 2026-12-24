@@ -20,6 +20,7 @@ import {
   type DatePresetId,
   type TimeRangeState,
 } from '../utils/timeRange.ts';
+import { formatTimestampTime } from '../utils/jsonHighlight.ts';
 
 export type { DatePresetId };
 
@@ -63,11 +64,7 @@ function parseEventDate(value: unknown): Date | null {
 
 function formatClock(date: Date): { timeStr: string; dateStr: string } {
   return {
-    timeStr: date.toLocaleTimeString([], {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    }),
+    timeStr: formatTimestampTime(date),
     dateStr: date.toLocaleDateString([], {
       month: 'short',
       day: 'numeric',

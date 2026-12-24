@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { api } from '../api/client.ts';
 import { copyToClipboard } from '../utils/clipboard.ts';
-import { parseEventDate } from '../utils/jsonHighlight.ts';
+import { formatTimestamp, parseEventDate } from '../utils/jsonHighlight.ts';
 import { EventAttemptsDetails } from './EventAttemptsDetails.tsx';
 import { EventInputDetails } from './EventInputDetails.tsx';
 import { EventTimeline, type EventTimelineItem } from './EventTimeline.tsx';
@@ -175,7 +175,7 @@ export function EventDetail({ eventId, onBack }: EventDetailProps) {
             </button>
           </div>
           <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-            {receivedDate ? receivedDate.toLocaleString() : '—'}
+            {receivedDate ? formatTimestamp(receivedDate) : '—'}
           </span>
         </div>
 

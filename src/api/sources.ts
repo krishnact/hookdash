@@ -12,6 +12,7 @@ import { requireWorkspace } from '../workspaces.js';
 import { parseArtifactNotes } from '../artifact-meta.js';
 import { attachSourceToDefaultRouter, type Queryable } from '../default-router.js';
 import { invalidateRouteCache } from '../routing.js';
+import { toIsoTimestamp } from '../timestamps.js';
 
 const createSourceSchema = z.object({
   name: z
@@ -213,7 +214,7 @@ function serializeSource(row: SourceRow) {
     allow_get: Number(row.allow_get) === 1,
     active: Number(row.active),
     ...serializeLockFields(row),
-    created_at: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+    created_at: toIsoTimestamp(row.created_at) ?? String(row.created_at),
     endpoint_count: Number(row.endpoint_count),
     event_count: Number(row.event_count),
     auth_token_count: Number(row.auth_token_count ?? 0),

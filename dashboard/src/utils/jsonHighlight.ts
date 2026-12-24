@@ -44,3 +44,28 @@ export function parseEventDate(value: unknown): Date | null {
   const parsed = new Date(raw as string | number | Date);
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
+
+export function formatTimestamp(value: unknown): string {
+  const date = value instanceof Date ? value : parseEventDate(value);
+  if (!date) return '—';
+  return date.toLocaleString([], {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    fractionalSecondDigits: 3,
+  });
+}
+
+export function formatTimestampTime(value: unknown): string {
+  const date = value instanceof Date ? value : parseEventDate(value);
+  if (!date) return '—';
+  return date.toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    fractionalSecondDigits: 3,
+  });
+}

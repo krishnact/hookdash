@@ -16,11 +16,7 @@ export interface SerializedLockFields {
   locked_at: string | null;
 }
 
-function toIso(value: Date | string | null | undefined): string | null {
-  if (!value) return null;
-  if (value instanceof Date) return value.toISOString();
-  return String(value);
-}
+import { toIsoTimestamp } from './timestamps.js';
 
 /**
  * Determine whether an artifact (source or endpoint) is currently locked.
@@ -40,14 +36,14 @@ export function isArtifactLocked(row: LockableRow): boolean {
 export function serializeLockFields(row: LockableRow): SerializedLockFields {
   const lockedFlag = Number(row.locked) === 1 || row.locked === true;
   const effectiveLocked = isArtifactLocked(row);
-  const unlockedUntilIso = toIso(row.unlocked_until);
+  const unlockedUntilIso = toIsoTimestamp(row.unlocked_until);
   return {
     locked: lockedFlag,
     is_locked: effectiveLocked,
     temporarily_unlocked: lockedFlag && !effectiveLocked && Boolean(unlockedUntilIso),
     unlocked_until: lockedFlag && !effectiveLocked ? unlockedUntilIso : null,
     locked_by: row.locked_by ?? null,
-    locked_at: toIso(row.locked_at),
+    locked_at: toIsoTimestamp(row.locked_at),
   };
 }
 

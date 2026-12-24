@@ -16,6 +16,7 @@ import { requireWorkspace } from '../workspaces.js';
 import { resolveEventRoutes } from '../routing.js';
 import { dispatchEventDeliveries } from '../delivery/router-dispatch.js';
 import { reprocessTransformFailed } from '../delivery/transform-failure.js';
+import { toIsoTimestamp } from '../timestamps.js';
 
 export interface EventFilterInput {
   source?: string | string[];
@@ -296,17 +297,11 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
       [...params, perPage, offset],
     );
 
-    const toIso = (value: unknown): string | null => {
-      if (value == null) return null;
-      if (value instanceof Date) return value.toISOString();
-      return String(value);
-    };
-
     const events = eventsRes.rows.map((ev: any) => {
-      const receivedAt = toIso(ev.received_at) ?? ev.received_at;
-      const lastAttemptAt = toIso(ev.last_attempt_at);
-      const nextAttemptAt = toIso(ev.next_attempt_at);
-      const lastCompletedAt = toIso(ev.last_completed_at);
+      const receivedAt = toIsoTimestamp(ev.received_at) ?? ev.received_at;
+      const lastAttemptAt = toIsoTimestamp(ev.last_attempt_at);
+      const nextAttemptAt = toIsoTimestamp(ev.next_attempt_at);
+      const lastCompletedAt = toIsoTimestamp(ev.last_completed_at);
       const receivedMs = Date.parse(receivedAt);
       const inProgress = Number(ev.pending_count ?? 0) > 0 || Number(ev.retrying_count ?? 0) > 0;
       let durationMs: number | null = null;
@@ -664,7 +659,7 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
           response_body: row.response_body ?? null,
           error: row.error ?? null,
           duration_ms: row.duration_ms ?? null,
-          attempted_at: row.attempted_at instanceof Date ? row.attempted_at.toISOString() : row.attempted_at,
+          attempted_at: toIsoTimestamp(row.attempted_at) ?? String(row.attempted_at),
         };
         const list = attemptsByDelivery.get(row.delivery_id);
         if (list) list.push(item);
@@ -674,18 +669,18 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
 
     const deliveries = delRes.rows.map((d: any) => ({
       ...d,
-      next_retry_at: d.next_retry_at instanceof Date ? d.next_retry_at.toISOString() : d.next_retry_at,
+      next_retry_at: toIsoTimestamp(d.next_retry_at),
       first_eligible_at:
-        d.first_eligible_at instanceof Date ? d.first_eligible_at.toISOString() : d.first_eligible_at ?? null,
-      created_at: d.created_at instanceof Date ? d.created_at.toISOString() : d.created_at,
-      completed_at: d.completed_at instanceof Date ? d.completed_at.toISOString() : d.completed_at,
-      locked_at: d.locked_at instanceof Date ? d.locked_at.toISOString() : d.locked_at,
+        toIsoTimestamp(d.first_eligible_at),
+      created_at: toIsoTimestamp(d.created_at) ?? String(d.created_at),
+      completed_at: toIsoTimestamp(d.completed_at),
+      locked_at: toIsoTimestamp(d.locked_at),
       attempt_history: attemptsByDelivery.get(d.id) ?? [],
     })) as Array<Delivery & { attempt_history: DeliveryAttempt[] }>;
 
     return {
       ...event,
-      received_at: event.received_at instanceof Date ? event.received_at.toISOString() : event.received_at,
+      received_at: toIsoTimestamp(event.received_at) ?? String(event.received_at),
       deliveries,
     };
   });

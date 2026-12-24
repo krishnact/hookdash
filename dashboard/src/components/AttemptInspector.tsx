@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { copyToClipboard } from '../utils/clipboard.ts';
 import { CheckIcon, CopyIcon } from './Icons.tsx';
+import { formatTimestamp } from '../utils/jsonHighlight.ts';
 
 export interface DeliveryAttemptView {
   id: string;
@@ -183,7 +184,7 @@ export function AttemptInspector({ attempt, endpointLabel }: AttemptInspectorPro
                 Duration: <strong className="mono">{attempt.duration_ms}ms</strong>
               </span>
             )}
-            <span>{new Date(attempt.attempted_at).toLocaleString()}</span>
+            <span>{formatTimestamp(attempt.attempted_at)}</span>
           </div>
         </div>
         {attempt.error && (

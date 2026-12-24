@@ -89,6 +89,7 @@ import { requireWorkspace } from '../workspaces.js';
 import { parseTransformFailurePolicy, reprocessTransformFailed } from '../delivery/transform-failure.js';
 import { deliveryEvents } from '../delivery/worker.js';
 import { parseKafkaReplyTopic } from '../delivery/kafka-reply.js';
+import { toIsoTimestamp } from '../timestamps.js';
 
 function parseDrainPolicy(
   raw: unknown,
@@ -358,11 +359,9 @@ function serializeEndpoint(ep: any) {
     transform_failure_policy: parseTransformFailurePolicy(ep.transform_failure_policy),
     kafka_reply_topic: ep.kafka_reply_topic ?? null,
     ...serializeLockFields(ep),
-    created_at: ep.created_at instanceof Date ? ep.created_at.toISOString() : ep.created_at,
+    created_at: toIsoTimestamp(ep.created_at) ?? String(ep.created_at),
     circuit_last_failure_at:
-      ep.circuit_last_failure_at instanceof Date
-        ? ep.circuit_last_failure_at.toISOString()
-        : ep.circuit_last_failure_at,
+      toIsoTimestamp(ep.circuit_last_failure_at),
   };
 }
 
