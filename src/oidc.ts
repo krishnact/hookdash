@@ -1,7 +1,9 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { FastifyRequest } from 'fastify';
 import * as oidc from 'openid-client';
-import type { UserRole } from './auth.js';
+import { OIDC_PASSWORD_SENTINEL, type UserRole } from './auth.js';
+
+export { OIDC_PASSWORD_SENTINEL };
 
 export const OIDC_PROVIDER_TYPES = [
   'zitadel',
@@ -19,7 +21,6 @@ export type OidcProviderType = (typeof OIDC_PROVIDER_TYPES)[number];
 
 export const OIDC_TX_COOKIE_NAME = 'hr_oidc_tx';
 export const OIDC_TX_TTL_MS = 10 * 60 * 1000;
-export const OIDC_PASSWORD_SENTINEL = '!oidc!';
 
 export interface OidcProviderRow {
   id: string;

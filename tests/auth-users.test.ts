@@ -9,6 +9,8 @@ import {
   verifyPassword,
   validatePassword,
   sha256Hex,
+  userHasLocalPassword,
+  OIDC_PASSWORD_SENTINEL,
   type AuthConfig,
 } from '../src/auth.js';
 
@@ -36,6 +38,7 @@ describe('local users, bcrypt passwords, env-admin tokens, and RBAC', () => {
                   role: 'operator',
                   active: 1,
                   must_change_password: 0,
+                  password_hash: viewerHash,
                 },
               ],
             };
@@ -50,6 +53,7 @@ describe('local users, bcrypt passwords, env-admin tokens, and RBAC', () => {
                   role: 'admin',
                   active: 1,
                   must_change_password: 0,
+                  password_hash: dbAdminHash,
                 },
               ],
             };
@@ -118,6 +122,8 @@ describe('local users, bcrypt passwords, env-admin tokens, and RBAC', () => {
     expect(validatePassword('valid-password-1')).toBeNull();
     expect(await verifyPassword('viewer-pass-123', viewerHash)).toBe(true);
     expect(await verifyPassword('wrong-password', viewerHash)).toBe(false);
+    expect(userHasLocalPassword(viewerHash)).toBe(true);
+    expect(userHasLocalPassword(OIDC_PASSWORD_SENTINEL)).toBe(false);
   });
 
   it('signs env admin session tokens and invalidates them when HOOKRELAY_PASSWORD changes', () => {

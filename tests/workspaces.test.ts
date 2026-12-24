@@ -45,6 +45,7 @@ describe('Workspaces / Projects', () => {
       role: 'admin',
       is_env_admin: false,
       must_change_password: false,
+      has_local_password: true,
       owner_key: 'user:u1',
       workspace_ids: ['ws_a'], // ignored for admins
     };
@@ -55,6 +56,7 @@ describe('Workspaces / Projects', () => {
       role: 'admin',
       is_env_admin: true,
       must_change_password: false,
+      has_local_password: false,
       owner_key: 'env:root',
       workspace_ids: [],
     };
@@ -65,6 +67,7 @@ describe('Workspaces / Projects', () => {
       role: 'operator',
       is_env_admin: false,
       must_change_password: false,
+      has_local_password: true,
       owner_key: 'user:u2',
       workspace_ids: [],
     };
@@ -75,6 +78,7 @@ describe('Workspaces / Projects', () => {
       role: 'operator',
       is_env_admin: false,
       must_change_password: false,
+      has_local_password: true,
       owner_key: 'user:u3',
       workspace_ids: ['ws_billing'],
     };

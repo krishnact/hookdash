@@ -9,6 +9,7 @@ export interface AuthUserInfo {
   role: 'operator' | 'admin';
   is_env_admin: boolean;
   must_change_password: boolean;
+  has_local_password?: boolean;
 }
 
 interface AccountSettingsProps {
@@ -22,6 +23,8 @@ export function AccountSettings({ user, onPasswordChanged }: AccountSettingsProp
   const [confirmPassword, setConfirmPassword] = useState('');
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  const isSsoAccount = Boolean(user && !user.is_env_admin && user.id !== 'anon' && user.has_local_password === false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -94,11 +97,13 @@ export function AccountSettings({ user, onPasswordChanged }: AccountSettingsProp
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <KeyIcon size={15} style={{ color: 'var(--text-secondary)' }} />
             <div>
-              <h2 className="card-title">Change Password</h2>
+              <h2 className="card-title">{isSsoAccount ? 'Password' : 'Change Password'}</h2>
               <p className="card-subtitle">
                 {user?.is_env_admin
                   ? 'Environment admin credentials are managed in your .env file'
-                  : 'Updating your password revokes all other active sessions'}
+                  : isSsoAccount
+                    ? 'This account signs in with SSO'
+                    : 'Updating your password revokes all other active sessions'}
               </p>
             </div>
           </div>
@@ -109,6 +114,14 @@ export function AccountSettings({ user, onPasswordChanged }: AccountSettingsProp
             <div className="banner banner-warning">
               <span>
                 Update <code className="mono">HOOKRELAY_PASSWORD</code> in <code className="mono">.env</code> and restart the container to change the env admin password.
+              </span>
+            </div>
+          </div>
+        ) : isSsoAccount ? (
+          <div className="card-body">
+            <div className="banner banner-warning">
+              <span>
+                Password changes for this account are managed in your identity provider, such as Zitadel.
               </span>
             </div>
           </div>

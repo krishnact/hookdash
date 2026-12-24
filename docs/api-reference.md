@@ -40,7 +40,7 @@ See [Users, Roles & SSO / OIDC](./auth-and-sso.md) for the full RBAC matrix and 
 | `GET` | `/api/auth/me` | Public | Current session state (`auth_enabled`, `authenticated`, `user`) |
 | `POST` | `/api/auth/login` | Public | Authenticate env admin or local DB user (`hr_session` cookie) |
 | `POST` | `/api/auth/logout` | Public | Revoke DB session and clear `hr_session` cookie |
-| `POST` | `/api/auth/change-password` | DB User | Change own password and revoke all other active sessions |
+| `POST` | `/api/auth/change-password` | Local DB User | Change own password and revoke all other active sessions. SSO accounts are rejected. |
 | `GET` | `/api/auth/oidc/providers` | Public | Enabled SSO provider buttons (`id`, `slug`, `name`, `provider_type`) |
 | `GET` | `/api/auth/oidc/:slug/start` | Public | Start OIDC Authorization Code + PKCE (`S256`) flow |
 | `GET` | `/api/auth/oidc/:slug/callback` | Public | Validate `state`/`nonce`/PKCE, link/provision user, set `hr_session` cookie |

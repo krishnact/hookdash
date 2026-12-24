@@ -136,7 +136,7 @@ Sign in as `HOOKRELAY_USERNAME` → **Settings → Users** (`/settings/users`):
 ### Self-Service Password Change
 Logged-in local users click their username in the bottom-left sidebar (or go to **Settings → Account** `/settings/account`) to change their password. Changing a password immediately revokes all other active sessions.
 
-*(SSO accounts cannot set a local password — manage passwords inside your IdP. The env admin password is changed via `HOOKRELAY_PASSWORD` in `.env`.)*
+SSO accounts sign in through the identity provider, so **Settings → Account** shows that the password is managed in the IdP (Zitadel, Authentik, and others) and hides the local password form. The env admin password is changed via `HOOKRELAY_PASSWORD` in `.env`.
 
 ### Reset a Forgotten Password via CLI
 

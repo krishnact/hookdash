@@ -17,9 +17,18 @@ export interface AuthenticatedUser {
   role: UserRole;
   is_env_admin: boolean;
   must_change_password: boolean;
+  /** False for SSO-provisioned accounts whose password lives in the identity provider. */
+  has_local_password: boolean;
   owner_key: string;
   /** Explicit assigned workspace IDs for operators (empty = access to all workspaces). */
   workspace_ids?: string[];
+}
+
+/** Stored in `users.password_hash` for accounts that authenticate only through OIDC/SSO. */
+export const OIDC_PASSWORD_SENTINEL = '!oidc!';
+
+export function userHasLocalPassword(passwordHash: string | null | undefined): boolean {
+  return Boolean(passwordHash) && passwordHash !== OIDC_PASSWORD_SENTINEL;
 }
 
 export const SESSION_COOKIE_NAME = 'hr_session';
@@ -93,6 +102,7 @@ export function buildEnvAdminUser(auth: AuthConfig): AuthenticatedUser {
     role: 'admin',
     is_env_admin: true,
     must_change_password: false,
+    has_local_password: false,
     owner_key: `env:${auth.username.toLowerCase()}`,
     workspace_ids: [],
   };
@@ -241,6 +251,7 @@ export function buildAnonymousUser(): AuthenticatedUser {
     role: 'admin',
     is_env_admin: false,
     must_change_password: false,
+    has_local_password: false,
     owner_key: 'anon',
     workspace_ids: [],
   };
@@ -268,8 +279,9 @@ async function resolveSessionCookieUser(
       role: UserRole;
       active: number;
       must_change_password: number;
+      password_hash: string;
     }>(
-      `SELECT u.id, u.username, u.display_name, u.role, u.active, u.must_change_password
+      `SELECT u.id, u.username, u.display_name, u.role, u.active, u.must_change_password, u.password_hash
        FROM user_sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = $1 AND s.expires_at > NOW()`,
@@ -284,6 +296,7 @@ async function resolveSessionCookieUser(
       role: row.role === 'admin' ? 'admin' : 'operator',
       is_env_admin: false,
       must_change_password: Number(row.must_change_password) === 1,
+      has_local_password: userHasLocalPassword(row.password_hash),
       owner_key: `user:${row.id}`,
     };
   }
@@ -330,6 +343,7 @@ export async function authenticateCredentials(
     role: row.role === 'admin' ? 'admin' : 'operator',
     is_env_admin: false,
     must_change_password: Number(row.must_change_password) === 1,
+    has_local_password: userHasLocalPassword(row.password_hash),
     owner_key: `user:${row.id}`,
   };
 }

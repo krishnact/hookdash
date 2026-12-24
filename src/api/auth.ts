@@ -16,6 +16,7 @@ import {
   setSessionCookie,
   validatePassword,
   verifyPassword,
+  OIDC_PASSWORD_SENTINEL,
 } from '../auth.js';
 
 const loginSchema = z.object({
@@ -165,7 +166,7 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
     if (!row) {
       return reply.status(404).send({ error: 'User not found.' });
     }
-    if (row.password_hash === '!oidc!') {
+    if (row.password_hash === OIDC_PASSWORD_SENTINEL) {
       return reply.status(400).send({
         error: 'SSO accounts do not have a local password. Manage your password in your identity provider.',
       });
