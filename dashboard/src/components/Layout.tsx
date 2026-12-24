@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIcon,
   AlertTriangleIcon,
   BarChartIcon,
   ClockIcon,
   KeyIcon,
+  PanelLeftIcon,
   PauseIcon,
   PlayIcon,
   PlugIcon,
@@ -111,15 +112,40 @@ export function Layout({
   const sysMode = systemStatus?.system?.mode;
   const isSystemDown = sysMode === 'draining' || sysMode === 'shutting_down' || systemStatus?.status === 'unhealthy';
   const feedLabel = updatesPaused ? 'Paused' : sseConnected ? 'Feed Connected' : 'Offline';
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem('hookrelay.sidebarCollapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('hookrelay.sidebarCollapsed', String(sidebarCollapsed));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [sidebarCollapsed]);
+
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
+    <div className={`app-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+      <aside className="sidebar" aria-hidden={sidebarCollapsed} inert={sidebarCollapsed}>
         <div className="sidebar-brand">
           <img className="brand-mark" src="/logo.svg" alt="" />
           <div>
             <div className="brand-title">hookrelay</div>
             <div className="brand-subtitle">Webhook Gateway</div>
           </div>
+          <button
+            type="button"
+            className="btn btn-ghost btn-xs sidebar-collapse-btn"
+            onClick={() => setSidebarCollapsed(true)}
+            aria-label="Collapse sidebar"
+            title="Collapse sidebar"
+          >
+            <PanelLeftIcon size={15} />
+          </button>
         </div>
 
         {workspaces.length > 0 && onSwitchWorkspace && (
@@ -327,9 +353,21 @@ export function Layout({
 
       <div className="main-area">
         <header className="topbar">
-          <div>
-            <h1 className="topbar-title">{pageTitle}</h1>
-            <p className="topbar-subtitle">{pageSubtitle}</p>
+          <div className="topbar-heading">
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs sidebar-toggle-btn"
+              onClick={() => setSidebarCollapsed((prev) => !prev)}
+              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              aria-expanded={!sidebarCollapsed}
+              title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            >
+              <PanelLeftIcon size={15} />
+            </button>
+            <div>
+              <h1 className="topbar-title">{pageTitle}</h1>
+              <p className="topbar-subtitle">{pageSubtitle}</p>
+            </div>
           </div>
           <div className="topbar-actions">
             {timeRange && onTimeRangeChange && (

@@ -141,6 +141,15 @@ export function ArrowLeftIcon(props: IconProps) {
   );
 }
 
+export function PanelLeftIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M9 4v16" />
+    </IconBase>
+  );
+}
+
 export function ShieldCheckIcon(props: IconProps) {
   return (
     <IconBase {...props}>

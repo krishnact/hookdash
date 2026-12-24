@@ -248,6 +248,7 @@ body {
   inset: 0 auto 0 0;
   z-index: 20;
   padding: 16px 12px;
+  transition: transform 0.18s ease, width 0.18s ease, padding 0.18s ease;
 }
 
 .sidebar-brand {
@@ -257,6 +258,31 @@ body {
   padding: 6px 8px 18px;
   margin-bottom: 6px;
   border-bottom: 1px solid var(--border-subtle);
+}
+
+.sidebar-collapse-btn {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.topbar-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sidebar-toggle-btn {
+  flex-shrink: 0;
+}
+
+.app-shell.sidebar-collapsed .sidebar {
+  transform: translateX(-100%);
+  pointer-events: none;
+}
+
+.app-shell.sidebar-collapsed .main-area {
+  margin-left: 0;
 }
 
 .brand-mark {
@@ -365,6 +391,7 @@ body {
   min-width: 0;
   display: flex;
   flex-direction: column;
+  transition: margin-left 0.18s ease;
 }
 
 .topbar {
@@ -1827,6 +1854,10 @@ select.input option {
     width: 100%;
     border-right: none;
     border-bottom: 1px solid var(--border-color);
+  }
+  .app-shell.sidebar-collapsed .sidebar {
+    display: none;
+    transform: none;
   }
   .main-area {
     margin-left: 0;
