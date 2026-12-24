@@ -147,6 +147,7 @@ export default function App() {
   const [events, setEvents] = useState<any[]>([]);
   const [totalEvents, setTotalEvents] = useState(0);
   const [page, setPage] = useState(1);
+  const [eventPageSize, setEventPageSize] = useState(20);
   const [timeRange, setTimeRange] = useState<TimeRangeState>(() => loadTimeRange());
   const initialResolvedRange = resolveTimeRange(timeRange);
   const [eventFilterState, setEventFilterState] = useState<EventFilterState>({
@@ -169,9 +170,11 @@ export default function App() {
   });
 
   const pageRef = useRef(page);
+  const eventPageSizeRef = useRef(eventPageSize);
   const filtersRef = useRef(filters);
   const timeRangeRef = useRef(timeRange);
   pageRef.current = page;
+  eventPageSizeRef.current = eventPageSize;
   filtersRef.current = filters;
   timeRangeRef.current = timeRange;
 
@@ -215,9 +218,10 @@ export default function App() {
   }, []);
 
   const loadEvents = useCallback(
-    async (overridePage?: number, overrideFilters?: typeof filters) => {
+    async (overridePage?: number, overrideFilters?: typeof filters, overridePageSize?: number) => {
       try {
         const activePage = overridePage ?? pageRef.current;
+        const activePageSize = overridePageSize ?? eventPageSizeRef.current;
         const activeFilters = overrideFilters ?? filtersRef.current;
         const rangeQuery = timeRangeQuery(timeRangeRef.current);
         if (rangeQuery.from && rangeQuery.to && Date.parse(rangeQuery.from) > Date.parse(rangeQuery.to)) {
@@ -225,7 +229,7 @@ export default function App() {
         }
         const res = await api.getEvents({
           page: activePage,
-          per_page: 20,
+          per_page: activePageSize,
           ...activeFilters,
           from: rangeQuery.from ?? '',
           to: rangeQuery.to ?? '',
@@ -274,8 +278,8 @@ export default function App() {
 
   useEffect(() => {
     if (!isAuthenticated) return;
-    loadEvents(page, filters);
-  }, [isAuthenticated, activeWorkspaceSlug, page, filters, loadEvents, timeRange]);
+    loadEvents(page, filters, eventPageSize);
+  }, [isAuthenticated, activeWorkspaceSlug, page, eventPageSize, filters, loadEvents, timeRange]);
 
   useEffect(() => {
     if (!isAuthenticated || updatesPaused) {
@@ -558,7 +562,7 @@ export default function App() {
             events={events}
             total={totalEvents}
             page={page}
-            perPage={20}
+            perPage={eventPageSize}
             sources={sources}
             endpoints={endpoints}
             initialFilterState={eventFilterState}
@@ -566,6 +570,10 @@ export default function App() {
             onTimeRangeChange={handleTimeRangeChange}
             onFilterStateChange={setEventFilterState}
             onPageChange={setPage}
+            onPageSizeChange={(size) => {
+              setEventPageSize(size);
+              setPage(1);
+            }}
             onFilterChange={setFilters}
             onSelectEvent={handleSelectEvent}
             onEventsChanged={() => {
