@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client.ts';
+import { GITHUB_REPO_URL } from '../utils/project.ts';
 import { AlertTriangleIcon, KeyIcon, ShieldCheckIcon } from './Icons.tsx';
 
 interface PublicOidcProvider {
@@ -88,7 +89,8 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
         padding: '24px',
       }}
     >
-      <div className="card" style={{ width: '100%', maxWidth: '410px' }}>
+      <div style={{ width: '100%', maxWidth: '410px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+      <div className="card">
         <div className="card-header" style={{ padding: '20px 22px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <img className="brand-mark" src="/logo.svg" alt="" />
@@ -187,6 +189,20 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
             </button>
           </form>
         </div>
+      </div>
+      <a
+        href={GITHUB_REPO_URL}
+        target="_blank"
+        rel="noreferrer noopener"
+        style={{
+          alignSelf: 'center',
+          color: 'var(--text-muted)',
+          fontSize: '12px',
+          textDecoration: 'none',
+        }}
+      >
+        GitHub
+      </a>
       </div>
     </div>
   );

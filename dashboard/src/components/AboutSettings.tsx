@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client.ts';
 import { copyToClipboard } from '../utils/clipboard.ts';
+import { GITHUB_REPO_URL } from '../utils/project.ts';
 import { CheckIcon, CopyIcon, RefreshIcon } from './Icons.tsx';
 
 function formatUptime(seconds: number | undefined): string {
@@ -119,6 +120,19 @@ export function AboutSettings() {
                 {build.node_version || '—'}
               </div>
             </div>
+          </div>
+
+          <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '14px' }}>
+            <div className="field-hint">Source</div>
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noreferrer noopener"
+              className="mono"
+              style={{ display: 'inline-block', marginTop: '4px', color: 'var(--accent-color)', fontSize: '12.5px' }}
+            >
+              github.com/krishnact/hookrelay
+            </a>
           </div>
 
           <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '14px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '12px', fontSize: '12.5px' }}>

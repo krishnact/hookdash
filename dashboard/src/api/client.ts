@@ -271,6 +271,13 @@ export const api = {
     request('/api/settings/limits', { method: 'PUT', body: JSON.stringify(data) }),
   resetRuntimeLimits: () => request('/api/settings/limits', { method: 'DELETE' }),
 
+  getKafkaReplySettings: () => request('/api/settings/kafka-reply'),
+  saveKafkaReplySettings: (data: Record<string, any>) =>
+    request('/api/settings/kafka-reply', { method: 'PUT', body: JSON.stringify(data) }),
+  resetKafkaReplySettings: () => request('/api/settings/kafka-reply', { method: 'DELETE' }),
+  testKafkaReplySettings: (data: Record<string, any>) =>
+    request('/api/settings/kafka-reply/test', { method: 'POST', body: JSON.stringify(data) }),
+
   // Saved Event Log Filters (PostgreSQL-backed)
   getSavedEventFilters: () => request('/api/settings/saved-filters'),
   saveEventFilter: (data: { id?: string; name: string; state: Record<string, any> }) =>

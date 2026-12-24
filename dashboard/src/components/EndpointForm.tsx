@@ -430,7 +430,7 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
                 disabled={locked}
               />
               <span className="field-hint">
-                After the final HTTP attempt, publish the destination response to this topic. Requires <code className="mono">HOOKRELAY_KAFKA_BROKERS</code>. Several endpoints may share one topic. This is separate from the Kafka bridge.
+                After the final HTTP attempt, publish the destination response to this topic. Configure the Kafka connection in Settings → Kafka reply. Several endpoints may share one topic. This is separate from the Kafka bridge.
               </span>
             </div>
             <span className="field-hint">

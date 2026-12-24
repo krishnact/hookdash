@@ -22,6 +22,14 @@ import {
   resetRuntimeLimits,
   saveRuntimeLimits,
 } from '../runtime-limits.js';
+import { testKafkaReplyConnection } from '../delivery/kafka-reply.js';
+import {
+  buildKafkaReplyTestConfig,
+  getKafkaReplySettingsState,
+  kafkaReplySettingsWriteSchema,
+  resetKafkaReplySettings,
+  saveKafkaReplySettings,
+} from '../delivery/kafka-reply-settings.js';
 import { PAYLOAD_FILTER_OPS } from '../delivery/payload-filter.js';
 import { requireWorkspace } from '../workspaces.js';
 
@@ -171,6 +179,55 @@ export const settingsRoutes: FastifyPluginAsync = async (fastify) => {
 
   fastify.delete('/limits', async () => {
     return resetRuntimeLimits(db);
+  });
+
+  fastify.get('/kafka-reply', async () => {
+    return getKafkaReplySettingsState(db);
+  });
+
+  fastify.put('/kafka-reply', async (request, reply) => {
+    const parsed = kafkaReplySettingsWriteSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      const message = parsed.error.errors
+        .map((e) => `${e.path.join('.') || 'body'}: ${e.message}`)
+        .join('; ');
+      return reply.status(400).send({ error: message });
+    }
+    try {
+      return await saveKafkaReplySettings(db, parsed.data);
+    } catch (err) {
+      return reply.status(400).send({ error: (err as Error).message });
+    }
+  });
+
+  fastify.delete('/kafka-reply', async () => {
+    return resetKafkaReplySettings(db);
+  });
+
+  fastify.post('/kafka-reply/test', async (request, reply) => {
+    const parsed = kafkaReplySettingsWriteSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      const message = parsed.error.errors
+        .map((e) => `${e.path.join('.') || 'body'}: ${e.message}`)
+        .join('; ');
+      return reply.status(400).send({ error: message });
+    }
+    try {
+      const config = await buildKafkaReplyTestConfig(db, parsed.data);
+      const result = await testKafkaReplyConnection(config);
+      if (!result.ok) {
+        return reply.status(400).send(result);
+      }
+      return result;
+    } catch (err) {
+      return reply.status(400).send({
+        ok: false,
+        brokers: [],
+        duration_ms: 0,
+        topic_count: null,
+        error: (err as Error).message,
+      });
+    }
   });
 
   fastify.post('/retention/run', async (request, reply) => {

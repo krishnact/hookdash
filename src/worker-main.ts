@@ -5,6 +5,7 @@ import { initRedis, closeRedis } from './redis.js';
 import { DeliveryWorker } from './delivery/worker.js';
 import { EndpointRateLimiter } from './delivery/rate-limiter.js';
 import { initRuntimeLimits, getLiveRuntimeLimits } from './runtime-limits.js';
+import { initKafkaReplySettings } from './delivery/kafka-reply-settings.js';
 
 export async function runStandaloneWorker(options: {
   configPath?: string;
@@ -25,6 +26,7 @@ export async function runStandaloneWorker(options: {
   const db = await initDatabase(config);
   await initRedis(config.redis);
   await initRuntimeLimits(db);
+  await initKafkaReplySettings(db);
   const rateLimiter = new EndpointRateLimiter(config.redis);
   const worker = new DeliveryWorker(config, rateLimiter, options.workerId);
   await worker.start();

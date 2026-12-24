@@ -157,7 +157,7 @@ A worker claims due deliveries from PostgreSQL with `FOR UPDATE SKIP LOCKED`, ap
 | Claim, send, retry, batch | `src/delivery/worker.ts` |
 | HTTP client and timeouts | `src/delivery/http-client.ts` |
 | Attempt snapshots | `src/delivery/attempt-log.ts` |
-| Kafka reply publishing | `src/delivery/kafka-reply.ts` |
+| Kafka reply publishing | `src/delivery/kafka-reply.ts`, `src/delivery/kafka-reply-settings.ts` |
 | Retry backoff | `src/delivery/retry.ts` |
 | Circuit breaker | `src/delivery/circuit-breaker.ts` |
 | Shared rate limits | `src/delivery/rate-limiter.ts` |
@@ -283,7 +283,7 @@ stateDiagram-v2
 | `dead` | Retries are exhausted, or an operator aborted the delivery |
 | `transform_failed` | A transform threw and the failure policy parked the payload |
 
-Each HTTP try is stored as a delivery attempt with request and response snapshots. If the endpoint has `kafka_reply_topic` and `HOOKRELAY_KAFKA_BROKERS` is set, the worker publishes the final `success` or `dead` response to that topic, keyed by `event_id`.
+Each HTTP try is stored as a delivery attempt with request and response snapshots. If the endpoint has `kafka_reply_topic` and Kafka reply publishing is enabled in Settings or by `HOOKRELAY_KAFKA_BROKERS`, the worker publishes the final `success` or `dead` response to that topic, keyed by `event_id`.
 
 ---
 

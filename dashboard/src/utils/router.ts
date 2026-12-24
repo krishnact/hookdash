@@ -11,10 +11,10 @@ export type PageId =
   | 'retry';
 
 export type DiagnosticsTab = 'overview' | 'queue' | 'workers';
-export type SettingsTab = 'retry' | 'worker' | 'limits' | 'retention' | 'backup' | 'workspaces' | 'account' | 'users' | 'sso' | 'about';
+export type SettingsTab = 'retry' | 'worker' | 'limits' | 'kafka' | 'retention' | 'backup' | 'workspaces' | 'account' | 'users' | 'sso' | 'about';
 
 export const DIAGNOSTICS_TABS: readonly DiagnosticsTab[] = ['overview', 'queue', 'workers'];
-export const SETTINGS_TABS: readonly SettingsTab[] = ['retry', 'worker', 'limits', 'retention', 'backup', 'workspaces', 'account', 'users', 'sso', 'about'];
+export const SETTINGS_TABS: readonly SettingsTab[] = ['retry', 'worker', 'limits', 'kafka', 'retention', 'backup', 'workspaces', 'account', 'users', 'sso', 'about'];
 
 export interface ParsedRoute {
   page: PageId;

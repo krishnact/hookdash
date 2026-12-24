@@ -4,6 +4,7 @@ import { RetentionSettings } from './RetentionSettings.tsx';
 import { BackupSettings } from './BackupSettings.tsx';
 import { AboutSettings } from './AboutSettings.tsx';
 import { RuntimeLimitsSettings } from './RuntimeLimitsSettings.tsx';
+import { KafkaReplySettings } from './KafkaReplySettings.tsx';
 import { AccountSettings, type AuthUserInfo } from './AccountSettings.tsx';
 import { UserManagement } from './UserManagement.tsx';
 import { OidcProvidersSettings } from './OidcProvidersSettings.tsx';
@@ -32,7 +33,7 @@ interface SettingsStateResponse {
   updated_at: string | null;
 }
 
-type SettingsTab = 'retry' | 'worker' | 'limits' | 'retention' | 'backup' | 'workspaces' | 'account' | 'users' | 'sso' | 'about';
+type SettingsTab = 'retry' | 'worker' | 'limits' | 'kafka' | 'retention' | 'backup' | 'workspaces' | 'account' | 'users' | 'sso' | 'about';
 
 function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return '—';
@@ -188,6 +189,7 @@ export function RetrySettings({
     { id: 'retry', label: 'Retry & Backoff' },
     { id: 'worker', label: 'Worker & Circuit' },
     { id: 'limits', label: 'Limits' },
+    { id: 'kafka', label: 'Kafka reply' },
     { id: 'retention', label: 'Data Retention' },
     { id: 'backup', label: 'Backup & Restore' },
     { id: 'workspaces', label: 'Workspaces' },
@@ -647,6 +649,10 @@ export function RetrySettings({
       {/* TAB 3: Live Runtime Limits */}
       {activeTab === 'limits' && (
         <RuntimeLimitsSettings readOnly={currentUser?.role !== 'admin' && Boolean(authEnabled)} />
+      )}
+
+      {activeTab === 'kafka' && (
+        <KafkaReplySettings readOnly={currentUser?.role !== 'admin' && Boolean(authEnabled)} />
       )}
 
       {/* TAB 4: Data Retention */}

@@ -3,6 +3,7 @@ import { nanoid } from 'nanoid';
 import { withTransaction } from '../db/connection.js';
 import { invalidateAuthTokenCache } from '../auth-tokens.js';
 import { settingsEvents, getDeliverySettings } from '../delivery/settings.js';
+import { applyKafkaReplySettings } from '../delivery/kafka-reply-settings.js';
 import { deliveryEvents } from '../delivery/worker.js';
 import { computeNextRun, validateCronExpression } from '../cron/scheduler.js';
 import { requireWorkspace } from '../workspaces.js';
@@ -729,6 +730,8 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
       const next = await getDeliverySettings(db, fastify.hookrelayConfig?.delivery).catch(() => null);
       if (next) settingsEvents.emit('settings:updated', next);
       await db.query("SELECT pg_notify('hookrelay_settings_updated', 'delivery')").catch(() => {});
+      await db.query("SELECT pg_notify('hookrelay_kafka_reply', 'backup-restore')").catch(() => {});
+      await applyKafkaReplySettings(db).catch(() => {});
     }
     if (summary.pending_deliveries_imported > 0) {
       deliveryEvents.emit('queue:wake');

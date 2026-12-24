@@ -73,7 +73,7 @@ endpoints:
     events: ["order.*"]
     headers:
       X-Example-Route: orders
-    # kafka_reply_topic: orders.replies   # requires HOOKRELAY_KAFKA_BROKERS
+    # kafka_reply_topic: orders.replies   # requires Settings → Kafka reply or HOOKRELAY_KAFKA_BROKERS
     transform: |
       if (matchField('status', 'cancelled')) {
         return { payload, decisions: { drop: true, reason: 'Cancelled order skipped' } };

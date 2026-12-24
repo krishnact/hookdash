@@ -35,7 +35,7 @@ sequenceDiagram
 
 ### Setup
 
-1. Set `HOOKRELAY_KAFKA_BROKERS` on every process that runs a delivery worker.
+1. Configure Kafka reply publishing in **Settings → Kafka reply**, or set `HOOKRELAY_KAFKA_BROKERS` as the starting default. Use **Test connection** before relying on the first reply.
 2. Create a source for App X and one endpoint for the HTTP service that should answer the call.
 3. Set `kafka_reply_topic` on that endpoint. App X can give each endpoint its own topic to segment traffic, or point several endpoints at the same topic.
 4. Keep retries low for this path, typically `max_retries` of 1 or 2, and set App X’s caller timeout a little longer than those attempts plus the endpoint timeout.
@@ -54,7 +54,7 @@ HookRelay publishes only the final outcome: `success` after a 2xx response, or `
 
 This is request-reply through HookRelay. Ingest still returns `202` to App X. The original caller experiences a synchronous POST because App X holds that connection until the Kafka reply arrives or App X times out.
 
-See [Kafka reply publishing](./event-brokers.md#kafka-reply-publishing) for the environment variables and reply payload.
+See [Kafka reply publishing](./event-brokers.md#kafka-reply-publishing) for the settings page, environment defaults, and reply payload.
 
 ---
 
@@ -176,5 +176,5 @@ SQL cron jobs can delete only from `events`. Preview the matching rows, exclude 
 
 - [HookRelay comparison](./HookRelay-Comparison.md) for the peer review behind these distinguishing controls
 - [Event brokers](./event-brokers.md) for Kafka reply publishing and the optional Connect bridge
-- [Configuration](./configuration.md) for environment variables, including `HOOKRELAY_KAFKA_BROKERS`
+- [Configuration](./configuration.md) for environment variables, including the Kafka reply defaults
 - [API reference](./api-reference.md) for ingest responses, endpoint fields, and cron

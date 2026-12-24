@@ -51,6 +51,8 @@ See [Users, Roles & SSO / OIDC](./auth-and-sso.md) for the full RBAC matrix and 
 | `PUT` / `DELETE` | `/api/oidc-providers/:id` | Env Admin | Update or delete an OIDC/SSO provider |
 | `POST` | `/api/oidc-providers/:id/test` | Env Admin | Run live OIDC Discovery check against `issuer_url` |
 | `GET` / `PUT` / `DELETE` | `/api/settings/limits` | View (GET) / Admin | Read, live-override in PostgreSQL, or reset runtime limits to ENV defaults |
+| `GET` / `PUT` / `DELETE` | `/api/settings/kafka-reply` | View (GET) / Admin | Read, live-override, or reset Kafka reply connection settings. GET never returns the SASL password. |
+| `POST` | `/api/settings/kafka-reply/test` | Admin | Test the Kafka reply connection with the current form values |
 | `GET` / `POST` / `DELETE` | `/api/settings/saved-filters` | Any User | Manage current user's private saved Event Log filters |
 
 ---
@@ -199,7 +201,7 @@ These are not implemented yet: `hold`, `skip_batch`, `priority`, `batch_key`, `r
 | `batch_window_ms` | `number \| null` | `100–300000` ms max flush wait |
 | `transform_script` | `string \| null` | Sandboxed JS body (50ms VM timeout) |
 | `transform_failure_policy` | `'park' \| 'passthrough'` | What to do when the transform throws. Default `park`. |
-| `kafka_reply_topic` | `string \| null` | Optional Kafka topic for the final destination response. Publishing happens only when `HOOKRELAY_KAFKA_BROKERS` is set. Topic names may use letters, numbers, dots, underscores, and hyphens. |
+| `kafka_reply_topic` | `string \| null` | Optional Kafka topic for the final destination response. Publishing happens only when Kafka reply is enabled in Settings or by `HOOKRELAY_KAFKA_BROKERS`. Topic names may use letters, numbers, dots, underscores, and hyphens. |
 
 ### Transform Script Sandbox Helpers
 

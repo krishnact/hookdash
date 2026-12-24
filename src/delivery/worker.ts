@@ -21,6 +21,11 @@ import {
   startKafkaReplyPublisher,
   stopKafkaReplyPublisher,
 } from './kafka-reply.js';
+import {
+  applyKafkaReplySettings,
+  initKafkaReplySettings,
+  KAFKA_REPLY_NOTIFY_CHANNEL,
+} from './kafka-reply-settings.js';
 import { metrics } from '../metrics.js';
 import { firstEligibleDueSql } from './delay.js';
 
@@ -247,6 +252,8 @@ export class DeliveryWorker {
               this.wake();
             })
             .catch(() => {});
+        } else if (msg.channel === KAFKA_REPLY_NOTIFY_CHANNEL) {
+          void applyKafkaReplySettings(this.db).catch(() => {});
         }
       });
       client.on('error', (err) => {
@@ -255,6 +262,7 @@ export class DeliveryWorker {
       await client.connect();
       await client.query('LISTEN hookrelay_queue_wake');
       await client.query('LISTEN hookrelay_settings_updated');
+      await client.query(`LISTEN ${KAFKA_REPLY_NOTIFY_CHANNEL}`);
       this.listenClient = client;
     } catch (err) {
       console.warn(`[hookrelay-worker:${this.workerId}] Could not establish LISTEN/NOTIFY; falling back to polling: ${(err as Error).message}`);
@@ -271,6 +279,7 @@ export class DeliveryWorker {
 
     const initial = await getDeliverySettings(this.db, this.configDefaults);
     this.applySettings(initial);
+    await initKafkaReplySettings(this.db);
     await startKafkaReplyPublisher();
     this.schedulePoll(initial.poll_interval);
     await this.startPgListener();
@@ -296,6 +305,7 @@ export class DeliveryWorker {
       void (async () => {
         const settings = await getDeliverySettings(this.db, this.configDefaults);
         this.applySettings(settings);
+        await applyKafkaReplySettings(this.db);
         await drainKafkaReplyOutbox(this.db, this.workerId);
         await this.dispatchQueue(settings);
       })()

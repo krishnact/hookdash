@@ -61,10 +61,23 @@ export interface KafkaReplyPublisher {
 }
 
 let cachedConfig: KafkaReplyConfig | null | undefined;
+let liveConfig: KafkaReplyConfig | null | undefined;
+let liveInitialized = false;
 let producer: Producer | null = null;
 let producerConnecting: Promise<Producer | null> | null = null;
 let injectedPublisher: KafkaReplyPublisher | null = null;
+let injectedTester: KafkaReplyConnectionTester | null = null;
 let warnedDisabled = false;
+
+export interface KafkaReplyTestResult {
+  ok: boolean;
+  brokers: string[];
+  duration_ms: number;
+  topic_count: number | null;
+  error: string | null;
+}
+
+export type KafkaReplyConnectionTester = (config: KafkaReplyConfig) => Promise<KafkaReplyTestResult>;
 
 function envFlag(raw: string | undefined): boolean {
   const value = raw?.trim().toLowerCase();
@@ -107,6 +120,7 @@ export function loadKafkaReplyConfig(env: NodeJS.ProcessEnv = process.env): Kafk
 }
 
 export function getKafkaReplyConfig(): KafkaReplyConfig | null {
+  if (liveInitialized) return liveConfig ?? null;
   if (cachedConfig === undefined) {
     try {
       cachedConfig = loadKafkaReplyConfig();
@@ -118,17 +132,40 @@ export function getKafkaReplyConfig(): KafkaReplyConfig | null {
   return cachedConfig;
 }
 
+export function kafkaReplyConfigFingerprint(config: KafkaReplyConfig | null): string {
+  if (!config) return '';
+  return JSON.stringify({
+    brokers: config.brokers,
+    clientId: config.clientId,
+    ssl: config.ssl,
+    sasl: config.sasl ?? null,
+  });
+}
+
+export function setLiveKafkaReplyConfig(config: KafkaReplyConfig | null): void {
+  liveInitialized = true;
+  liveConfig = config;
+  cachedConfig = config;
+}
+
 export function isKafkaReplyEnabled(): boolean {
   return getKafkaReplyConfig() !== null || injectedPublisher !== null;
 }
 
 export function resetKafkaReplyConfigForTests(): void {
   cachedConfig = undefined;
+  liveConfig = undefined;
+  liveInitialized = false;
   warnedDisabled = false;
+  injectedTester = null;
 }
 
 export function setKafkaReplyPublisherForTests(publisher: KafkaReplyPublisher | null): void {
   injectedPublisher = publisher;
+}
+
+export function setKafkaReplyConnectionTesterForTests(tester: KafkaReplyConnectionTester | null): void {
+  injectedTester = tester;
 }
 
 export function parseKafkaReplyTopic(
@@ -257,6 +294,53 @@ export async function stopKafkaReplyPublisher(): Promise<void> {
   }
 }
 
+export async function reloadKafkaReplyPublisher(): Promise<void> {
+  await stopKafkaReplyPublisher();
+  await startKafkaReplyPublisher();
+}
+
+export async function testKafkaReplyConnection(config: KafkaReplyConfig): Promise<KafkaReplyTestResult> {
+  if (injectedTester) return injectedTester(config);
+
+  const started = Date.now();
+  const kafka = new Kafka({
+    clientId: `${config.clientId}-test`,
+    brokers: config.brokers,
+    ssl: config.ssl,
+    sasl: config.sasl,
+    connectionTimeout: 5000,
+    requestTimeout: 8000,
+    logLevel: logLevel.NOTHING,
+  });
+  const admin = kafka.admin();
+  try {
+    await admin.connect();
+    let topicCount: number | null = null;
+    try {
+      topicCount = (await admin.listTopics()).length;
+    } catch {
+      topicCount = null;
+    }
+    return {
+      ok: true,
+      brokers: config.brokers,
+      duration_ms: Date.now() - started,
+      topic_count: topicCount,
+      error: null,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      brokers: config.brokers,
+      duration_ms: Date.now() - started,
+      topic_count: null,
+      error: (err as Error).message || 'Kafka connection failed',
+    };
+  } finally {
+    await admin.disconnect().catch(() => {});
+  }
+}
+
 async function markOutboxFailure(db: Pool, id: string, error: string): Promise<void> {
   await db.query(
     `UPDATE kafka_reply_outbox
@@ -287,7 +371,7 @@ export async function enqueueKafkaReply(db: Pool, input: KafkaReplyPublishInput)
     if (input.topic && !isKafkaReplyEnabled() && !warnedDisabled) {
       warnedDisabled = true;
       console.warn(
-        '[hookrelay] Endpoint kafka_reply_topic is set, but HOOKRELAY_KAFKA_BROKERS is not configured. Reply publishing is off.',
+        '[hookrelay] Endpoint kafka_reply_topic is set, but Kafka reply publishing is off. Configure it in Settings → Kafka reply or set HOOKRELAY_KAFKA_BROKERS.',
       );
     }
     return;
