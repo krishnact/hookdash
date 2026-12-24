@@ -31,6 +31,7 @@ const endpointConfigSchema = z.object({
   batch: batchConfigSchema.optional(),
   transform: z.string().max(10000).optional(),
   transform_failure_policy: z.enum(['passthrough', 'park']).optional(),
+  kafka_reply_topic: z.string().max(249).optional().nullable(),
   http_method: z.enum(['POST', 'GET']).optional(),
 });
 

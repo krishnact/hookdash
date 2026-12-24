@@ -7,6 +7,7 @@ import { parseEndpointHttpSettings } from '../delivery/http-client.js';
 import { parseArtifactName, parseArtifactNotes } from '../artifact-meta.js';
 import { attachEndpointToDefaultRouter, attachSourceToDefaultRouter, ensureDefaultRouter } from '../default-router.js';
 import { parseTransformFailurePolicy } from '../delivery/transform-failure.js';
+import { parseKafkaReplyTopic } from '../delivery/kafka-reply.js';
 import { closeCronPool, initCronRole } from './cron-role.js';
 
 let pool: Pool | null = null;
@@ -106,6 +107,7 @@ async function applySchema(pgPool: Pool): Promise<void> {
   await pgPool.query(SCHEMA_SQL);
   await pgPool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS query TEXT NOT NULL DEFAULT ''`);
   await pgPool.query(`ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS router_transformed_query TEXT`);
+  await pgPool.query(`ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS kafka_reply_topic TEXT`);
   await pgPool.query(
     `INSERT INTO workspaces (id, slug, name, description, is_default)
      VALUES ('ws_default', 'default', 'Default', 'Default workspace for unqualified webhooks.', 1)
@@ -155,14 +157,16 @@ async function seedEndpoint(
   if (!endpointName.ok) throw new Error(`Endpoint ${endpoint.url}: ${endpointName.error}`);
   const endpointNotes = parseArtifactNotes(endpoint.notes);
   if (!endpointNotes.ok) throw new Error(`Endpoint ${endpoint.url}: ${endpointNotes.error}`);
+  const kafkaReplyTopic = parseKafkaReplyTopic(endpoint.kafka_reply_topic);
+  if (!kafkaReplyTopic.ok) throw new Error(`Endpoint ${endpoint.url}: ${kafkaReplyTopic.error}`);
   const endpointId = generateId('ep_');
   await client.query(
     `INSERT INTO endpoints (
        id, workspace_id, url, name, notes, http_method, event_filter, headers, timeout_ms, max_retries,
        rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms,
        drain_policy, batch_size, batch_window_ms, transform_script, transform_failure_policy,
-       connect_timeout_ms, allow_insecure_tls
-     ) VALUES ($1, 'ws_default', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
+       connect_timeout_ms, allow_insecure_tls, kafka_reply_topic
+     ) VALUES ($1, 'ws_default', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
     [
       endpointId,
       endpoint.url,
@@ -184,6 +188,7 @@ async function seedEndpoint(
       parseTransformFailurePolicy(endpoint.transform_failure_policy),
       http.value.connectTimeoutMs,
       http.value.allowInsecureTls ? 1 : 0,
+      kafkaReplyTopic.value,
     ],
   );
   await attachEndpointToDefaultRouter(client, 'ws_default', endpointId);

@@ -4,6 +4,8 @@
 
 hookrelay ingests and delivers **HTTP**. Kafka, RabbitMQ, NATS, MQTT, SQS, and similar systems can still work with this server through a small bridge that turns broker messages into `POST /webhook/:source` calls, and turns hookrelay HTTP deliveries back into broker publishes.
 
+A separate optional Kafka connection can publish each endpoint’s **HTTP response** after the final delivery attempt. That reply publisher is configured with `HOOKRELAY_KAFKA_BROKERS` and a per-endpoint `kafka_reply_topic`. It is not the Redpanda Connect bridge. See [Kafka reply publishing](#kafka-reply-publishing).
+
 The examples below use **[Redpanda Connect](https://docs.redpanda.com/redpanda-connect/about/)** because one process can speak Kafka/Redpanda, AMQP 0.9.1 (RabbitMQ), HTTP, NATS, MQTT, and several cloud queues. Other workable bridges include Kafka Connect HTTP sinks, Confluent REST Proxy, Apache Camel, Vector, Node-RED, and n8n. Any of those can sit beside hookrelay as long as they POST JSON to a hookrelay source.
 
 These broker services are **optional**. They are not part of the default `docker-compose.yml`. Start them with a Compose override so the core stack stays unchanged.
@@ -125,6 +127,23 @@ The same pattern works for any broker Redpanda Connect can read or write:
 | GCP Pub/Sub | `gcp_pubsub` |
 
 Copy one of the example YAML files, change the input or output component, and mount it into a Connect service in your own override.
+
+---
+
+## Kafka reply publishing
+
+This path publishes the destination’s response, not the outbound request body. Use it when another service, such as App X, needs to wait for the HTTP result and correlate it by `event_id`.
+
+App X can offer a synchronous POST API on top of this path. It receives the caller’s POST, sends the message to HookRelay, gets the message id, and waits on a Kafka reply topic. When the endpoint POST is done, HookRelay publishes the destination response on the Kafka bus. App X reads that reply, correlates it with the event id, and returns the result to the caller. The full App X setup is in [Use cases](./use-cases.md#app-x-synchronous-post-over-hookrelay-and-kafka).
+
+1. Set `HOOKRELAY_KAFKA_BROKERS` on the API process if it embeds a worker, and on every standalone worker. Leave it unset to keep reply publishing off.
+2. Set `kafka_reply_topic` on the endpoint. Several endpoints may share one topic.
+3. POST to `/webhook/:source`. The `202` body includes `event_id`.
+4. After the final HTTP attempt, HookRelay publishes a JSON reply keyed by `event_id`. Intermediate retries are not published.
+
+The reply includes `event_id`, `delivery_id`, `endpoint_id`, `status` (`success` or `dead`), `response_status`, `response_headers`, `response_body`, and `error`. If Kafka is briefly unavailable, the reply stays in PostgreSQL and workers retry the publish without sending the HTTP request again.
+
+This connection is independent of `KAFKA_INGEST_TOPIC` and `KAFKA_EGRESS_TOPIC`, which belong to the optional Connect bridge.
 
 ---
 

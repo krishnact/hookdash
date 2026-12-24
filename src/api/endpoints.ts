@@ -88,6 +88,7 @@ import {
 import { requireWorkspace } from '../workspaces.js';
 import { parseTransformFailurePolicy, reprocessTransformFailed } from '../delivery/transform-failure.js';
 import { deliveryEvents } from '../delivery/worker.js';
+import { parseKafkaReplyTopic } from '../delivery/kafka-reply.js';
 
 function parseDrainPolicy(
   raw: unknown,
@@ -139,6 +140,7 @@ export function serializePortableEndpoint(ep: any) {
     batch_window_ms: ep.batch_window_ms ?? null,
     transform_script: ep.transform_script ?? null,
     transform_failure_policy: parseTransformFailurePolicy(ep.transform_failure_policy),
+    kafka_reply_topic: ep.kafka_reply_topic ?? null,
     active: Number(ep.active) === 1,
   };
 }
@@ -196,6 +198,12 @@ export async function importPortableEndpoints(
     if (!batch.ok) {
       skipped++;
       errors.push(`Endpoint #${i + 1}: ${batch.error}`);
+      continue;
+    }
+    const kafkaReplyTopic = parseKafkaReplyTopic(item.kafka_reply_topic);
+    if (!kafkaReplyTopic.ok) {
+      skipped++;
+      errors.push(`Endpoint #${i + 1}: ${kafkaReplyTopic.error}`);
       continue;
     }
     if (typeof item.transform_script === 'string' && item.transform_script.trim()) {
@@ -260,7 +268,7 @@ export async function importPortableEndpoints(
              initial_delay_ms = $9, drain_policy = $10, batch_size = $11, batch_window_ms = $12,
              transform_script = $13, transform_failure_policy = $14, active = $15,
              connect_timeout_ms = $16, allow_insecure_tls = $17,
-             name = $18, notes = $19
+             name = $18, notes = $19, kafka_reply_topic = $21
          WHERE id = $20`,
         [
           httpMethod.value,
@@ -283,6 +291,7 @@ export async function importPortableEndpoints(
           endpointName.value,
           endpointNotes.value,
           existing.rows[0].id,
+          kafkaReplyTopic.value,
         ],
       );
       updated++;
@@ -292,8 +301,8 @@ export async function importPortableEndpoints(
         `INSERT INTO endpoints (
            id, workspace_id, url, name, notes, http_method, event_filter, headers, timeout_ms, max_retries,
            rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy,
-           batch_size, batch_window_ms, transform_script, transform_failure_policy, active, connect_timeout_ms, allow_insecure_tls
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)`,
+           batch_size, batch_window_ms, transform_script, transform_failure_policy, active, connect_timeout_ms, allow_insecure_tls, kafka_reply_topic
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)`,
         [
           endpointId,
           workspaceId,
@@ -317,6 +326,7 @@ export async function importPortableEndpoints(
           activeInt,
           http.value.connectTimeoutMs,
           allowInsecure,
+          kafkaReplyTopic.value,
         ],
       );
       await attachEndpointToDefaultRouter(db, workspaceId, endpointId);
@@ -346,6 +356,7 @@ function serializeEndpoint(ep: any) {
     batch_window_ms: ep.batch_window_ms ?? null,
     transform_script: ep.transform_script ?? null,
     transform_failure_policy: parseTransformFailurePolicy(ep.transform_failure_policy),
+    kafka_reply_topic: ep.kafka_reply_topic ?? null,
     ...serializeLockFields(ep),
     created_at: ep.created_at instanceof Date ? ep.created_at.toISOString() : ep.created_at,
     circuit_last_failure_at:
@@ -518,6 +529,9 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     const batch = parseBatchConfig(body.batch_size, body.batch_window_ms);
     if (!batch.ok) return reply.status(400).send({ error: batch.error });
 
+    const kafkaReplyTopic = parseKafkaReplyTopic(body.kafka_reply_topic);
+    if (!kafkaReplyTopic.ok) return reply.status(400).send({ error: kafkaReplyTopic.error });
+
     const transformScript =
       typeof body.transform_script === 'string' && body.transform_script.trim().length > 0
         ? body.transform_script
@@ -551,8 +565,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         `INSERT INTO endpoints (
            id, workspace_id, url, name, notes, http_method, event_filter, headers, timeout_ms, max_retries,
            rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy, batch_size, batch_window_ms, transform_script, transform_failure_policy, active,
-           connect_timeout_ms, allow_insecure_tls
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)`,
+           connect_timeout_ms, allow_insecure_tls, kafka_reply_topic
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)`,
         [
           id,
           ws.id,
@@ -576,6 +590,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
           body.active !== undefined ? (body.active ? 1 : 0) : 1,
           http.value.connectTimeoutMs,
           http.value.allowInsecureTls ? 1 : 0,
+          kafkaReplyTopic.value,
         ],
       );
     } catch (err) {
@@ -702,20 +717,27 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       nextInitialDelayMs = parsedDelay.value;
     }
 
+    let nextKafkaReplyTopic: string | null = existing.kafka_reply_topic ?? null;
+    if ('kafka_reply_topic' in body) {
+      const parsedTopic = parseKafkaReplyTopic(body.kafka_reply_topic);
+      if (!parsedTopic.ok) return reply.status(400).send({ error: parsedTopic.error });
+      nextKafkaReplyTopic = parsedTopic.value;
+    }
+
     await db.query(
       `UPDATE endpoints
        SET url = $1, http_method = $2, event_filter = $3, headers = $4,
            timeout_ms = $5, max_retries = $6, rate_limit_count = $7,
            rate_limit_window_sec = $8, max_in_flight = $9, initial_delay_ms = $10, drain_policy = $11, batch_size = $12, batch_window_ms = $13,
            transform_script = $14, transform_failure_policy = $15, active = $16, connect_timeout_ms = $17, allow_insecure_tls = $18,
-           name = $19, notes = $20
+           name = $19, notes = $20, kafka_reply_topic = $22
        WHERE id = $21`,
       [
         nextUrl, nextHttpMethod, nextEventFilter, nextHeaders,
         http.value.timeoutMs, nextMaxRetries, nextRateLimitCount,
         nextRateLimitWindow, nextMaxInFlight, nextInitialDelayMs, nextDrainPolicy, nextBatchSize, nextBatchWindowMs,
         nextTransformScript, nextFailurePolicy, nextActive, http.value.connectTimeoutMs, http.value.allowInsecureTls ? 1 : 0,
-        nextName, nextNotes, id,
+        nextName, nextNotes, id, nextKafkaReplyTopic,
       ],
     );
     await invalidateRouteCache(ws.id);

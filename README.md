@@ -18,6 +18,7 @@ hookrelay sits between webhook providers and your services. It accepts incoming 
 - Filter and reshape payloads before they leave the gateway
 - Deliver with GET or POST, and keep the original query string
 - Retry failed deliveries and inspect every attempt in the dashboard
+- Optionally publish each endpoint’s final HTTP response to a Kafka topic
 - Protect sources with signatures and named access tokens
 - Operate the gateway from a web UI, API, or scheduled jobs
 
@@ -72,6 +73,9 @@ These are the operating controls that matter most when one source feeds receiver
 | **Independent ingest and delivery scale** | Add ingest nodes behind a load balancer, each with its own WAL directory, and add remote workers when receivers are slow. Redis shares routing state and rate counters. |
 | **Scheduled cleanup and callbacks** | Administrators can schedule restricted SQL cleanup plus HTTP or webhook jobs in the same application, with UTC schedules and PostgreSQL claim locks across API replicas. |
 | **Transform failure recovery** | Park events when a script throws, fix the script, and reprocess them without asking the sender to resubmit. |
+| **Kafka reply publishing** | After the final HTTP attempt, publish the destination response to a per-endpoint Kafka topic so a front-end app can wait, correlate by `event_id`, and answer its caller. |
+
+Worked scenarios for these controls, including the App X synchronous POST flow, are in [Use cases](./docs/use-cases.md).
 
 ---
 
@@ -127,12 +131,13 @@ node dist/index.js start
 | [Caddy deployment](./docs/deployment-caddy.md) | HTTPS, health checks, and load balancing |
 | [Dokploy deployment](./docs/deployment-dokploy.md) | Compose and managed database setups |
 | [Remote workers](./docs/remote-workers.md) | Extra delivery workers on other machines |
-| [Event brokers](./docs/event-brokers.md) | Kafka, RabbitMQ, and similar bridges |
+| [Event brokers](./docs/event-brokers.md) | Kafka, RabbitMQ, similar bridges, and Kafka reply publishing |
 | [API reference](./docs/api-reference.md) | Ingestion, events, routing, auth, and metrics |
 | [SQL cron examples](./docs/cron-sql-examples.md) | Scheduled endpoint, cleanup, and abort jobs |
 | [Cron, retries & troubleshooting](./docs/cron-and-troubleshooting.md) | Retry timing, circuit breaker, and common fixes |
 | [Prometheus metrics](./docs/metrics.md) | Scrape key, metric catalog, and alert rules |
 | [HookRelay comparison](./docs/HookRelay-Comparison.md) | Where hookrelay stands out against other self-hosted gateways |
+| [Use cases](./docs/use-cases.md) | App X synchronous POST and other distinguishing workflows |
 
 ---
 

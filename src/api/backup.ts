@@ -12,6 +12,7 @@ import { parseArtifactName, parseArtifactNotes } from '../artifact-meta.js';
 import { attachEndpointToDefaultRouter, attachSourceToDefaultRouter, ensureDefaultRouter } from '../default-router.js';
 import { invalidateRouteCache } from '../routing.js';
 import { parseTransformFailurePolicy } from '../delivery/transform-failure.js';
+import { parseKafkaReplyTopic } from '../delivery/kafka-reply.js';
 
 function toIso(val: Date | string | null | undefined): string | null {
   if (!val) return null;
@@ -45,7 +46,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
                 e.connect_timeout_ms, e.allow_insecure_tls,
                 e.max_retries, e.rate_limit_count, e.rate_limit_window_sec,
                 e.max_in_flight, e.initial_delay_ms, e.drain_policy, e.batch_size, e.batch_window_ms,
-                e.transform_script, e.transform_failure_policy, e.active
+                e.transform_script, e.transform_failure_policy, e.kafka_reply_topic, e.active
          FROM endpoints e
          WHERE e.workspace_id = $1
          ORDER BY e.url ASC`,
@@ -199,6 +200,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           batch_window_ms: ep.batch_window_ms ?? null,
           transform_script: ep.transform_script ?? null,
           transform_failure_policy: parseTransformFailurePolicy(ep.transform_failure_policy),
+          kafka_reply_topic: ep.kafka_reply_topic ?? null,
           active: Number(ep.active) === 1,
         })),
         auth_tokens: tokensRes.rows.map((t: any) => ({
@@ -396,6 +398,11 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           summary.warnings.push(`Endpoint ${ep.url}: http_method must be POST or GET.`);
           continue;
         }
+        const kafkaReplyTopic = parseKafkaReplyTopic(ep.kafka_reply_topic);
+        if (!kafkaReplyTopic.ok) {
+          summary.warnings.push(`Endpoint ${ep.url}: ${kafkaReplyTopic.error}`);
+          continue;
+        }
 
         if (existingId) {
           await client.query(
@@ -405,7 +412,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
                  initial_delay_ms = $9, drain_policy = $10, batch_size = $11, batch_window_ms = $12,
                  transform_script = $13, transform_failure_policy = $14, active = $15,
                  connect_timeout_ms = $16, allow_insecure_tls = $17,
-                 name = $18, notes = $19
+                 name = $18, notes = $19, kafka_reply_topic = $21
              WHERE id = $20`,
             [
               httpMethod,
@@ -428,6 +435,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
               endpointName.value,
               endpointNotes.value,
               existingId,
+              kafkaReplyTopic.value,
             ],
           );
         } else {
@@ -436,8 +444,8 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
             `INSERT INTO endpoints (
                id, workspace_id, url, name, notes, http_method, event_filter, headers, timeout_ms, max_retries,
                rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy,
-               batch_size, batch_window_ms, transform_script, transform_failure_policy, active, connect_timeout_ms, allow_insecure_tls
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)`,
+               batch_size, batch_window_ms, transform_script, transform_failure_policy, active, connect_timeout_ms, allow_insecure_tls, kafka_reply_topic
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)`,
             [
               newId,
               ws.id,
@@ -461,6 +469,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
               ep.active === false ? 0 : 1,
               http.value.connectTimeoutMs,
               allowInsecure,
+              kafkaReplyTopic.value,
             ],
           );
           endpointByKey.set(key, newId);

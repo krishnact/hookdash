@@ -199,6 +199,7 @@ These are not implemented yet: `hold`, `skip_batch`, `priority`, `batch_key`, `r
 | `batch_window_ms` | `number \| null` | `100–300000` ms max flush wait |
 | `transform_script` | `string \| null` | Sandboxed JS body (50ms VM timeout) |
 | `transform_failure_policy` | `'park' \| 'passthrough'` | What to do when the transform throws. Default `park`. |
+| `kafka_reply_topic` | `string \| null` | Optional Kafka topic for the final destination response. Publishing happens only when `HOOKRELAY_KAFKA_BROKERS` is set. Topic names may use letters, numbers, dots, underscores, and hyphens. |
 
 ### Transform Script Sandbox Helpers
 

@@ -3,7 +3,7 @@
 **Engineering decision brief • 23 December 2026**  
 [HookRelay main at dbb760e](https://github.com/krishnact/hookrelay/commit/dbb760e0eb4ce64e15c5f9926cd9ee479dd57c1f) · package version 0.1.2 · [Roadmap](https://github.com/krishnact/hookrelay/issues/21)
 
-**Where HookRelay stands out** — A single router transform can choose destinations for each event. Each endpoint has its own in-flight request limit and FIFO, LIFO or Random queue policy. A partner can send a conversion as an HTTP GET, HookRelay can preserve the query string and deliver a bodyless GET to a tracking endpoint, and operators can schedule cleanup inside the same application. Ingest nodes and delivery workers can scale separately as traffic grows.
+**Where HookRelay stands out** — A single router transform can choose destinations for each event. Each endpoint has its own in-flight request limit and FIFO, LIFO or Random queue policy. A partner can send a conversion as an HTTP GET, HookRelay can preserve the query string and deliver a bodyless GET to a tracking endpoint, and operators can schedule cleanup inside the same application. Ingest nodes and delivery workers can scale separately as traffic grows. Worked scenarios for these controls, including App X using Kafka reply publishing to offer a synchronous POST, are in [Use cases](./use-cases.md).
 
 ## How to read the comparison
 

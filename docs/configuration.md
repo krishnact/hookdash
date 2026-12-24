@@ -197,6 +197,12 @@ With `format: pretty`, stdout is the one-line form above. The rotating file is s
 | `POSTGRES_PASSWORD` | `hookrelay` | PostgreSQL container password (`docker-compose.yml`). |
 | `POSTGRES_DB` | `hookrelay` | PostgreSQL container database name (`docker-compose.yml`). |
 | `REDIS_URL` | `redis://localhost:6379` | Required Redis URL (e.g. `redis://redis:6379` or `rediss://...`). Used for the routing cache and distributed rate limits. |
+| `HOOKRELAY_KAFKA_BROKERS` | *(unset)* | Comma-separated Kafka brokers for the native reply publisher. Unset keeps reply publishing off. This is separate from the Kafka bridge topics. Set it on every process that runs a delivery worker. |
+| `HOOKRELAY_KAFKA_CLIENT_ID` | `hookrelay-reply` | Kafka client id for the reply publisher. |
+| `HOOKRELAY_KAFKA_SSL` | `false` | Set `true` to use TLS for the reply publisher. |
+| `HOOKRELAY_KAFKA_SASL_MECHANISM` | *(unset)* | `plain`, `scram-sha-256`, or `scram-sha-512`. Requires username. |
+| `HOOKRELAY_KAFKA_SASL_USERNAME` | *(unset)* | SASL username for the reply publisher. |
+| `HOOKRELAY_KAFKA_SASL_PASSWORD` | *(unset)* | SASL password for the reply publisher. |
 | `DATA_DIR` | `./data` | Base local folder for `postgres/`, `redis/`, and `spool/` bind mounts. |
 | `PUID` / `PGID` | `1000` / `1000` | Linux uid/gid for every Compose service. `scripts/init-env.sh` and `scripts/init-env.ps1` set these from the current user so Postgres, Redis, the API, ingest, and workers all write bind-mounted data as the same user. |
 | `SPOOL_DIR` | `./data/spool` (`/app/spool` in Compose) | Directory for durable write-ahead disk spool (`pending/`, `rejected/`, `recycle-bin/`, `.tmp/`). |

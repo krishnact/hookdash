@@ -55,7 +55,7 @@ flowchart TB
 | Ingest service | Isolated webhook intake and write-ahead log |
 | PostgreSQL | Events, deliveries, routing config, users, cron jobs |
 | Redis | Routing cache and shared rate limits |
-| Workers | Claim due deliveries and POST them to endpoints |
+| Workers | Claim due deliveries and POST them to endpoints. When Kafka reply publishing is configured, they also publish the final destination response. |
 | Disk spool / WAL | Durable intake when PostgreSQL is slow or unavailable |
 
 A small install can run the API with an embedded worker. A larger install can disable the embedded worker and run ingest plus one or more worker processes.
@@ -157,6 +157,7 @@ A worker claims due deliveries from PostgreSQL with `FOR UPDATE SKIP LOCKED`, ap
 | Claim, send, retry, batch | `src/delivery/worker.ts` |
 | HTTP client and timeouts | `src/delivery/http-client.ts` |
 | Attempt snapshots | `src/delivery/attempt-log.ts` |
+| Kafka reply publishing | `src/delivery/kafka-reply.ts` |
 | Retry backoff | `src/delivery/retry.ts` |
 | Circuit breaker | `src/delivery/circuit-breaker.ts` |
 | Shared rate limits | `src/delivery/rate-limiter.ts` |
@@ -187,7 +188,7 @@ PostgreSQL is the system of record. `src/db/connection.ts` opens the pool, appli
 |---|---|
 | Routing | `workspaces`, `sources`, `routers`, `router_sources`, `router_endpoints`, `endpoints` |
 | Traffic | `events`, `deliveries`, `delivery_attempts`, `router_dedupe_keys` |
-| Operations | `settings`, `cron_jobs`, `cron_runs`, `worker_heartbeats` |
+| Operations | `settings`, `cron_jobs`, `cron_runs`, `worker_heartbeats`, `kafka_reply_outbox` |
 | Access | `users`, `user_sessions`, `user_workspaces`, `oidc_providers`, `user_identities`, `auth_tokens`, `source_auth_tokens` |
 
 SQL cron jobs use a separate role, `hookrelay_cron`, created by `src/db/cron-role.ts`. That role can delete only from `events`.
@@ -282,7 +283,7 @@ stateDiagram-v2
 | `dead` | Retries are exhausted, or an operator aborted the delivery |
 | `transform_failed` | A transform threw and the failure policy parked the payload |
 
-Each HTTP try is stored as a delivery attempt with request and response snapshots.
+Each HTTP try is stored as a delivery attempt with request and response snapshots. If the endpoint has `kafka_reply_topic` and `HOOKRELAY_KAFKA_BROKERS` is set, the worker publishes the final `success` or `dead` response to that topic, keyed by `event_id`.
 
 ---
 
@@ -389,7 +390,7 @@ See [Security](./security.md) and [Users, roles & SSO](./auth-and-sso.md).
 
 | Area | Current limit |
 |---|---|
-| Protocols | HTTP intake and HTTP delivery only. Kafka, RabbitMQ, and similar systems need a bridge. |
+| Protocols | HTTP intake and HTTP delivery. Optional Kafka reply publishing can emit the destination response after the final attempt. Other broker traffic still uses a bridge. |
 | Dependencies | PostgreSQL 19 and Redis 7 are required. Redis is required for routing cache and rate limits. |
 | Runtime | Node.js 26 or newer. |
 | Delivery guarantee | At-least-once. A destination can receive the same event more than once after a timeout or retry. |
@@ -407,6 +408,7 @@ See [Security](./security.md) and [Users, roles & SSO](./auth-and-sso.md).
 - [Configuration](./configuration.md) for environment variables and runtime limits
 - [Remote workers](./remote-workers.md) for scale-out delivery
 - [Caddy](./deployment-caddy.md) and [Dokploy](./deployment-dokploy.md) for HTTPS deployment
+- [Use cases](./use-cases.md) for App X synchronous POST and other distinguishing workflows
 - [Event brokers](./event-brokers.md) for non-HTTP sources and destinations
 - [SQL cron examples](./cron-sql-examples.md) for scheduled maintenance
 - [Prometheus metrics](./metrics.md) for scrape setup and the metric catalog

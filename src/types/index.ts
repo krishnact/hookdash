@@ -51,6 +51,7 @@ export interface Endpoint {
   batch_window_ms: number | null;
   transform_script: string | null;
   transform_failure_policy?: TransformFailurePolicy;
+  kafka_reply_topic?: string | null;
   active: number;
   circuit_state: CircuitState;
   circuit_failure_count: number;
@@ -184,6 +185,7 @@ export interface EndpointConfig {
   batch?: BatchConfig;
   transform?: string;
   transform_failure_policy?: TransformFailurePolicy;
+  kafka_reply_topic?: string | null;
   http_method?: 'POST' | 'GET';
 }
 

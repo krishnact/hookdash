@@ -368,6 +368,15 @@ export function EndpointList({ onCreate, onEdit, isAdmin = true }: EndpointListP
                               {ep.http_method}
                             </span>
                             <span>{ep.timeout_ms}ms total · {ep.connect_timeout_ms}ms connect · {ep.max_retries} retries</span>
+                            {ep.kafka_reply_topic && (
+                              <span
+                                className="badge badge-accent mono"
+                                style={{ fontSize: '10px', padding: '0px 6px' }}
+                                title="Kafka reply topic for the destination response"
+                              >
+                                kafka:{ep.kafka_reply_topic}
+                              </span>
+                            )}
                             {ep.allow_insecure_tls === true && (
                               <span
                                 className="badge badge-failed mono"

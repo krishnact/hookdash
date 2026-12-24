@@ -46,6 +46,7 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
   const [drainPolicy, setDrainPolicy] = useState<'fifo' | 'lifo' | 'random'>('fifo');
   const [batchSizeStr, setBatchSizeStr] = useState('');
   const [batchWindowMsStr, setBatchWindowMsStr] = useState('');
+  const [kafkaReplyTopic, setKafkaReplyTopic] = useState('');
   const [transformScript, setTransformScript] = useState('');
   const [transformFailurePolicy, setTransformFailurePolicy] = useState<TransformFailurePolicy>('park');
   const [reprocessing, setReprocessing] = useState(false);
@@ -111,6 +112,7 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
         setDrainPolicy(ep.drain_policy);
         setBatchSizeStr(ep.batch_size ? String(ep.batch_size) : '');
         setBatchWindowMsStr(ep.batch_window_ms ? String(ep.batch_window_ms) : '');
+        setKafkaReplyTopic(ep.kafka_reply_topic || '');
         setTransformScript(ep.transform_script || '');
         setTransformFailurePolicy(ep.transform_failure_policy === 'passthrough' ? 'passthrough' : 'park');
         setActive(ep.active === true || Number(ep.active) === 1);
@@ -249,6 +251,7 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
       drain_policy: drainPolicy,
       batch_size,
       batch_window_ms,
+      kafka_reply_topic: kafkaReplyTopic.trim() || null,
       transform_script: transformScript.trim() ? transformScript : null,
       transform_failure_policy: transformFailurePolicy,
       active,
@@ -412,6 +415,23 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
                   Sends HTTP GET with the forwarded query string on the URL. The payload is not sent as a body. Transform scripts can still change <code className="mono">query</code> / <code className="mono">query_string</code>. Max 8 KB URL.
                 </span>
               )}
+            </div>
+            <div className="field">
+              <label className="field-label">
+                Kafka reply topic <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(optional)</span>
+              </label>
+              <input
+                type="text"
+                className="input mono"
+                placeholder="orders.replies"
+                maxLength={249}
+                value={kafkaReplyTopic}
+                onChange={(e) => setKafkaReplyTopic(e.target.value)}
+                disabled={locked}
+              />
+              <span className="field-hint">
+                After the final HTTP attempt, publish the destination response to this topic. Requires <code className="mono">HOOKRELAY_KAFKA_BROKERS</code>. Several endpoints may share one topic. This is separate from the Kafka bridge.
+              </span>
             </div>
             <span className="field-hint">
               Routing is configured on Routers. New endpoints join the default router automatically.

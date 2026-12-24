@@ -15,6 +15,12 @@ import { buildDeliveryContext, renderHeadersTemplate } from './templates.js';
 import { appendRawQueryToUrl } from './query-params.js';
 import { deliverHttp } from './http-client.js';
 import { recordDeliveryAttempt } from './attempt-log.js';
+import {
+  drainKafkaReplyOutbox,
+  enqueueKafkaReply,
+  startKafkaReplyPublisher,
+  stopKafkaReplyPublisher,
+} from './kafka-reply.js';
 import { metrics } from '../metrics.js';
 import { firstEligibleDueSql } from './delay.js';
 
@@ -265,6 +271,7 @@ export class DeliveryWorker {
 
     const initial = await getDeliverySettings(this.db, this.configDefaults);
     this.applySettings(initial);
+    await startKafkaReplyPublisher();
     this.schedulePoll(initial.poll_interval);
     await this.startPgListener();
     await this.reportHeartbeat();
@@ -289,6 +296,7 @@ export class DeliveryWorker {
       void (async () => {
         const settings = await getDeliverySettings(this.db, this.configDefaults);
         this.applySettings(settings);
+        await drainKafkaReplyOutbox(this.db, this.workerId);
         await this.dispatchQueue(settings);
       })()
         .catch((err) => {
@@ -528,6 +536,8 @@ export class DeliveryWorker {
     if (this.ownsRateLimiter) {
       await this.rateLimiter.close();
     }
+    await drainKafkaReplyOutbox(this.db, this.workerId).catch(() => {});
+    await stopKafkaReplyPublisher();
   }
 
   private getEndpointInFlightCap(
@@ -577,6 +587,7 @@ export class DeliveryWorker {
    * so slow receivers never starve healthy receivers.
    */
   async dispatchQueue(settings: DeliveryConfig): Promise<number> {
+    await drainKafkaReplyOutbox(this.db, this.workerId);
     const availableSlots = Math.max(0, settings.concurrency - this.inFlightIds.size);
     if (availableSlots === 0) return 0;
 
@@ -642,6 +653,7 @@ export class DeliveryWorker {
                 e.batch_window_ms AS endpoint_batch_window_ms,
                 e.transform_script AS endpoint_transform_script,
                 e.transform_failure_policy AS endpoint_transform_failure_policy,
+                e.kafka_reply_topic AS endpoint_kafka_reply_topic,
                 r.id AS router_id,
                 r.name AS router_name,
                 r.transform_script AS router_transform_script,
@@ -1221,6 +1233,18 @@ export class DeliveryWorker {
       };
       deliveryEvents.emit('delivery:update', payload);
       await this.db.query("SELECT pg_notify('hookrelay_delivery_update', $1)", [d.id]).catch(() => {});
+      await this.publishKafkaReply(d, {
+        status: nextStatus,
+        attempt: attempts,
+        responseStatus: statusCode,
+        responseHeaders,
+        responseBody,
+        error: errorMsg,
+        durationMs,
+        completedAt,
+        batch: true,
+        batchSize: deliverableBatch.length,
+      });
     }
 
     return true;
@@ -1527,5 +1551,57 @@ export class DeliveryWorker {
       completed_at: completedAt,
     });
     await this.db.query("SELECT pg_notify('hookrelay_delivery_update', $1)", [d.id]).catch(() => {});
+    await this.publishKafkaReply(d, {
+      status,
+      attempt: attempts,
+      responseStatus: statusCode,
+      responseHeaders,
+      responseBody,
+      error: errorMsg,
+      durationMs,
+      completedAt,
+      batch: false,
+      batchSize: 1,
+    });
+  }
+
+  private async publishKafkaReply(
+    d: any,
+    outcome: {
+      status: Delivery['status'];
+      attempt: number;
+      responseStatus: number | null;
+      responseHeaders: Record<string, string> | null;
+      responseBody: string;
+      error: string | null;
+      durationMs: number;
+      completedAt: string;
+      batch: boolean;
+      batchSize: number;
+    },
+  ): Promise<void> {
+    if (outcome.status !== 'success' && outcome.status !== 'dead') return;
+    const topic = typeof d.endpoint_kafka_reply_topic === 'string' ? d.endpoint_kafka_reply_topic : null;
+    if (!topic) return;
+    await enqueueKafkaReply(this.db, {
+      topic,
+      eventId: d.event_id,
+      deliveryId: d.id,
+      endpointId: d.endpoint_id,
+      endpointName: d.endpoint_name ?? null,
+      endpointUrl: d.endpoint_url,
+      source: d.source_name ?? '',
+      workspace: d.workspace_slug ?? 'default',
+      status: outcome.status,
+      attempt: outcome.attempt,
+      responseStatus: outcome.responseStatus,
+      responseHeaders: outcome.responseHeaders,
+      responseBody: outcome.responseBody,
+      error: outcome.error,
+      durationMs: outcome.durationMs,
+      completedAt: outcome.completedAt,
+      batch: outcome.batch,
+      batchSize: outcome.batchSize,
+    });
   }
 }

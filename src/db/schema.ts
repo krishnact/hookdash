@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS endpoints (
   batch_window_ms INTEGER,
   transform_script TEXT,
   transform_failure_policy TEXT NOT NULL DEFAULT 'park',
+  kafka_reply_topic TEXT,
   active SMALLINT NOT NULL DEFAULT 1,
   locked SMALLINT NOT NULL DEFAULT 0,
   unlocked_until TIMESTAMPTZ,
@@ -385,4 +386,23 @@ CREATE TABLE IF NOT EXISTS user_identities (
 );
 
 CREATE INDEX IF NOT EXISTS idx_user_identities_user ON user_identities(user_id);
+
+-- Durable queue for endpoint HTTP responses waiting to be published to Kafka
+CREATE TABLE IF NOT EXISTS kafka_reply_outbox (
+  id TEXT PRIMARY KEY,
+  delivery_id TEXT NOT NULL,
+  event_id TEXT NOT NULL,
+  endpoint_id TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  message_key TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  locked_by TEXT,
+  locked_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_kafka_reply_outbox_created ON kafka_reply_outbox(created_at);
+CREATE INDEX IF NOT EXISTS idx_kafka_reply_outbox_unlocked ON kafka_reply_outbox(locked_at, created_at);
 `;

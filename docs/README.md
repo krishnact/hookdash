@@ -13,6 +13,7 @@ Use this index to find the right guide. The main README describes product featur
 | [Security guide](./security.md) | Auth, tokens, signatures, network exposure |
 | [API reference](./api-reference.md) | HTTP endpoints for ingest, events, and administration |
 | [HookRelay comparison](./HookRelay-Comparison.md) | Where hookrelay stands out against other self-hosted gateways |
+| [Use cases](./use-cases.md) | App X synchronous POST, and scenarios for HookRelay’s distinguishing features |
 
 ## Operate
 
@@ -30,4 +31,4 @@ Use this index to find the right guide. The main README describes product featur
 | [Caddy](./deployment-caddy.md) | HTTPS and load balancing |
 | [Dokploy](./deployment-dokploy.md) | Dokploy Compose and managed services |
 | [Remote workers](./remote-workers.md) | Extra delivery capacity on other machines |
-| [Event brokers](./event-brokers.md) | Kafka, RabbitMQ, and similar bridges |
+| [Event brokers](./event-brokers.md) | Kafka, RabbitMQ, similar bridges, and Kafka reply publishing |
