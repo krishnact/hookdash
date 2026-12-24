@@ -8,7 +8,7 @@ import {
   serializeLockFields,
 } from '../artifact-lock.js';
 import { parseArtifactNotes } from '../artifact-meta.js';
-import { applyTransform, validateTransformScript } from '../delivery/transform.js';
+import { applyTransform, invalidateTransformScript, validateTransformScript } from '../delivery/transform.js';
 import { buildDeliveryContext } from '../delivery/templates.js';
 import { requireWorkspace } from '../workspaces.js';
 import { invalidateRouteCache } from '../routing.js';
@@ -346,12 +346,12 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
 
       const isDefault = Boolean(item.is_default) || name === 'default';
       const existing = isDefault
-        ? await db.query<{ id: string; locked: number; unlocked_until: Date | string | null }>(
-            'SELECT id, locked, unlocked_until FROM routers WHERE id = $1 AND workspace_id = $2',
+        ? await db.query<{ id: string; locked: number; unlocked_until: Date | string | null; transform_script: string | null }>(
+            'SELECT id, locked, unlocked_until, transform_script FROM routers WHERE id = $1 AND workspace_id = $2',
             [defaultRouterId, ws.id],
           )
-        : await db.query<{ id: string; locked: number; unlocked_until: Date | string | null }>(
-            'SELECT id, locked, unlocked_until FROM routers WHERE workspace_id = $1 AND name = $2',
+        : await db.query<{ id: string; locked: number; unlocked_until: Date | string | null; transform_script: string | null }>(
+            'SELECT id, locked, unlocked_until, transform_script FROM routers WHERE workspace_id = $1 AND name = $2',
             [ws.id, name],
           );
 
@@ -414,6 +414,8 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
             ws.id,
           ],
         );
+        invalidateTransformScript(existing.rows[0]?.transform_script);
+        invalidateTransformScript(transform);
         updated++;
       } else {
         routerId = `rtr_${nanoid(12)}`;
@@ -431,6 +433,7 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
             item.active === false ? 0 : 1,
           ],
         );
+        invalidateTransformScript(transform);
         created++;
       }
 
@@ -532,6 +535,7 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
       }
       throw err;
     }
+    invalidateTransformScript(transform);
 
     const membershipError = await replaceMembership(
       db,
@@ -614,6 +618,8 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
       }
       throw err;
     }
+    invalidateTransformScript(existing.transform_script);
+    invalidateTransformScript(nextTransform);
 
     const membershipError = await replaceMembership(
       db,
@@ -645,6 +651,7 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
       });
     }
     await db.query('DELETE FROM routers WHERE id = $1 AND workspace_id = $2', [id, ws.id]);
+    invalidateTransformScript(existing.transform_script);
     await invalidateRouteCache(ws.id);
     return { success: true };
   });

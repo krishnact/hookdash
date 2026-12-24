@@ -1,9 +1,80 @@
 import vm from 'node:vm';
+import { createHash } from 'node:crypto';
 import type { DeliveryTemplateContext } from './templates.js';
 import { parseQueryParams, serializeQueryParams } from './query-params.js';
 
 const TRANSFORM_TIMEOUT_MS = 50;
 export const MAX_TRANSFORM_SCRIPT_LENGTH = 10_000;
+const TRANSFORM_CACHE_MAX_ENTRIES = 256;
+
+const transformCache = new Map<string, vm.Script>();
+let transformCacheHits = 0;
+let transformCacheMisses = 0;
+let transformCacheEvictions = 0;
+let transformCacheInvalidations = 0;
+
+export interface TransformCacheStats {
+  entries: number;
+  hits: number;
+  misses: number;
+  evictions: number;
+  invalidations: number;
+  maxEntries: number;
+}
+
+function compiledTransformSource(script: string): string {
+  return `(function(){\n"use strict";\n${TRANSFORM_HELPERS_PREAMBLE}\n${script}\n})()`;
+}
+
+function transformCacheKey(script: string): string {
+  return createHash('sha256').update(compiledTransformSource(script)).digest('hex');
+}
+
+function compileTransformScript(script: string): vm.Script {
+  const key = transformCacheKey(script);
+  const cached = transformCache.get(key);
+  if (cached) {
+    transformCache.delete(key);
+    transformCache.set(key, cached);
+    transformCacheHits++;
+    return cached;
+  }
+
+  transformCacheMisses++;
+  const compiled = new vm.Script(compiledTransformSource(script));
+  transformCache.set(key, compiled);
+  if (transformCache.size > TRANSFORM_CACHE_MAX_ENTRIES) {
+    const oldestKey = transformCache.keys().next().value as string | undefined;
+    if (oldestKey) {
+      transformCache.delete(oldestKey);
+      transformCacheEvictions++;
+    }
+  }
+  return compiled;
+}
+
+export function invalidateTransformScript(script: string | null | undefined): void {
+  if (typeof script !== 'string' || script.length === 0) return;
+  const key = transformCacheKey(script);
+  if (transformCache.delete(key)) transformCacheInvalidations++;
+}
+
+export function invalidateTransformCache(): void {
+  const size = transformCache.size;
+  transformCache.clear();
+  if (size > 0) transformCacheInvalidations += size;
+}
+
+export function getTransformCacheStats(): TransformCacheStats {
+  return {
+    entries: transformCache.size,
+    hits: transformCacheHits,
+    misses: transformCacheMisses,
+    evictions: transformCacheEvictions,
+    invalidations: transformCacheInvalidations,
+    maxEntries: TRANSFORM_CACHE_MAX_ENTRIES,
+  };
+}
 
 export interface TransformInput {
   body: string;
@@ -217,7 +288,7 @@ export function validateTransformScript(script: string): string | null {
     return `transform_script must be ${MAX_TRANSFORM_SCRIPT_LENGTH} characters or fewer.`;
   }
   try {
-    new vm.Script(`(function(){\n"use strict";\n${TRANSFORM_HELPERS_PREAMBLE}\n${script}\n})()`);
+    compileTransformScript(script);
     return null;
   } catch (err) {
     return `Invalid transform_script syntax: ${(err as Error).message}`;
@@ -345,9 +416,7 @@ export function applyTransform(script: string, input: TransformInput): Transform
     codeGeneration: { strings: false, wasm: false },
   });
 
-  const compiled = new vm.Script(
-    `(function(){\n"use strict";\n${TRANSFORM_HELPERS_PREAMBLE}\n${script}\n})()`,
-  );
+  const compiled = compileTransformScript(script);
   const result = compiled.runInContext(context, { timeout: TRANSFORM_TIMEOUT_MS });
 
   const resultObject =
