@@ -1,9 +1,21 @@
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import type { DeliveryTemplateContext } from './templates.js';
 import { parseQueryParams, serializeQueryParams } from './query-params.js';
 
 const TRANSFORM_TIMEOUT_MS = 50;
 export const MAX_TRANSFORM_SCRIPT_LENGTH = 10_000;
+const require = createRequire(import.meta.url);
+const lodashSource = readFileSync(require.resolve('lodash/lodash.js'), 'utf8');
+// Lodash probes the global with Function(), which the transform VM intentionally disables.
+const sandboxLodashSource = lodashSource.replace("Function('return this')()", 'globalThis');
+if (sandboxLodashSource === lodashSource) {
+  throw new Error('The installed Lodash distribution is incompatible with the transform sandbox.');
+}
+const LODASH_SCRIPT = new vm.Script(sandboxLodashSource, { filename: 'lodash.js' });
+const DAYJS_SCRIPT = new vm.Script(readFileSync(require.resolve('dayjs'), 'utf8'), { filename: 'dayjs.min.js' });
+const TRANSFORM_LIBRARY_ALIASES = new vm.Script('globalThis.lodash = globalThis._;');
 
 export interface TransformInput {
   body: string;
@@ -274,6 +286,8 @@ export function validateTransformScript(script: string): string | null {
  *
  * Available variables & helpers:
  * - `payload`, `headers`, `query`, `query_string`, `event_type`, `source_name`
+ * - `lodash` (also available as `_`) — Lodash utility functions
+ * - `dayjs` — date parsing, formatting, and manipulation
  * - `getField(path, fallback?)` — safely read nested JSON payload fields (dot-notation & array indices)
  * - `matchField(path, opOrValue, value?)` — filter using eq, neq, contains, exists, not_exists, gt, gte, lt, lte
  *
@@ -391,6 +405,11 @@ export function applyTransform(script: string, input: TransformInput): Transform
   const context = vm.createContext(sandbox, {
     codeGeneration: { strings: false, wasm: false },
   });
+  if (/\b(?:lodash|_)\b/.test(script)) {
+    LODASH_SCRIPT.runInContext(context, { timeout: 1000 });
+    TRANSFORM_LIBRARY_ALIASES.runInContext(context, { timeout: TRANSFORM_TIMEOUT_MS });
+  }
+  if (/\bdayjs\b/.test(script)) DAYJS_SCRIPT.runInContext(context, { timeout: 1000 });
 
   const compiled = new vm.Script(
     `(function(){\n"use strict";\n${TRANSFORM_HELPERS_PREAMBLE}\n${script}\n})()`,

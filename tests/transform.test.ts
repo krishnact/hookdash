@@ -57,6 +57,30 @@ describe('Webhook forwarding transforms', () => {
     expect(res.headers['x-custom-source']).toBe('stripe');
   });
 
+  it('provides Lodash and Day.js inside the transform VM', () => {
+    const result = applyTransform(
+      `return {
+        payload: {
+          key: lodash.snakeCase(payload.label),
+          day: dayjs(payload.date).format('YYYY-MM-DD'),
+          same_key: _.snakeCase(payload.label),
+        },
+      };`,
+      {
+        body: JSON.stringify({ label: 'Order Created', date: '2025-02-03' }),
+        headers: { 'content-type': 'application/json' },
+        eventType: null,
+        sourceName: 'generic',
+      },
+    );
+
+    expect(JSON.parse(result.body)).toEqual({
+      key: 'order_created',
+      day: '2025-02-03',
+      same_key: 'order_created',
+    });
+  });
+
   it('supports returning { payload, headers } wrapper', () => {
     const res = applyTransform(
       `return { payload: { wrapped: true }, headers: { 'x-wrap': '1' } };`,
