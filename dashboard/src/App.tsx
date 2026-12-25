@@ -16,6 +16,7 @@ import { EndpointForm } from './components/EndpointForm.tsx';
 import { RouterList } from './components/RouterList.tsx';
 import { RouterForm } from './components/RouterForm.tsx';
 import { Playground } from './components/Playground.tsx';
+import { TransformHelp } from './components/TransformHelp.tsx';
 import { CronJobs } from './components/CronJobs.tsx';
 import { Diagnostics } from './components/Diagnostics.tsx';
 import { RetrySettings } from './components/RetrySettings.tsx';
@@ -111,6 +112,10 @@ const PAGE_META: Record<string, { title: string; subtitle: string }> = {
   playground: {
     title: 'Playground',
     subtitle: 'Send signed test webhooks through the live ingestion pipeline',
+  },
+  transforms: {
+    title: 'Transform Help',
+    subtitle: 'Transform signatures, available libraries, routing decisions, and working examples',
   },
   cron: {
     title: 'Cron Jobs',
@@ -667,6 +672,8 @@ export default function App() {
           onNavigateToSources={() => handleNavigate('sources')}
         />
       )}
+
+      {!selectedEventId && currentPage === 'transforms' && <TransformHelp />}
 
       {!selectedEventId && currentPage === 'cron' && <CronJobs key={activeWorkspaceSlug} sources={sources} />}
 

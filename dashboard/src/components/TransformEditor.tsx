@@ -63,11 +63,12 @@ export interface TransformPreviewContext {
     drain_policy?: string;
     batch_size?: number | null;
     batch_window_ms?: number | null;
+    dynamic?: boolean;
   };
   router?: {
     id?: string | null;
     name?: string;
-    endpoints?: Array<{ id: string; name: string | null; url: string }>;
+    endpoints?: Array<{ id: string; name: string | null; url: string; dynamic?: boolean }>;
   };
   workspace?: { id?: string; slug?: string };
 }
@@ -283,11 +284,12 @@ export function TransformEditor({
       drain_policy: row.drain_policy ?? 'fifo',
       batch_size: row.batch_size ?? null,
       batch_window_ms: row.batch_window_ms ?? null,
+      dynamic: row.dynamic === true,
     }));
     const routerEndpoints =
       previewContext?.router?.endpoints && previewContext.router.endpoints.length > 0
         ? previewContext.router.endpoints
-        : catalogEndpoints.map(({ id, name, url }) => ({ id, name, url }));
+        : catalogEndpoints.map(({ id, name, url, dynamic }) => ({ id, name, url, dynamic }));
     const matchedEndpoint =
       catalogEndpoints.find((row) => row.id === previewContext?.endpoint?.id) ?? catalogEndpoints[0];
     const endpoint = {
@@ -296,6 +298,7 @@ export function TransformEditor({
       drain_policy: previewContext?.endpoint?.drain_policy ?? matchedEndpoint?.drain_policy ?? 'fifo',
       batch_size: previewContext?.endpoint?.batch_size ?? matchedEndpoint?.batch_size ?? null,
       batch_window_ms: previewContext?.endpoint?.batch_window_ms ?? matchedEndpoint?.batch_window_ms ?? null,
+      dynamic: previewContext?.endpoint?.dynamic ?? matchedEndpoint?.dynamic ?? false,
     };
     const matchedRouter =
       catalog.routers.find((row) => row.id === previewContext?.router?.id) ??
