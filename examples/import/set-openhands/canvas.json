@@ -1,0 +1,31 @@
+{
+  "webhook": {
+    "name": "GitHub via HookRelay",
+    "source": "github-relay",
+    "event_key_expr": "action",
+    "signature_header": "X-Hub-Signature-256",
+    "signature_scheme": "hmac_sha256_hex",
+    "event_id_header": "X-GitHub-Delivery",
+    "admission_expr": "repository.owner.login == 'YOUR_ORG' && ((action == 'labeled' && ((issue && label.name == 'ready-for-dev') || (pull_request && label.name == 'openhands-review'))) || (action == 'submitted' && review && pull_request) || (action == 'synchronize' && pull_request && starts_with(pull_request.head.ref, 'openhands/issue-')))"
+  },
+  "issue": {
+    "type": "event",
+    "source": "github-relay",
+    "on": [
+      "labeled",
+      "submitted"
+    ],
+    "filter": "(action == 'labeled' && issue.number && label.name == 'ready-for-dev') || (action == 'submitted' && review.id && pull_request.number)",
+    "destination": "dispatch_run"
+  },
+  "review": {
+    "type": "event",
+    "source": "github-relay",
+    "on": [
+      "labeled",
+      "synchronize"
+    ],
+    "filter": "pull_request.number && ((action == 'labeled' && label.name == 'openhands-review') || action == 'synchronize')",
+    "destination": "dispatch_run"
+  }
+}
