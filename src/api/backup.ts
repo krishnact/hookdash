@@ -47,7 +47,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
                 e.connect_timeout_ms, e.allow_insecure_tls,
                 e.max_retries, e.rate_limit_count, e.rate_limit_window_sec,
                 e.max_in_flight, e.initial_delay_ms, e.drain_policy, e.batch_size, e.batch_window_ms,
-                e.transform_script, e.transform_failure_policy, e.kafka_reply_topic, e.active
+                e.transform_script, e.transform_failure_policy, e.kafka_reply_topic, e.dynamic, e.active
          FROM endpoints e
          WHERE e.workspace_id = $1
          ORDER BY e.url ASC`,
@@ -101,7 +101,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
       // ONLY events that have at least one pending/retrying delivery (NEVER already-delivered rows)
       const evRes = await db.query(
         `SELECT e.id, s.name AS source_name, e.event_type, e.headers, e.body, e.query,
-                e.content_type, e.signature_valid, e.received_at
+                e.content_type, e.signature_valid, e.auth_token_valid, e.received_at
          FROM events e
          JOIN sources s ON e.source_id = s.id
          WHERE e.workspace_id = $1
@@ -116,7 +116,8 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
       if (evRes.rows.length > 0) {
         const eventIds = evRes.rows.map((r: any) => r.id);
         const delRes = await db.query(
-          `SELECT d.id, d.event_id, d.router_id, r.name AS router_name, ep.url AS endpoint_url,
+          `SELECT d.id, d.event_id, d.router_id, r.name AS router_name, ep.url AS endpoint_base_url,
+                  COALESCE(d.endpoint_url_override, ep.url) AS endpoint_url, d.endpoint_url_override,
                   d.status, d.attempts, d.next_retry_at, d.first_eligible_at, d.last_error, d.created_at
            FROM deliveries d
            JOIN endpoints ep ON d.endpoint_id = ep.id
@@ -132,6 +133,8 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           const item = {
             id: d.id,
             endpoint_url: d.endpoint_url,
+            endpoint_base_url: d.endpoint_base_url,
+            endpoint_url_override: d.endpoint_url_override ?? null,
             router_name: d.router_name ?? null,
             status: d.status,
             attempts: d.attempts,
@@ -154,6 +157,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           query: ev.query ?? '',
           content_type: ev.content_type ?? null,
           signature_valid: ev.signature_valid ?? null,
+          auth_token_valid: ev.auth_token_valid ?? 0,
           received_at: toIso(ev.received_at),
           deliveries: delByEvent.get(ev.id) ?? [],
         }));
@@ -202,6 +206,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           transform_script: ep.transform_script ?? null,
           transform_failure_policy: parseTransformFailurePolicy(ep.transform_failure_policy),
           kafka_reply_topic: ep.kafka_reply_topic ?? null,
+          dynamic: Number(ep.dynamic) === 1,
           active: Number(ep.active) === 1,
         })),
         auth_tokens: tokensRes.rows.map((t: any) => ({
@@ -413,7 +418,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
                  initial_delay_ms = $9, drain_policy = $10, batch_size = $11, batch_window_ms = $12,
                  transform_script = $13, transform_failure_policy = $14, active = $15,
                  connect_timeout_ms = $16, allow_insecure_tls = $17,
-                 name = $18, notes = $19, kafka_reply_topic = $21
+                 name = $18, notes = $19, kafka_reply_topic = $21, dynamic = $22
              WHERE id = $20`,
             [
               httpMethod,
@@ -437,6 +442,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
               endpointNotes.value,
               existingId,
               kafkaReplyTopic.value,
+              ep.dynamic === true ? 1 : 0,
             ],
           );
         } else {
@@ -445,8 +451,9 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
             `INSERT INTO endpoints (
                id, workspace_id, url, name, notes, http_method, event_filter, headers, timeout_ms, max_retries,
                rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy,
-               batch_size, batch_window_ms, transform_script, transform_failure_policy, active, connect_timeout_ms, allow_insecure_tls, kafka_reply_topic
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)`,
+               batch_size, batch_window_ms, transform_script, transform_failure_policy, active, connect_timeout_ms, allow_insecure_tls, kafka_reply_topic,
+               dynamic
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)`,
             [
               newId,
               ws.id,
@@ -471,6 +478,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
               http.value.connectTimeoutMs,
               allowInsecure,
               kafkaReplyTopic.value,
+              ep.dynamic === true ? 1 : 0,
             ],
           );
           endpointByKey.set(key, newId);
@@ -674,8 +682,8 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           }
 
           await client.query(
-            `INSERT INTO events (id, workspace_id, source_id, event_type, headers, body, query, content_type, signature_valid, received_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10::timestamptz, NOW()))
+            `INSERT INTO events (id, workspace_id, source_id, event_type, headers, body, query, content_type, signature_valid, auth_token_valid, received_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11::timestamptz, NOW()))
              ON CONFLICT (id) DO NOTHING`,
             [
               ev.id,
@@ -687,19 +695,20 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
               typeof ev.query === 'string' ? ev.query : '',
               ev.content_type ?? null,
               ev.signature_valid ?? null,
+              ev.auth_token_valid ?? 0,
               ev.received_at ?? null,
             ],
           );
           summary.pending_events_imported++;
 
           for (const d of pendingOnly) {
-            const epId = endpointByKey.get(d.endpoint_url);
+            const epId = endpointByKey.get(d.endpoint_base_url ?? d.endpoint_url);
             if (!epId) continue;
             const routerId = (d.router_name && routerByName.get(d.router_name)) || defaultRouterId;
 
             const ins = await client.query(
-              `INSERT INTO deliveries (id, event_id, router_id, endpoint_id, status, attempts, next_retry_at, first_eligible_at, last_error, created_at)
-               VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8::timestamptz, $9, COALESCE($10::timestamptz, NOW()))
+              `INSERT INTO deliveries (id, event_id, router_id, endpoint_id, status, attempts, next_retry_at, first_eligible_at, last_error, endpoint_url_override, created_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8::timestamptz, $9, $10, COALESCE($11::timestamptz, NOW()))
                ON CONFLICT (id) DO NOTHING`,
               [
                 d.id || `del_${nanoid(12)}`,
@@ -711,6 +720,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
                 d.next_retry_at ?? null,
                 d.first_eligible_at ?? null,
                 d.last_error ?? null,
+                d.endpoint_url_override ?? null,
                 d.created_at ?? null,
               ],
             );

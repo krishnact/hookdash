@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
-import { applyTransform, type TransformDecisions } from './transform.js';
+import { applyTransform, resolveDynamicEndpointUrl, type TransformDecisions } from './transform.js';
 import { buildDeliveryContext } from './templates.js';
 import {
   deliveryExcludedByDecisions,
@@ -43,6 +43,7 @@ interface ParkedDeliveryRow {
   router_transform_failure_policy: string | null;
   endpoint_name: string | null;
   endpoint_url: string;
+  endpoint_dynamic: number;
   endpoint_transform_failure_policy: string | null;
   initial_delay_ms: number;
   event_body: string;
@@ -52,6 +53,7 @@ interface ParkedDeliveryRow {
   event_received_at: string | Date | null;
   event_content_type: string | null;
   event_signature_valid: number | null;
+  event_auth_token_valid: number;
   source_id: string;
   source_name: string;
   source_provider: string | null;
@@ -89,6 +91,7 @@ async function markPending(
     transformedHeaders?: Record<string, string> | null;
     transformedQuery?: string | null;
     firstEligibleAt?: string | null;
+    endpointUrlOverride?: string | null;
   } = {},
 ): Promise<void> {
   await db.query(
@@ -104,7 +107,8 @@ async function markPending(
          router_transformed_body = COALESCE($3, router_transformed_body),
          router_transformed_headers = COALESCE($4, router_transformed_headers),
          router_transformed_query = COALESCE($5, router_transformed_query),
-         first_eligible_at = COALESCE($6::timestamptz, first_eligible_at)
+         first_eligible_at = COALESCE($6::timestamptz, first_eligible_at),
+         endpoint_url_override = COALESCE($7, endpoint_url_override)
      WHERE id = $1`,
     [
       deliveryId,
@@ -113,6 +117,7 @@ async function markPending(
       extras.transformedHeaders ? JSON.stringify(extras.transformedHeaders) : null,
       extras.transformedQuery ?? null,
       extras.firstEligibleAt ?? null,
+      extras.endpointUrlOverride ?? null,
     ],
   );
 }
@@ -178,12 +183,12 @@ export async function reprocessTransformFailed(
             d.transform_failed_stage, d.last_error, d.router_transformed_body,
             r.name AS router_name, r.transform_script AS router_transform_script,
             r.transform_failure_policy AS router_transform_failure_policy,
-            ep.name AS endpoint_name, ep.url AS endpoint_url,
+            ep.name AS endpoint_name, ep.url AS endpoint_url, ep.dynamic AS endpoint_dynamic,
             ep.transform_failure_policy AS endpoint_transform_failure_policy,
             ep.initial_delay_ms,
             e.body AS event_body, e.headers AS event_headers, e.query AS event_query, e.event_type,
             e.received_at AS event_received_at, e.content_type AS event_content_type,
-            e.signature_valid AS event_signature_valid, e.source_id,
+            e.signature_valid AS event_signature_valid, e.auth_token_valid AS event_auth_token_valid, e.source_id,
             s.name AS source_name, s.provider AS source_provider,
             COALESCE(w.id, 'ws_default') AS workspace_id,
             COALESCE(w.slug, 'default') AS workspace_slug
@@ -238,6 +243,7 @@ export async function reprocessTransformFailed(
           id: row.endpoint_id,
           name: row.endpoint_name,
           url: row.endpoint_url,
+          dynamic: Number(row.endpoint_dynamic) === 1,
         }));
         const ctx = buildDeliveryContext({
           source: {
@@ -265,6 +271,16 @@ export async function reprocessTransformFailed(
           context: ctx,
         });
         decisions = transformed.decisions;
+        for (const [endpointId, overrideUrl] of Object.entries(decisions.endpoint_urls ?? {})) {
+          const row = routerRows.find((item) => item.endpoint_id === endpointId);
+          if (!row) throw new Error(`Transform returned an unknown endpoint id "${endpointId}".`);
+          resolveDynamicEndpointUrl(
+            decisions,
+            endpointId,
+            Number(row.endpoint_dynamic) === 1,
+            Number(first.event_signature_valid) === 1 || Number(first.event_auth_token_valid) === 1,
+          );
+        }
         transformedBody = transformed.body;
         transformedHeaders = transformed.headers;
         transformedQuery = transformed.query;
@@ -304,6 +320,7 @@ export async function reprocessTransformFailed(
       endpoint_id: row.endpoint_id,
       endpoint_name: row.endpoint_name,
       endpoint_url: row.endpoint_url,
+      endpoint_dynamic: row.endpoint_dynamic,
       endpoint_event_filter: null,
       initial_delay_ms: row.initial_delay_ms,
     }));
@@ -335,6 +352,14 @@ export async function reprocessTransformFailed(
         transformedHeaders,
         transformedQuery,
         firstEligibleAt,
+        endpointUrlOverride: decisions.endpoint_urls
+          ? resolveDynamicEndpointUrl(
+              decisions,
+              row.endpoint_id,
+              Number(row.endpoint_dynamic) === 1,
+              Number(row.event_signature_valid) === 1 || Number(row.event_auth_token_valid) === 1,
+            )
+          : undefined,
       });
       result.requeued += 1;
     }

@@ -509,6 +509,7 @@ export class SegmentedWal {
     headers: Record<string, string>;
     rawBody: Buffer;
     query?: string;
+    authTokenValid?: boolean;
   }): Promise<{ eventId: string; segment: number; offset: number; sha256: string; receivedAt: string }> {
     const eventId = input.eventId || nanoid();
     const receivedAt = new Date().toISOString();
@@ -523,6 +524,7 @@ export class SegmentedWal {
       headers: input.headers,
       body_base64: input.rawBody.toString('base64'),
       query: input.query ?? '',
+      auth_token_valid: input.authTokenValid ?? false,
       sha256,
       received_at: receivedAt,
     };
@@ -992,8 +994,8 @@ export class SegmentedWal {
 
     const inserted = await withTransaction(async (client) => {
       const evInsert = await client.query(
-        `INSERT INTO events (id, workspace_id, source_id, event_type, headers, body, query, content_type, signature_valid, received_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz)
+        `INSERT INTO events (id, workspace_id, source_id, event_type, headers, body, query, content_type, signature_valid, auth_token_valid, received_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::timestamptz)
          ON CONFLICT (id) DO NOTHING
          RETURNING id`,
         [
@@ -1006,6 +1008,7 @@ export class SegmentedWal {
           envelope.query ?? '',
           contentType,
           signatureValid === null ? null : signatureValid ? 1 : 0,
+          envelope.auth_token_valid ? 1 : 0,
           envelope.received_at,
         ],
       );
@@ -1024,6 +1027,7 @@ export class SegmentedWal {
         body: rawBody.toString('utf8'),
         query: envelope.query ?? '',
         signatureValid,
+        authTokenValid: envelope.auth_token_valid,
         contentType,
       });
       deliveryCount = deliveryIds.length;

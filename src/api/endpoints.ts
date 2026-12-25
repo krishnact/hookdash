@@ -142,6 +142,7 @@ export function serializePortableEndpoint(ep: any) {
     transform_script: ep.transform_script ?? null,
     transform_failure_policy: parseTransformFailurePolicy(ep.transform_failure_policy),
     kafka_reply_topic: ep.kafka_reply_topic ?? null,
+    dynamic: Number(ep.dynamic) === 1,
     active: Number(ep.active) === 1,
   };
 }
@@ -159,6 +160,11 @@ export async function importPortableEndpoints(
 
   for (let i = 0; i < list.length; i++) {
     const item = list[i] as any;
+    if (item && item.dynamic !== undefined && typeof item.dynamic !== 'boolean') {
+      skipped++;
+      errors.push(`Endpoint #${i + 1}: dynamic must be a boolean.`);
+      continue;
+    }
     if (!item || typeof item.url !== 'string' || !item.url.trim()) {
       skipped++;
       errors.push(`Endpoint #${i + 1}: url is required.`);
@@ -269,7 +275,7 @@ export async function importPortableEndpoints(
              initial_delay_ms = $9, drain_policy = $10, batch_size = $11, batch_window_ms = $12,
              transform_script = $13, transform_failure_policy = $14, active = $15,
              connect_timeout_ms = $16, allow_insecure_tls = $17,
-             name = $18, notes = $19, kafka_reply_topic = $21
+             name = $18, notes = $19, kafka_reply_topic = $21, dynamic = $22
          WHERE id = $20`,
         [
           httpMethod.value,
@@ -293,6 +299,7 @@ export async function importPortableEndpoints(
           endpointNotes.value,
           existing.rows[0].id,
           kafkaReplyTopic.value,
+          item.dynamic === true ? 1 : 0,
         ],
       );
       updated++;
@@ -302,8 +309,9 @@ export async function importPortableEndpoints(
         `INSERT INTO endpoints (
            id, workspace_id, url, name, notes, http_method, event_filter, headers, timeout_ms, max_retries,
            rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy,
-           batch_size, batch_window_ms, transform_script, transform_failure_policy, active, connect_timeout_ms, allow_insecure_tls, kafka_reply_topic
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)`,
+           batch_size, batch_window_ms, transform_script, transform_failure_policy, active, connect_timeout_ms, allow_insecure_tls, kafka_reply_topic,
+           dynamic
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)`,
         [
           endpointId,
           workspaceId,
@@ -328,6 +336,7 @@ export async function importPortableEndpoints(
           http.value.connectTimeoutMs,
           allowInsecure,
           kafkaReplyTopic.value,
+          item.dynamic === true ? 1 : 0,
         ],
       );
       await attachEndpointToDefaultRouter(db, workspaceId, endpointId);
@@ -358,6 +367,7 @@ function serializeEndpoint(ep: any) {
     transform_script: ep.transform_script ?? null,
     transform_failure_policy: parseTransformFailurePolicy(ep.transform_failure_policy),
     kafka_reply_topic: ep.kafka_reply_topic ?? null,
+    dynamic: Number(ep.dynamic) === 1,
     ...serializeLockFields(ep),
     created_at: toIsoTimestamp(ep.created_at) ?? String(ep.created_at),
     circuit_last_failure_at:
@@ -510,6 +520,9 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     if (!body.url) {
       return reply.status(400).send({ error: 'url is required' });
     }
+    if (body.dynamic !== undefined && typeof body.dynamic !== 'boolean') {
+      return reply.status(400).send({ error: 'dynamic must be a boolean.' });
+    }
     const rateLimit = parseRateLimit(body.rate_limit_count, body.rate_limit_window_sec);
     if (!rateLimit.ok) return reply.status(400).send({ error: rateLimit.error });
 
@@ -564,8 +577,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         `INSERT INTO endpoints (
            id, workspace_id, url, name, notes, http_method, event_filter, headers, timeout_ms, max_retries,
            rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy, batch_size, batch_window_ms, transform_script, transform_failure_policy, active,
-           connect_timeout_ms, allow_insecure_tls, kafka_reply_topic
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)`,
+           connect_timeout_ms, allow_insecure_tls, kafka_reply_topic, dynamic
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)`,
         [
           id,
           ws.id,
@@ -590,6 +603,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
           http.value.connectTimeoutMs,
           http.value.allowInsecureTls ? 1 : 0,
           kafkaReplyTopic.value,
+          body.dynamic === true ? 1 : 0,
         ],
       );
     } catch (err) {
@@ -722,6 +736,10 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       if (!parsedTopic.ok) return reply.status(400).send({ error: parsedTopic.error });
       nextKafkaReplyTopic = parsedTopic.value;
     }
+    if ('dynamic' in body && typeof body.dynamic !== 'boolean') {
+      return reply.status(400).send({ error: 'dynamic must be a boolean.' });
+    }
+    const nextDynamic = 'dynamic' in body ? (body.dynamic ? 1 : 0) : Number(existing.dynamic) === 1 ? 1 : 0;
 
     await db.query(
       `UPDATE endpoints
@@ -729,14 +747,14 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
            timeout_ms = $5, max_retries = $6, rate_limit_count = $7,
            rate_limit_window_sec = $8, max_in_flight = $9, initial_delay_ms = $10, drain_policy = $11, batch_size = $12, batch_window_ms = $13,
            transform_script = $14, transform_failure_policy = $15, active = $16, connect_timeout_ms = $17, allow_insecure_tls = $18,
-           name = $19, notes = $20, kafka_reply_topic = $22
+           name = $19, notes = $20, kafka_reply_topic = $22, dynamic = $23
        WHERE id = $21`,
       [
         nextUrl, nextHttpMethod, nextEventFilter, nextHeaders,
         http.value.timeoutMs, nextMaxRetries, nextRateLimitCount,
         nextRateLimitWindow, nextMaxInFlight, nextInitialDelayMs, nextDrainPolicy, nextBatchSize, nextBatchWindowMs,
         nextTransformScript, nextFailurePolicy, nextActive, http.value.connectTimeoutMs, http.value.allowInsecureTls ? 1 : 0,
-        nextName, nextNotes, id, nextKafkaReplyTopic,
+        nextName, nextNotes, id, nextKafkaReplyTopic, nextDynamic,
       ],
     );
     await invalidateRouteCache(ws.id);

@@ -10,11 +10,12 @@ export interface DeliveryTemplateContext {
     drain_policy: string;
     batch_size: number | null;
     batch_window_ms: number | null;
+    dynamic?: boolean;
   };
   router: {
     id: string | null;
     name: string;
-    endpoints?: Array<{ id: string; name: string | null; url: string }>;
+    endpoints?: Array<{ id: string; name: string | null; url: string; dynamic?: boolean }>;
   };
   workspace: {
     id: string;
@@ -246,6 +247,7 @@ export function buildDeliveryContext(input: {
       drain_policy: input.endpoint?.drain_policy ?? 'fifo',
       batch_size: input.endpoint?.batch_size ?? null,
       batch_window_ms: input.endpoint?.batch_window_ms ?? null,
+      dynamic: input.endpoint?.dynamic ?? false,
     },
     router: {
       id: input.router?.id ?? null,

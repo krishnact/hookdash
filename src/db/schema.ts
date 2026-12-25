@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS endpoints (
   transform_script TEXT,
   transform_failure_policy TEXT NOT NULL DEFAULT 'park',
   kafka_reply_topic TEXT,
+  dynamic SMALLINT NOT NULL DEFAULT 0,
   active SMALLINT NOT NULL DEFAULT 1,
   locked SMALLINT NOT NULL DEFAULT 0,
   unlocked_until TIMESTAMPTZ,
@@ -130,6 +131,7 @@ CREATE TABLE IF NOT EXISTS events (
   query TEXT NOT NULL DEFAULT '',
   content_type TEXT,
   signature_valid SMALLINT,
+  auth_token_valid SMALLINT NOT NULL DEFAULT 0,
   received_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -158,6 +160,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
   last_response_body TEXT,
   last_error TEXT,
   max_retries INTEGER,
+  endpoint_url_override TEXT,
   router_transformed_body TEXT,
   router_transformed_headers TEXT,
   router_transformed_query TEXT,

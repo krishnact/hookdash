@@ -1,7 +1,31 @@
 import { describe, it, expect } from 'vitest';
-import { applyTransform, validateTransformScript } from '../src/delivery/transform.js';
+import {
+  applyTransform,
+  parseTransformDecisions,
+  resolveDynamicEndpointUrl,
+  validateDynamicEndpointUrl,
+  validateTransformScript,
+} from '../src/delivery/transform.js';
 
 describe('Webhook forwarding transforms', () => {
+  it('accepts dynamic HTTP(S) URLs only for dynamic endpoints and authenticated events', () => {
+    const decisions = parseTransformDecisions({
+      endpoint_urls: { ep_1: 'https://hooks.example.test/tenant/123' },
+    });
+
+    expect(resolveDynamicEndpointUrl(decisions, 'ep_1', true, true)).toBe(
+      'https://hooks.example.test/tenant/123',
+    );
+    expect(() => resolveDynamicEndpointUrl(decisions, 'ep_1', false, true)).toThrow(/not marked dynamic/);
+    expect(() => resolveDynamicEndpointUrl(decisions, 'ep_1', true, false)).toThrow(/authenticated source/);
+  });
+
+  it('rejects unsafe and oversized dynamic URLs', () => {
+    expect(() => validateDynamicEndpointUrl('file:///etc/passwd')).toThrow(/HTTP or HTTPS/);
+    expect(() => validateDynamicEndpointUrl('https://user:pass@example.test/hook')).toThrow(/credentials/);
+    expect(() => validateDynamicEndpointUrl(`https://example.test/${'a'.repeat(2048)}`)).toThrow(/2048/);
+  });
+
   it('validates script syntax', () => {
     expect(validateTransformScript('return { payload: { ...payload, ok: true } };')).toBeNull();
     expect(validateTransformScript('return {{{')).not.toBeNull();

@@ -498,13 +498,14 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
         query: string | null;
         content_type: string | null;
         signature_valid: number | null;
+        auth_token_valid: number;
         received_at: string | Date | null;
         source_name: string;
         source_provider: string | null;
       }>(
         `WITH target AS (${target.sql})
          SELECT e.id, e.source_id, e.event_type, e.body, e.headers, e.query, e.content_type,
-                e.signature_valid, e.received_at, s.name AS source_name, s.provider AS source_provider
+                e.signature_valid, e.auth_token_valid, e.received_at, s.name AS source_name, s.provider AS source_provider
          FROM target t
          JOIN events e ON e.id = t.id
          JOIN sources s ON s.id = e.source_id
@@ -543,6 +544,7 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
           body: event.body,
           query: event.query ?? '',
           signatureValid: event.signature_valid,
+          authTokenValid: event.auth_token_valid,
           contentType: event.content_type ?? null,
         });
         createdDeliveries += ids.length;
@@ -623,7 +625,7 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     const delRes = await db.query(
-      `SELECT d.*, e.url AS endpoint_url, e.name AS endpoint_name, r.name AS router_name
+      `SELECT d.*, COALESCE(d.endpoint_url_override, e.url) AS endpoint_url, e.name AS endpoint_name, r.name AS router_name
        FROM deliveries d
        JOIN endpoints e ON d.endpoint_id = e.id
        LEFT JOIN routers r ON r.id = d.router_id
@@ -692,7 +694,7 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
     const { id } = request.params as { id: string };
 
     const eventRes = await db.query(
-      `SELECT e.id, e.source_id, e.event_type, e.body, e.headers, e.query, e.content_type, e.signature_valid, e.received_at,
+      `SELECT e.id, e.source_id, e.event_type, e.body, e.headers, e.query, e.content_type, e.signature_valid, e.auth_token_valid, e.received_at,
               s.name AS source_name, s.provider AS source_provider
        FROM events e
        JOIN sources s ON s.id = e.source_id
@@ -729,6 +731,7 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
         body: event.body,
         query: event.query ?? '',
         signatureValid: event.signature_valid,
+        authTokenValid: event.auth_token_valid,
         contentType: event.content_type ?? null,
       });
       if (newDeliveryIds.length > 0) {

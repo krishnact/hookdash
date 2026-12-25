@@ -19,6 +19,7 @@ function route(overrides: Partial<RouteMatch> = {}): RouteMatch {
     endpoint_id: 'ep_orders',
     endpoint_name: 'orders-receiver',
     endpoint_url: 'https://example.test/orders',
+    endpoint_dynamic: 0,
     endpoint_event_filter: null,
     initial_delay_ms: 0,
     ...overrides,
@@ -117,6 +118,64 @@ describe('Router transform decisions', () => {
     expect(JSON.parse(insert![1][9])).toEqual({ id: 'ord_1', routed: true });
   });
 
+  it('stores an authenticated router transform dynamic URL on the delivery', async () => {
+    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    await dispatchEventDeliveries(
+      { query } as any,
+      {
+        eventId: 'evt_dynamic',
+        routes: [
+          route({
+            endpoint_dynamic: 1,
+            router_transform_script: `return {
+              payload,
+              decisions: { endpoint_urls: { ep_orders: 'https://tenant.example.test/orders' } }
+            };`,
+          }),
+        ],
+        receivedAt: NOW,
+        workspace: { id: 'ws_default', slug: 'default' },
+        source: { id: 'src_1', name: 'orders', provider: 'generic' },
+        eventType: 'order.created',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: 'ord_1' }),
+        authTokenValid: true,
+      },
+    );
+
+    const insert = query.mock.calls.find(([sql]) => String(sql).includes('INSERT INTO deliveries'));
+    expect(insert?.[1][12]).toBe('https://tenant.example.test/orders');
+  });
+
+  it('rejects dynamic URL decisions from unauthenticated router transforms', async () => {
+    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    await dispatchEventDeliveries(
+      { query } as any,
+      {
+        eventId: 'evt_unauth_dynamic',
+        routes: [
+          route({
+            endpoint_dynamic: 1,
+            router_transform_script: `return {
+              payload,
+              decisions: { endpoint_urls: { ep_orders: 'https://tenant.example.test/orders' } }
+            };`,
+          }),
+        ],
+        receivedAt: NOW,
+        workspace: { id: 'ws_default', slug: 'default' },
+        source: { id: 'src_1', name: 'orders', provider: 'generic' },
+        eventType: 'order.created',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: 'ord_1' }),
+      },
+    );
+
+    const insert = query.mock.calls.find(([sql]) => String(sql).includes('INSERT INTO deliveries'));
+    expect(insert?.[1][4]).toBe('transform_failed');
+    expect(insert?.[1][12]).toBeNull();
+  });
+
   it('creates dead deliveries for drop and duplicate dedupe keys', async () => {
     const query = vi.fn(async (sql: string) => {
       if (String(sql).includes('INSERT INTO router_dedupe_keys')) {
@@ -194,7 +253,7 @@ describe('Router transform decisions', () => {
     expect(insert![1][5]).toBe('2026-12-22T12:00:05.000Z');
     expect(insert![1][7]).toBeNull();
     expect(String(insert![1][6])).toContain('router transform error');
-    expect(insert![1][12]).toBe('router');
+    expect(insert![1][13]).toBe('router');
   });
 
   it('passes through a failed router transform when the policy is passthrough', async () => {

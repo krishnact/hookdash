@@ -30,6 +30,7 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
   const [activeTab, setActiveTab] = useState<EndpointFormTab>('destination');
 
   const [url, setUrl] = useState('');
+  const [dynamic, setDynamic] = useState(false);
   const [name, setName] = useState('');
   const [notes, setNotes] = useState('');
   const [httpMethod, setHttpMethod] = useState<'POST' | 'GET'>('POST');
@@ -96,6 +97,7 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
         }
         setLocked(Boolean(ep.is_locked));
         setUrl(ep.url || '');
+        setDynamic(ep.dynamic === true);
         setName(ep.name || '');
         setNotes(ep.notes || '');
         setHttpMethod(ep.http_method === 'GET' ? 'GET' : 'POST');
@@ -235,6 +237,7 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
 
     const payload = {
       url,
+      dynamic,
       name: name.trim() || null,
       notes: notes.trim() || null,
       http_method: httpMethod,
@@ -399,6 +402,18 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
                 disabled={locked}
               />
             </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: 'var(--text-secondary)', cursor: locked ? 'default' : 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={dynamic}
+                disabled={locked}
+                onChange={(e) => setDynamic(e.target.checked)}
+              />
+              Allow transform to set the destination URL
+            </label>
+            <span className="field-hint">
+              Dynamic URLs are honored only when the source authenticated with a valid token or signature. A transform sets one with <code className="mono">decisions.endpoint_urls</code>.
+            </span>
             <div className="field">
               <label className="field-label">HTTP Method</label>
               <select
@@ -713,6 +728,7 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
                 endpoint: {
                   id: endpointId ?? '',
                   url,
+                  dynamic,
                   drain_policy: drainPolicy,
                   batch_size: batchSizeStr.trim() ? Number(batchSizeStr) : null,
                   batch_window_ms: batchWindowMsStr.trim() ? Number(batchWindowMsStr) : null,

@@ -52,6 +52,7 @@ export interface Endpoint {
   transform_script: string | null;
   transform_failure_policy?: TransformFailurePolicy;
   kafka_reply_topic?: string | null;
+  dynamic?: number;
   active: number;
   circuit_state: CircuitState;
   circuit_failure_count: number;
@@ -67,6 +68,7 @@ export interface WebhookEvent {
   body: string;       // Raw body
   content_type: string | null;
   signature_valid: number | null;  // 1, 0, or null
+  auth_token_valid?: number;
   received_at: string;
 }
 
@@ -189,6 +191,7 @@ export interface EndpointConfig {
   transform?: string;
   transform_failure_policy?: TransformFailurePolicy;
   kafka_reply_topic?: string | null;
+  dynamic?: boolean;
   http_method?: 'POST' | 'GET';
 }
 

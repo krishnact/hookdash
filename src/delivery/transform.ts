@@ -24,6 +24,7 @@ export interface TransformDecisions {
   defer_until?: string;
   dedupe_key?: string;
   dedupe_window_ms?: number;
+  endpoint_urls?: Record<string, string>;
 }
 
 export interface TransformResult {
@@ -46,6 +47,48 @@ function asStringList(value: unknown): string[] | undefined {
     .filter((item) => item.length > 0 && item.length <= 500)
     .slice(0, 100);
   return items.length > 0 ? [...new Set(items)] : undefined;
+}
+
+function asEndpointUrlMap(value: unknown): Record<string, string> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const entries = Object.entries(value)
+    .filter(([id, url]) => id.length > 0 && id.length <= 200 && typeof url === 'string')
+    .slice(0, 100)
+    .map(([id, url]) => [id, (url as string).trim()] as const)
+    .filter(([, url]) => url.length > 0);
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
+
+export function validateDynamicEndpointUrl(rawUrl: string): string {
+  if (rawUrl.length > 2048) throw new Error('Dynamic endpoint URL must be 2048 characters or fewer.');
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('Dynamic endpoint URL must be an absolute HTTP or HTTPS URL.');
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname) {
+    throw new Error('Dynamic endpoint URL must use HTTP or HTTPS.');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('Dynamic endpoint URL must not contain credentials.');
+  }
+  return parsed.toString();
+}
+
+export function resolveDynamicEndpointUrl(
+  decisions: TransformDecisions,
+  endpointId: string,
+  dynamic: boolean,
+  authenticated: boolean,
+): string | undefined {
+  const requestedUrl = decisions.endpoint_urls?.[endpointId];
+  if (requestedUrl === undefined) return undefined;
+  if (!dynamic) throw new Error(`Endpoint "${endpointId}" is not marked dynamic.`);
+  if (!authenticated) {
+    throw new Error('Dynamic endpoint URLs require an authenticated source (valid token or signature).');
+  }
+  return validateDynamicEndpointUrl(requestedUrl);
 }
 
 function asBoundedInt(value: unknown, min: number, max: number): number | undefined {
@@ -80,6 +123,7 @@ export function parseTransformDecisions(raw: unknown): TransformDecisions {
     dedupe_window_ms: dedupeKey
       ? (asBoundedInt(source.dedupe_window_ms, 1_000, MAX_DEDUPE_WINDOW_MS) ?? DEFAULT_DEDUPE_WINDOW_MS)
       : undefined,
+    endpoint_urls: asEndpointUrlMap(source.endpoint_urls),
   };
 }
 
@@ -238,7 +282,9 @@ export function validateTransformScript(script: string): string | null {
  *
  * Drop with `decisions.drop`. Router `decisions` may also include
  * include_endpoints, exclude_endpoints, delay_ms, max_retries, defer_until,
- * and dedupe_key.
+ * dedupe_key, and endpoint_urls (an endpoint ID to absolute HTTP(S) URL map).
+ * URL overrides are honored only for endpoints marked dynamic and events
+ * authenticated with a source token or valid signature.
  */
 export function applyTransform(script: string, input: TransformInput): TransformResult {
   const start = performance.now();
@@ -271,6 +317,7 @@ export function applyTransform(script: string, input: TransformInput): Transform
         drain_policy: 'fifo',
         batch_size: null,
         batch_window_ms: null,
+        dynamic: false,
       },
     ),
   );

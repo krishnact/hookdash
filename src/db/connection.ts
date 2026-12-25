@@ -108,6 +108,9 @@ async function applySchema(pgPool: Pool): Promise<void> {
   await pgPool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS query TEXT NOT NULL DEFAULT ''`);
   await pgPool.query(`ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS router_transformed_query TEXT`);
   await pgPool.query(`ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS kafka_reply_topic TEXT`);
+  await pgPool.query(`ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS dynamic SMALLINT NOT NULL DEFAULT 0`);
+  await pgPool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS auth_token_valid SMALLINT NOT NULL DEFAULT 0`);
+  await pgPool.query(`ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS endpoint_url_override TEXT`);
   await pgPool.query(
     `INSERT INTO workspaces (id, slug, name, description, is_default)
      VALUES ('ws_default', 'default', 'Default', 'Default workspace for unqualified webhooks.', 1)
@@ -139,6 +142,10 @@ async function seedEndpoint(
     ['ws_default', endpoint.url],
   );
   if (existing.rows[0]) {
+    await client.query('UPDATE endpoints SET dynamic = $1 WHERE id = $2', [
+      endpoint.dynamic ? 1 : 0,
+      existing.rows[0].id,
+    ]);
     await attachEndpointToDefaultRouter(client, 'ws_default', existing.rows[0].id);
     return;
   }
@@ -165,8 +172,8 @@ async function seedEndpoint(
        id, workspace_id, url, name, notes, http_method, event_filter, headers, timeout_ms, max_retries,
        rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms,
        drain_policy, batch_size, batch_window_ms, transform_script, transform_failure_policy,
-       connect_timeout_ms, allow_insecure_tls, kafka_reply_topic
-     ) VALUES ($1, 'ws_default', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
+       connect_timeout_ms, allow_insecure_tls, kafka_reply_topic, dynamic
+     ) VALUES ($1, 'ws_default', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)`,
     [
       endpointId,
       endpoint.url,
@@ -189,6 +196,7 @@ async function seedEndpoint(
       http.value.connectTimeoutMs,
       http.value.allowInsecureTls ? 1 : 0,
       kafkaReplyTopic.value,
+      endpoint.dynamic ? 1 : 0,
     ],
   );
   await attachEndpointToDefaultRouter(client, 'ws_default', endpointId);

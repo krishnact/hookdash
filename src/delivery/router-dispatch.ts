@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
-import { applyTransform, type TransformDecisions } from './transform.js';
+import { applyTransform, type TransformDecisions, resolveDynamicEndpointUrl } from './transform.js';
 import { buildDeliveryContext } from './templates.js';
 import {
   insertRouteDeliveries,
@@ -22,6 +22,7 @@ export interface DispatchEventInput {
   body: string;
   query?: string;
   signatureValid?: boolean | number | null;
+  authTokenValid?: boolean | number | null;
   contentType?: string | null;
 }
 
@@ -117,6 +118,7 @@ export async function dispatchEventDeliveries(
       id: route.endpoint_id,
       name: route.endpoint_name,
       url: route.endpoint_url,
+      dynamic: Number(route.endpoint_dynamic) === 1,
     }));
 
     let transformedBody: string | null = null;
@@ -124,6 +126,7 @@ export async function dispatchEventDeliveries(
     let transformedQuery: string | null = null;
     let decisions: TransformDecisions = { drop: false };
     let transformError: string | null = null;
+    let endpointUrlOverrides: Record<string, string> = {};
 
     if (first.router_transform_script && first.router_transform_script.trim()) {
       try {
@@ -149,6 +152,20 @@ export async function dispatchEventDeliveries(
           context: ctx,
         });
         decisions = transformed.decisions;
+        for (const [endpointId, overrideUrl] of Object.entries(decisions.endpoint_urls ?? {})) {
+          const route = routerRoutes.find((item) => item.endpoint_id === endpointId);
+          if (!route) throw new Error(`Transform returned an unknown endpoint id "${endpointId}".`);
+          const resolvedUrl = resolveDynamicEndpointUrl(
+            decisions,
+            endpointId,
+            Number(route.endpoint_dynamic) === 1,
+            input.signatureValid === true ||
+              Number(input.signatureValid) === 1 ||
+              input.authTokenValid === true ||
+              Number(input.authTokenValid) === 1,
+          );
+          if (resolvedUrl) endpointUrlOverrides[endpointId] = resolvedUrl;
+        }
         transformedBody = transformed.body;
         transformedHeaders = transformed.headers;
         transformedQuery = transformed.query;
@@ -224,6 +241,7 @@ export async function dispatchEventDeliveries(
         transformedBody,
         transformedHeaders,
         transformedQuery,
+        endpointUrlOverrides,
       })),
     );
   }

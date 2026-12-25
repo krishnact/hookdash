@@ -170,6 +170,7 @@ export async function runStandaloneIngest(options: {
         headers,
         rawBody,
         query,
+        authTokenValid: tokenCheck.policy === 'protected' && tokenCheck.allowed,
       });
       return reply.status(202).send({
         event_id: appended.eventId,
