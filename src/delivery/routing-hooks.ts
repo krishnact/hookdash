@@ -1,0 +1,104 @@
+import { readFile, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import type { DeliveryTemplateContext } from './templates.js';
+
+export type RoutingHookPhase = 'pre-routing' | 'post-routing';
+
+export interface RoutingHookInput {
+  body: string;
+  headers: Record<string, string>;
+  query: string;
+  eventType: string | null;
+  sourceName: string;
+  context: Partial<DeliveryTemplateContext>;
+}
+
+type RoutingHook = (
+  input: RoutingHookInput,
+) => RoutingHookInput | Partial<RoutingHookInput> | void | Promise<RoutingHookInput | Partial<RoutingHookInput> | void>;
+
+function hooksDirectory(): string {
+  return resolve(process.env.HOOKRELAY_HOOKS_DIR || 'config/hooks');
+}
+
+async function hookFile(phase: RoutingHookPhase, routerName?: string): Promise<string | null> {
+  const directory = hooksDirectory();
+  if (routerName && /^[a-z0-9-]+$/.test(routerName)) {
+    const routerPath = resolve(directory, `${routerName}.${phase}.js`);
+    try {
+      await stat(routerPath);
+      return routerPath;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+
+  const defaultPath = resolve(directory, `${phase}.js`);
+  try {
+    await stat(defaultPath);
+    return defaultPath;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+function normalizeOutput(
+  phase: RoutingHookPhase,
+  input: RoutingHookInput,
+  output: unknown,
+): RoutingHookInput {
+  if (output === undefined) return input;
+  if (!output || typeof output !== 'object' || Array.isArray(output)) {
+    throw new Error('Routing hook must return an object or undefined.');
+  }
+  const returned = output as Partial<RoutingHookInput>;
+  const eventType = Object.prototype.hasOwnProperty.call(returned, 'eventType')
+    ? returned.eventType
+    : input.eventType;
+  const result = {
+    ...input,
+    body: returned.body ?? input.body,
+    headers: returned.headers ?? input.headers,
+    query: returned.query ?? input.query,
+    eventType,
+  };
+  if (typeof result.body !== 'string') throw new Error('Routing hook body must be a string.');
+  if (
+    !result.headers ||
+    typeof result.headers !== 'object' ||
+    Array.isArray(result.headers) ||
+    Object.values(result.headers).some((value) => typeof value !== 'string')
+  ) {
+    throw new Error('Routing hook headers must be an object of string values.');
+  }
+  if (typeof result.query !== 'string') throw new Error('Routing hook query must be a string.');
+  if (eventType !== null && typeof eventType !== 'string') {
+    throw new Error('Routing hook eventType must be a string or null.');
+  }
+  if (phase === 'post-routing' && eventType !== input.eventType) {
+    throw new Error('Post-routing hooks cannot change eventType.');
+  }
+  return { ...result, eventType, sourceName: input.sourceName, context: input.context };
+}
+
+export async function runRoutingHook(
+  phase: RoutingHookPhase,
+  routerName: string,
+  input: RoutingHookInput,
+): Promise<RoutingHookInput | undefined> {
+  const filePath = await hookFile(phase, routerName);
+  if (!filePath) return undefined;
+
+  const source = await readFile(filePath, 'utf8');
+  const contentHash = createHash('sha256').update(source).digest('hex');
+  const moduleUrl = `${pathToFileURL(filePath).href}?updated=${contentHash}`;
+  const hookModule = (await import(moduleUrl)) as { default?: RoutingHook };
+  if (typeof hookModule.default !== 'function') {
+    throw new Error(`Routing hook "${filePath}" must have a default-exported function.`);
+  }
+  const output = await hookModule.default(input);
+  return normalizeOutput(phase, input, output);
+}

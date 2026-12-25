@@ -13,7 +13,7 @@ import {
   type PayloadFieldFilter,
 } from '../delivery/payload-filter.js';
 import { requireWorkspace } from '../workspaces.js';
-import { resolveEventRoutes } from '../routing.js';
+import { loadSourceRoutes } from '../routing.js';
 import { dispatchEventDeliveries } from '../delivery/router-dispatch.js';
 import { reprocessTransformFailed } from '../delivery/transform-failure.js';
 import { toIsoTimestamp } from '../timestamps.js';
@@ -519,7 +519,7 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
 
       let createdDeliveries = 0;
       for (const event of missingRes.rows) {
-        const routes = await resolveEventRoutes(client, ws.id, event.source_id, event.event_type ?? null);
+        const routes = await loadSourceRoutes(client, ws.id, event.source_id);
         let eventHeaders: Record<string, string> = {};
         try {
           eventHeaders = event.headers ? JSON.parse(event.headers) : {};
@@ -706,7 +706,7 @@ export const eventRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(404).send({ error: 'Event not found' });
     }
 
-    const routes = await resolveEventRoutes(db, ws.id, event.source_id, event.event_type ?? null);
+    const routes = await loadSourceRoutes(db, ws.id, event.source_id);
     let eventHeaders: Record<string, string> = {};
     try {
       eventHeaders = event.headers ? JSON.parse(event.headers) : {};

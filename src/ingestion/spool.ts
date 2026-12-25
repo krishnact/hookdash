@@ -18,7 +18,7 @@ import { nanoid } from 'nanoid';
 import { getPool, withTransaction } from '../db/connection.js';
 import { getProvider } from '../providers/registry.js';
 import { parseBodyEventType } from './parser.js';
-import { resolveEventRoutes } from '../routing.js';
+import { loadSourceRoutes } from '../routing.js';
 import { dispatchEventDeliveries } from '../delivery/router-dispatch.js';
 import type { Source } from '../types/index.js';
 import type { EndpointRateLimiter } from '../delivery/rate-limiter.js';
@@ -876,7 +876,7 @@ export class WebhookSpool {
         return false;
       }
 
-      const routes = await resolveEventRoutes(client, workspace.id, source.id, eventType);
+      const routes = await loadSourceRoutes(client, workspace.id, source.id);
       const deliveryIds = await dispatchEventDeliveries(client, {
         eventId: envelope.event_id,
         routes,
