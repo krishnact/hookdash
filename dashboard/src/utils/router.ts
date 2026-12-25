@@ -4,7 +4,6 @@ export type PageId =
   | 'tokens'
   | 'routers'
   | 'endpoints'
-  | 'transforms'
   | 'playground'
   | 'cron'
   | 'diagnostics'
@@ -73,8 +72,6 @@ export function parseLocation(pathname: string): ParsedRoute {
     }
     case 'playground':
       return { page: 'playground', eventId: null, subTab: null };
-    case 'transforms':
-      return { page: 'transforms', eventId: null, subTab: null };
     case 'cron':
       return { page: 'cron', eventId: null, subTab: null };
     case 'diagnostics': {

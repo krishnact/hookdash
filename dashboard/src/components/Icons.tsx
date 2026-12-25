@@ -288,6 +288,16 @@ export function CodeIcon(props: IconProps) {
   );
 }
 
+export function HelpCircleIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="12" cy="12" r="10" />
+      <path d="M9.5 9a2.5 2.5 0 1 1 4.2 1.8c-.9.8-1.7 1.2-1.7 2.7" />
+      <path d="M12 17h.01" />
+    </IconBase>
+  );
+}
+
 export function RouterIcon(props: IconProps) {
   return (
     <IconBase {...props}>

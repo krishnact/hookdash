@@ -6,11 +6,13 @@ import { ContextTree, flattenPayloadFields, type InsertMode } from './PayloadTre
 import type { FieldSuggestion } from './CodeEditor.tsx';
 import {
   CodeIcon,
+  HelpCircleIcon,
   MaximizeIcon,
   MinimizeIcon,
   PlayIcon,
   XIcon,
 } from './Icons.tsx';
+import { TransformHelp } from './TransformHelp.tsx';
 
 const SCRIPT_TEMPLATES: { label: string; code: string; routerOnly?: boolean }[] = [
   {
@@ -141,6 +143,7 @@ export function TransformEditor({
 }: TransformEditorProps) {
   const templates = SCRIPT_TEMPLATES.filter((tpl) => scope === 'router' || !tpl.routerOnly);
   const [maximized, setMaximized] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
   const [sampleJson, setSampleJson] = useState('{}');
   const [sampleSource, setSampleSource] = useState<string>(sourceName || 'sample');
   const [sampleEventType, setSampleEventType] = useState<string>('');
@@ -696,6 +699,15 @@ export function TransformEditor({
           <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
             <button
               type="button"
+              className="btn btn-ghost btn-xs"
+              onClick={() => setShowHelp(true)}
+              aria-label="Transform help"
+              title="Transform help and examples"
+            >
+              <HelpCircleIcon size={13} />
+            </button>
+            <button
+              type="button"
               className="btn btn-secondary btn-xs"
               onClick={handleRunPreview}
               disabled={previewing || !value.trim()}
@@ -812,6 +824,16 @@ export function TransformEditor({
                 </div>
               </div>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setShowHelp(true)}
+                  aria-label="Transform help"
+                  title="Transform help and examples"
+                >
+                  <HelpCircleIcon size={13} />
+                  Help
+                </button>
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
@@ -1065,6 +1087,7 @@ export function TransformEditor({
         </div>,
         document.body,
       )}
+      {showHelp && <TransformHelp onBack={() => setShowHelp(false)} />}
     </>
   );
 }
