@@ -6,7 +6,7 @@
     "signature_header": "X-Hub-Signature-256",
     "signature_scheme": "hmac_sha256_hex",
     "event_id_header": "X-GitHub-Delivery",
-    "admission_expr": "repository.owner.login == 'YOUR_ORG' && ((action == 'labeled' && ((issue && label.name == 'ready-for-dev') || (pull_request && label.name == 'openhands-review'))) || (action == 'submitted' && review && pull_request) || (action == 'synchronize' && pull_request && starts_with(pull_request.head.ref, 'openhands/issue-')))"
+    "admission_expr": "repository.owner.login == 'YOUR_ORG'"
   },
   "issue": {
     "type": "event",
@@ -15,7 +15,7 @@
       "labeled",
       "submitted"
     ],
-    "filter": "(action == 'labeled' && issue.number && label.name == 'ready-for-dev') || (action == 'submitted' && review.id && pull_request.number)",
+    "filter": "(action == 'labeled' && issue.number && label.name == 'ready-for-dev') || (action == 'submitted' && review.id && pull_request.number != null)",
     "destination": "dispatch_run"
   },
   "review": {
@@ -25,7 +25,7 @@
       "labeled",
       "synchronize"
     ],
-    "filter": "pull_request.number && ((action == 'labeled' && label.name == 'openhands-review') || action == 'synchronize')",
+    "filter": "pull_request.number && ((action == 'labeled' && label.name == 'openhands-review') || (action == 'synchronize' && starts_with(pull_request.head.ref, 'openhands/issue-')))",
     "destination": "dispatch_run"
   }
 }
