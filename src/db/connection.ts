@@ -118,6 +118,23 @@ async function applySchema(pgPool: Pool): Promise<void> {
      WHERE domain_id IS NULL OR btrim(domain_id) = ''`,
   );
   await pgPool.query(`ALTER TABLE users ALTER COLUMN domain_id SET NOT NULL`);
+  await pgPool.query(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint c
+        JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+        WHERE c.conrelid = 'users'::regclass
+          AND c.contype = 'u'
+          AND array_length(c.conkey, 1) = 1
+          AND a.attname = 'domain_id'
+      ) THEN
+        ALTER TABLE users ADD CONSTRAINT users_domain_id_key UNIQUE (domain_id);
+      END IF;
+    END
+    $$;
+  `);
   await pgPool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_domain_id_ci ON users(LOWER(domain_id))`);
   await pgPool.query(`
     DO $$
