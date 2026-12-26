@@ -39,7 +39,7 @@
     "build:server": "tsup",
     "build:dashboard": "cd dashboard && npm run build",
     "start": "node dist/index.js start",
-    "seed:sample": "tsx src/db/seed-sample.ts",
+    "seed:sample": "tsx scripts/seed-sample.ts",
     "user:reset-password": "node scripts/reset-password.mjs",
     "lint": "eslint src/ --ext .ts",
     "typecheck": "tsc --noEmit",

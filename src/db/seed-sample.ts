@@ -1,4 +1,3 @@
-import { fileURLToPath } from 'node:url';
 import type { Pool } from 'pg';
 import { hashPassword } from '../auth.js';
 import { ensureDefaultRouter } from '../default-router.js';
@@ -198,15 +197,4 @@ export async function seedSampleOrganizations(db: Pool): Promise<void> {
     '[hookrelay] Sample organizations seeded (acme, beta) + common pool source "orders-pool". ' +
       `Sample users: siteadmin, support, acme_admin, acme_op, beta_admin (password: ${SAMPLE_PASSWORD}).`,
   );
-}
-
-// Allow direct execution: npm run seed:sample
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const { closeDatabase, initDatabase } = await import('./connection.js');
-  const pool = await initDatabase();
-  try {
-    await seedSampleOrganizations(pool);
-  } finally {
-    await closeDatabase();
-  }
 }
