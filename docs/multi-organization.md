@@ -133,6 +133,48 @@ HookRelay prevents collisions across organizations at **five layers**:
 
 ---
 
+## Creating Organizations & Users (Members)
+
+Creating a new organization (via **Site Admin → Organizations** or `POST /api/admin/organizations`) creates the organization, its `default` workspace, and its `default` router — it does **not** automatically create an admin user inside it. You have two ways to add the first admin (and subsequent members):
+
+### Option 1: CLI Bootstrap Script *(Recommended for fresh orgs)*
+
+Use [`scripts/create-org-admin.mjs`](../scripts/create-org-admin.mjs) — it is idempotent, runs inside a PostgreSQL transaction, works inside the production Docker image, and creates (or reuses) the organization plus creates (or links) the user with the requested role:
+
+```bash
+# Fully interactive (prompts for any omitted options)
+npm run org:create-admin
+docker compose exec hookrelay node scripts/create-org-admin.mjs
+
+# Pre-fill some options, prompt for the rest
+docker compose exec hookrelay node scripts/create-org-admin.mjs --slug acme --email admin@acme.com
+
+# Non-interactive (CI / automation)
+ADMIN_PASSWORD="StrongPassword123!" docker compose exec -T hookrelay \
+  node scripts/create-org-admin.mjs \
+  --slug acme --name "Acme Corp" --email admin@acme.com --role admin --must-change
+```
+
+- **Adding another user to an existing organization:** Re-run the same command with the same `--slug` and a different `--username` (and `--role admin` or `--role operator`).
+- **Linking an existing user to another organization:** Re-run with their existing `--username` and the new `--slug`; their existing password is preserved unless you pass `--reset-password`.
+- **Creating a Site Admin DB account:** Pass `--slug site-admin --role super_admin` (or `admin` / `support`).
+- **Username format:** Email addresses are accepted everywhere as usernames (up to 200 chars, allowing `@` and `+`), are pre-filled on invitation signup, and are used by default for SSO-provisioned accounts. In `scripts/create-org-admin.mjs`, omitting `--username` defaults it to `--email`.
+
+### Option 2: Dashboard UI (Impersonation + Invitation Link — No CLI)
+
+1. Sign in as the Environment Admin (`HOOKRELAY_USERNAME` / `HOOKRELAY_PASSWORD`) or a Site Admin user.
+2. Open **Administration → Site Admin → Organizations** and create the organization.
+3. Click **As Admin** on that organization to start an impersonation session.
+4. Open **Operations → Settings → Organization → Invitations**.
+5. Enter the new admin's email, select role **`admin`** (or `operator`), and click **Send Invitation**.
+6. Copy the **one-time invitation link** (`/invite/<token>`) shown in the green banner (always available even without SMTP; emailed automatically if SMTP is configured).
+7. Open the link in an incognito/separate browser session to create the user's username & password and accept membership.
+8. Click **Exit Impersonation** in the top banner.
+
+> **Why doesn't Site Admin → Global Users assign a user to a new org?** `POST /api/users` creates accounts inside `org_default` only. Use `scripts/create-org-admin.mjs` or **Invitations** (directly as an org admin or while impersonating) to add members to specific organizations.
+
+---
+
 ## Members & Invitations (SMTP + Copyable Links)
 
 - Organization admins manage teammates under **Settings → Organization → Members / Invitations**.

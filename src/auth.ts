@@ -74,7 +74,7 @@ export function userHasLocalPassword(passwordHash: string | null | undefined): b
 export const SESSION_COOKIE_NAME = 'hr_session';
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const BCRYPT_ROUNDS = 12;
-export const USERNAME_REGEX = /^[a-z0-9][a-z0-9._-]{2,39}$/;
+export const USERNAME_REGEX = /^[a-z0-9][a-z0-9._@+-]{2,199}$/;
 
 function sha256(value: string): Buffer {
   return createHash('sha256').update(value, 'utf8').digest();

@@ -71,8 +71,9 @@ describe('OIDC helpers (Zitadel, Keycloak, Authentik, generic OIDC)', () => {
     expect(verifyOidcTx(expired)).toBeNull();
   });
 
-  it('sanitizes OIDC usernames into valid local usernames', () => {
-    expect(sanitizeOidcUsername('Alice.Smith@example.com')).toBe('alice.smith');
+  it('sanitizes OIDC usernames and preserves email addresses', () => {
+    expect(sanitizeOidcUsername('Alice.Smith@example.com')).toBe('alice.smith@example.com');
+    expect(sanitizeOidcUsername('Alice+Dev@Example.COM')).toBe('alice+dev@example.com');
     expect(sanitizeOidcUsername('a')).toMatch(/^sso-[0-9a-f]{6}$/);
   });
 

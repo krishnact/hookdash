@@ -22,6 +22,7 @@ export function InviteAcceptPage({ token, onAccepted }: InviteAcceptPageProps) {
       .then((res) => {
         if (!cancelled) {
           setInvite(res);
+          setUsername((prev) => prev || res?.email || '');
           setLoading(false);
         }
       })

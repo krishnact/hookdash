@@ -16,7 +16,7 @@ import {
 import { writeAuditLog } from '../audit.js';
 
 const acceptInvitationSchema = z.object({
-  username: z.string().trim().min(3).max(40).optional(),
+  username: z.string().trim().min(3).max(200).optional(),
   display_name: z.string().trim().max(80).optional(),
   password: z.string().min(8).max(128).optional(),
 });
@@ -148,11 +148,11 @@ export const invitationPublicRoutes: FastifyPluginAsync = async (fastify) => {
     if (hasLocalSession && currentUser) {
       userId = currentUser.id;
     } else {
-      const rawUsername = parsed.data.username ?? '';
+      const rawUsername = parsed.data.username ?? invite.email;
       const username = normalizeUsername(rawUsername);
       if (!USERNAME_REGEX.test(username)) {
         return reply.status(400).send({
-          error: 'Username is required (3-40 chars, lowercase letters, numbers, dot, hyphen, underscore).',
+          error: 'Username is required (3-200 chars: email address or lowercase letters, numbers, dot, @, +, hyphen, underscore).',
         });
       }
       const pwdErr = validatePassword(parsed.data.password);

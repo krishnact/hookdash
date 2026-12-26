@@ -348,11 +348,11 @@ export function UserManagement() {
                 className="input mono"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="alice"
+                placeholder="alice@example.com"
                 required
                 disabled={submitting}
               />
-              <span className="field-hint">3–40 chars: lowercase letters, numbers, dot, hyphen, underscore.</span>
+              <span className="field-hint">3–200 chars: email address or lowercase letters, numbers, dot, @, +, hyphen, underscore.</span>
             </div>
           )}
 

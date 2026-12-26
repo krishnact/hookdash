@@ -171,11 +171,10 @@ export function sanitizeOidcUsername(raw: string): string {
   const base = raw
     .trim()
     .toLowerCase()
-    .replace(/@.*$/, '')
-    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/[^a-z0-9._@+-]+/g, '-')
     .replace(/^[^a-z0-9]+/, '')
-    .replace(/[-._]+$/, '')
-    .slice(0, 32);
+    .replace(/[-._@+]+$/, '')
+    .slice(0, 200);
 
   if (base.length >= 3) return base;
   return `sso-${randomBytes(3).toString('hex')}`;

@@ -132,9 +132,19 @@ async function main() {
   const pool = new Pool({ connectionString: dbUrl, max: 1 });
 
   try {
-    const userRes = await pool.query('SELECT id, username, role, active FROM users WHERE username = $1', [
-      username,
-    ]);
+    const userRes = await pool.query(
+      `SELECT u.id, u.username, u.active,
+              COALESCE(
+                (SELECT string_agg(o.slug || ':' || m.role, ', ' ORDER BY o.slug)
+                 FROM organization_memberships m
+                 JOIN organizations o ON o.id = m.organization_id
+                 WHERE m.user_id = u.id),
+                'none'
+              ) AS memberships
+       FROM users u
+       WHERE u.username = $1`,
+      [username],
+    );
     const user = userRes.rows[0];
     if (!user) {
       console.error(`Error: local user "${username}" not found.`);
@@ -154,7 +164,7 @@ async function main() {
 
     const revoked = await pool.query('DELETE FROM user_sessions WHERE user_id = $1', [user.id]);
     console.log(
-      `Password reset for "${user.username}" (role: ${user.role}). Revoked ${revoked.rowCount ?? 0} active session(s).`,
+      `Password reset for "${user.username}" (memberships: ${user.memberships}). Revoked ${revoked.rowCount ?? 0} active session(s).`,
     );
     if (args.unlock && Number(user.active) !== 1) {
       console.log(`Account "${user.username}" has been unlocked (active = 1).`);

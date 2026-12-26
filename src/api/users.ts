@@ -12,7 +12,7 @@ import {
 } from '../auth.js';
 
 const createUserSchema = z.object({
-  username: z.string().min(3).max(40),
+  username: z.string().min(3).max(200),
   display_name: z.string().trim().max(80).optional().nullable(),
   password: z.string().min(8).max(128),
   role: z.enum(['operator', 'admin']).default('operator'),
@@ -90,7 +90,7 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
     const username = normalizeUsername(parsed.data.username);
     if (!USERNAME_REGEX.test(username)) {
       return reply.status(400).send({
-        error: 'Username must be 3-40 chars (lowercase letters, numbers, dot, hyphen, underscore; starting with letter/number).',
+        error: 'Username must be 3-200 chars (email address or lowercase letters, numbers, dot, @, +, hyphen, underscore; starting with letter/number).',
       });
     }
 

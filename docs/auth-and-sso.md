@@ -133,6 +133,8 @@ Sign in as `HOOKRELAY_USERNAME` (or Site Admin `super_admin`) → **Site Admin �
 - Click **Reset PW** to set a new password and revoke all active sessions.
 - Delete a user (cascades sessions and deletes that user's saved filters).
 
+> **Multi-organization note:** **Site Admin → Global Users** adds accounts to `org_default`. To create an organization and assign its first admin (or add members to a specific organization), use `scripts/create-org-admin.mjs` or send an invitation via **Settings → Organization → Invitations** (see [Creating Organizations & Users](./multi-organization.md#creating-organizations--users-members)).
+
 ### Self-Service Password Change
 Logged-in local users click their username in the bottom-left sidebar (or go to **Settings → Account** `/settings/account`) to change their password. Changing a password immediately revokes all other active sessions.
 

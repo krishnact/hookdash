@@ -40,6 +40,7 @@
     "build:dashboard": "cd dashboard && npm run build",
     "start": "node dist/index.js start",
     "seed:sample": "tsx scripts/seed-sample.ts",
+    "org:create-admin": "node scripts/create-org-admin.mjs",
     "user:reset-password": "node scripts/reset-password.mjs",
     "lint": "eslint src/ --ext .ts",
     "typecheck": "tsc --noEmit",
