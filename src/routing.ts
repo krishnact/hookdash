@@ -17,6 +17,8 @@ export interface RouteMatch {
   endpoint_url: string;
   endpoint_dynamic: number;
   endpoint_event_filter: string | null;
+  endpoint_event_type?: string | null;
+  endpoint_domain_id?: string | null;
   initial_delay_ms: number;
 }
 
@@ -66,6 +68,8 @@ async function loadRoutesFromDb(
             e.url AS endpoint_url,
             e.dynamic AS endpoint_dynamic,
             e.event_filter AS endpoint_event_filter,
+            e.event_type AS endpoint_event_type,
+            e.domain_id AS endpoint_domain_id,
             e.initial_delay_ms
      FROM routers r
      JOIN router_sources rs ON rs.router_id = r.id

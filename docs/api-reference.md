@@ -41,6 +41,8 @@ See [Users, Roles & SSO / OIDC](./auth-and-sso.md) for the full RBAC matrix and 
 | `POST` | `/api/auth/login` | Public | Authenticate env admin or local DB user (`hr_session` cookie) |
 | `POST` | `/api/auth/logout` | Public | Revoke DB session and clear `hr_session` cookie |
 | `POST` | `/api/auth/change-password` | Local DB User | Change own password and revoke all other active sessions. SSO accounts are rejected. |
+| `GET` | `/api/auth/domain-profiles` | Authenticated | List user profiles and their domain IDs for endpoint configuration |
+| `PUT` | `/api/auth/profile` | Local DB User | Change the current user's unique `domain_id` (`{ domain_id }`; returns `409` on collision) |
 | `GET` | `/api/auth/oidc/providers` | Public | Enabled SSO provider buttons (`id`, `slug`, `name`, `provider_type`) |
 | `GET` | `/api/auth/oidc/:slug/start` | Public | Start OIDC Authorization Code + PKCE (`S256`) flow |
 | `GET` | `/api/auth/oidc/:slug/callback` | Public | Validate `state`/`nonce`/PKCE, link/provision user, set `hr_session` cookie |
@@ -202,6 +204,8 @@ These are not implemented yet: `hold`, `skip_batch`, `priority`, `batch_key`, `r
 | `transform_script` | `string \| null` | Sandboxed JS body (50ms VM timeout) |
 | `transform_failure_policy` | `'park' \| 'passthrough'` | What to do when the transform throws. Default `park`. |
 | `kafka_reply_topic` | `string \| null` | Optional Kafka topic for the final destination response. Publishing happens only when Kafka reply is enabled in Settings or by `HOOKRELAY_KAFKA_BROKERS`. Topic names may use letters, numbers, dots, underscores, and hyphens. |
+| `domain_id` | `string \| null` | Optional profile association used by the event registry. Must match a user's unique domain ID. |
+| `event_type` | `string \| null` | Optional exact event type paired with `domain_id` for registry routing. |
 
 ### Transform Script Sandbox Helpers
 

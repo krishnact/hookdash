@@ -381,6 +381,9 @@ export const api = {
 
   // Auth & Local Users
   getAuthMe: () => request('/api/auth/me'),
+  getDomainProfiles: () => request('/api/auth/domain-profiles'),
+  updateProfile: (data: { domain_id: string }) =>
+    request('/api/auth/profile', { method: 'PUT', body: JSON.stringify(data) }),
   login: (username: string, password: string) =>
     request('/api/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) }),
   logout: () => request('/api/auth/logout', { method: 'POST' }),

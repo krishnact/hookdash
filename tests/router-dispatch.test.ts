@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
+  buildEventRegistry,
   deliveryExcludedByDecisions,
   dispatchEventDeliveries,
   endpointMatchesSelector,
@@ -20,6 +21,8 @@ function route(overrides: Partial<RouteMatch> = {}): RouteMatch {
     endpoint_name: 'orders-receiver',
     endpoint_url: 'https://example.test/orders',
     endpoint_dynamic: 0,
+    endpoint_domain_id: null,
+    endpoint_event_type: null,
     endpoint_event_filter: null,
     initial_delay_ms: 0,
     ...overrides,
@@ -34,6 +37,90 @@ describe('Router transform decisions', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('builds an immutable registry from endpoint profile and event type assignments', () => {
+    const registry = buildEventRegistry([
+      route({ endpoint_domain_id: 'dom_acme', endpoint_event_type: 'order.created' }),
+      route({
+        endpoint_id: 'ep_audit',
+        endpoint_domain_id: 'dom_acme',
+        endpoint_event_type: 'order.created',
+      }),
+      route({ endpoint_id: 'ep_other', endpoint_domain_id: 'dom_other', endpoint_event_type: 'order.created' }),
+      route({ endpoint_id: 'ep_unconfigured' }),
+    ]);
+
+    expect(registry.dom_acme['order.created']).toEqual(['ep_orders', 'ep_audit']);
+    expect(registry.dom_other['order.created']).toEqual(['ep_other']);
+    expect(Object.isFrozen(registry)).toBe(true);
+    expect(Object.isFrozen(registry.dom_acme)).toBe(true);
+    expect(Object.isFrozen(registry.dom_acme['order.created'])).toBe(true);
+  });
+
+  it('selects registered endpoints from the domain query and payload event type aliases', async () => {
+    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const routes = [
+      route({ endpoint_domain_id: 'dom_acme', endpoint_event_type: 'order.created' }),
+      route({
+        endpoint_id: 'ep_wrong_type',
+        endpoint_name: 'wrong-type',
+        endpoint_domain_id: 'dom_acme',
+        endpoint_event_type: 'order.updated',
+      }),
+      route({
+        endpoint_id: 'ep_other_domain',
+        endpoint_name: 'other-domain',
+        endpoint_domain_id: 'dom_other',
+        endpoint_event_type: 'order.created',
+      }),
+    ];
+    await dispatchEventDeliveries(
+      { query } as any,
+      {
+        eventId: 'evt_registry',
+        routes,
+        workspace: { id: 'ws_default', slug: 'default' },
+        source: { id: 'src_1', name: 'orders', provider: 'generic' },
+        eventType: 'order.updated',
+        headers: {},
+        query: '?domain_id=DOM_ACME',
+        body: JSON.stringify({ event_type: 'order.created', eventType: 'order.updated' }),
+      },
+    );
+
+    const inserts = query.mock.calls.filter(([sql]) => String(sql).includes('INSERT INTO deliveries'));
+    expect(inserts.map((call) => call[1][3])).toEqual(['ep_orders']);
+  });
+
+  it('keeps ordinary routing when no domain is provided or the registry has no match', async () => {
+    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const routes = [
+      route({ endpoint_domain_id: 'dom_acme', endpoint_event_type: 'order.created' }),
+      route({ endpoint_id: 'ep_fallback', endpoint_name: 'fallback' }),
+    ];
+    const base = {
+      routes,
+      workspace: { id: 'ws_default', slug: 'default' },
+      source: { id: 'src_1', name: 'orders', provider: 'generic' },
+      eventType: 'order.created',
+      headers: {},
+      body: '{}',
+    };
+
+    await dispatchEventDeliveries({ query } as any, { ...base, eventId: 'evt_no_domain' });
+    await dispatchEventDeliveries(
+      { query } as any,
+      { ...base, eventId: 'evt_registry_miss', query: '?domain_id=dom_unknown' },
+    );
+
+    const inserts = query.mock.calls.filter(([sql]) => String(sql).includes('INSERT INTO deliveries'));
+    expect(inserts.map((call) => call[1][3])).toEqual([
+      'ep_orders',
+      'ep_fallback',
+      'ep_orders',
+      'ep_fallback',
+    ]);
   });
 
   it('matches include/exclude selectors by endpoint id, name, or url', () => {

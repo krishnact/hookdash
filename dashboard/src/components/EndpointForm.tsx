@@ -23,6 +23,7 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
   const isEdit = Boolean(endpointId);
   const [loading, setLoading] = useState(isEdit);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [domainProfilesError, setDomainProfilesError] = useState<string | null>(null);
   const [locked, setLocked] = useState(false);
   const [defaultTimeout, setDefaultTimeout] = useState(30000);
   const [defaultMaxRetries, setDefaultMaxRetries] = useState(8);
@@ -31,6 +32,9 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
 
   const [url, setUrl] = useState('');
   const [dynamic, setDynamic] = useState(false);
+  const [domainId, setDomainId] = useState('');
+  const [domainProfiles, setDomainProfiles] = useState<Array<{ display_name: string | null; domain_id: string }>>([]);
+  const [eventType, setEventType] = useState('');
   const [name, setName] = useState('');
   const [notes, setNotes] = useState('');
   const [httpMethod, setHttpMethod] = useState<'POST' | 'GET'>('POST');
@@ -75,6 +79,14 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
       } catch {
         // Keep built-in defaults when settings are unavailable.
       }
+      try {
+        const profileResponse = await api.getDomainProfiles();
+        if (!cancelled) {
+          setDomainProfiles(Array.isArray(profileResponse?.profiles) ? profileResponse.profiles : []);
+        }
+      } catch (err: any) {
+        if (!cancelled) setDomainProfilesError(err.message || 'Failed to load domain profiles.');
+      }
 
       if (!endpointId) {
         if (!cancelled) {
@@ -98,6 +110,8 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
         setLocked(Boolean(ep.is_locked));
         setUrl(ep.url || '');
         setDynamic(ep.dynamic === true);
+        setDomainId(ep.domain_id || '');
+        setEventType(ep.event_type || '');
         setName(ep.name || '');
         setNotes(ep.notes || '');
         setHttpMethod(ep.http_method === 'GET' ? 'GET' : 'POST');
@@ -238,6 +252,8 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
     const payload = {
       url,
       dynamic,
+      domain_id: domainId || null,
+      event_type: eventType.trim() || null,
       name: name.trim() || null,
       notes: notes.trim() || null,
       http_method: httpMethod,
@@ -401,6 +417,44 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
                 required
                 disabled={locked}
               />
+            </div>
+            <div className="field">
+              <label className="field-label">Domain profile (optional)</label>
+              <select
+                className="input"
+                value={domainId}
+                onChange={(e) => setDomainId(e.target.value)}
+                disabled={locked}
+              >
+                <option value="">No domain profile</option>
+                {domainId && !domainProfiles.some((profile) => profile.domain_id === domainId) && (
+                  <option value={domainId}>{domainId} (current)</option>
+                )}
+                {domainProfiles.map((profile) => (
+                  <option key={profile.domain_id} value={profile.domain_id}>
+                    {profile.display_name || profile.domain_id} ({profile.domain_id})
+                  </option>
+                ))}
+              </select>
+              <span className="field-hint">
+                Used with Event Type to route requests containing a matching <code className="mono">domain_id</code> query parameter.
+              </span>
+              {domainProfilesError && (
+                <span className="field-hint" style={{ color: 'var(--error-text)' }}>{domainProfilesError}</span>
+              )}
+            </div>
+            <div className="field">
+              <label className="field-label">Event Type (optional)</label>
+              <input
+                type="text"
+                className="input mono"
+                maxLength={200}
+                placeholder="order.created"
+                value={eventType}
+                onChange={(e) => setEventType(e.target.value)}
+                disabled={locked}
+              />
+              <span className="field-hint">When both profile and event type are set, this endpoint is registered for that pair.</span>
             </div>
             <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: 'var(--text-secondary)', cursor: locked ? 'default' : 'pointer' }}>
               <input

@@ -5,6 +5,7 @@ import { KeyIcon, XIcon } from './Icons.tsx';
 export interface AuthUserInfo {
   id: string;
   username: string;
+  domain_id?: string | null;
   display_name: string | null;
   role: 'operator' | 'admin';
   is_env_admin: boolean;
@@ -18,6 +19,9 @@ interface AccountSettingsProps {
 }
 
 export function AccountSettings({ user, onPasswordChanged }: AccountSettingsProps) {
+  const [domainId, setDomainId] = useState(user?.domain_id ?? '');
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileFeedback, setProfileFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -25,6 +29,22 @@ export function AccountSettings({ user, onPasswordChanged }: AccountSettingsProp
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const isSsoAccount = Boolean(user && !user.is_env_admin && user.id !== 'anon' && user.has_local_password === false);
+
+  const handleProfileSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      setProfileSaving(true);
+      setProfileFeedback(null);
+      const result = await api.updateProfile({ domain_id: domainId.trim() });
+      setDomainId(result.domain_id);
+      setProfileFeedback({ type: 'success', message: 'Domain ID updated.' });
+      onPasswordChanged?.();
+    } catch (err: any) {
+      setProfileFeedback({ type: 'error', message: err.message || 'Failed to update domain ID.' });
+    } finally {
+      setProfileSaving(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -83,6 +103,41 @@ export function AccountSettings({ user, onPasswordChanged }: AccountSettingsProp
               {user?.display_name || '—'}
             </div>
           </div>
+          {user && !user.is_env_admin && user.id !== 'anon' && (
+            <form onSubmit={handleProfileSubmit} style={{ gridColumn: '1 / -1', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {profileFeedback && (
+                <div className={`banner ${profileFeedback.type === 'success' ? 'banner-success' : 'banner-error'}`}>
+                  <span>{profileFeedback.message}</span>
+                  <button type="button" className="banner-close" onClick={() => setProfileFeedback(null)} aria-label="Dismiss">
+                    <XIcon size={14} />
+                  </button>
+                </div>
+              )}
+              <div className="field">
+                <label htmlFor="acct-domain-id" className="field-label">System-wide Domain ID</label>
+                <input
+                  id="acct-domain-id"
+                  type="text"
+                  className="input mono"
+                  value={domainId}
+                  onChange={(e) => setDomainId(e.target.value)}
+                  minLength={3}
+                  maxLength={64}
+                  pattern="[A-Za-z0-9][A-Za-z0-9._-]*"
+                  required
+                  disabled={profileSaving}
+                />
+                <span className="field-hint">
+                  Unique across user profiles. Changing it updates endpoints linked to your profile.
+                </span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={profileSaving || !domainId.trim()}>
+                  {profileSaving ? 'Saving...' : 'Save Domain ID'}
+                </button>
+              </div>
+            </form>
+          )}
           <div style={{ gridColumn: '1 / -1' }}>
             <div className="field-hint">Saved Filters Scope</div>
             <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)', marginTop: '2px' }}>

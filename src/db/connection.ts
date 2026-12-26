@@ -109,6 +109,29 @@ async function applySchema(pgPool: Pool): Promise<void> {
   await pgPool.query(`ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS router_transformed_query TEXT`);
   await pgPool.query(`ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS kafka_reply_topic TEXT`);
   await pgPool.query(`ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS dynamic SMALLINT NOT NULL DEFAULT 0`);
+  await pgPool.query(`ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS event_type TEXT`);
+  await pgPool.query(`ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS domain_id TEXT`);
+  await pgPool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS domain_id TEXT`);
+  await pgPool.query(
+    `UPDATE users
+     SET domain_id = 'dom_' || substr(md5(id || random()::text || clock_timestamp()::text), 1, 24)
+     WHERE domain_id IS NULL OR btrim(domain_id) = ''`,
+  );
+  await pgPool.query(`ALTER TABLE users ALTER COLUMN domain_id SET NOT NULL`);
+  await pgPool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_domain_id ON users(domain_id)`);
+  await pgPool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_domain_id_ci ON users(LOWER(domain_id))`);
+  await pgPool.query(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'endpoints_domain_id_fkey') THEN
+        ALTER TABLE endpoints
+          ADD CONSTRAINT endpoints_domain_id_fkey
+          FOREIGN KEY (domain_id) REFERENCES users(domain_id)
+          ON UPDATE CASCADE ON DELETE SET NULL;
+      END IF;
+    END
+    $$;
+  `);
   await pgPool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS auth_token_valid SMALLINT NOT NULL DEFAULT 0`);
   await pgPool.query(`ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS endpoint_url_override TEXT`);
   await pgPool.query(
@@ -137,15 +160,34 @@ async function seedEndpoint(
   config: HookRelayConfig,
   endpoint: EndpointConfig,
 ): Promise<void> {
+  const domainId = endpoint.domain_id?.trim().toLowerCase() || null;
+  const eventType = endpoint.event_type?.trim() || null;
+  if (domainId) {
+    const profile = await client.query('SELECT 1 FROM users WHERE domain_id = $1', [domainId]);
+    if (!profile.rows[0]) {
+      throw new Error(`Endpoint ${endpoint.url}: domain_id "${domainId}" does not match a user profile.`);
+    }
+  }
   const existing = await client.query<{ id: string }>(
     'SELECT id FROM endpoints WHERE workspace_id = $1 AND url = $2',
     ['ws_default', endpoint.url],
   );
   if (existing.rows[0]) {
-    await client.query('UPDATE endpoints SET dynamic = $1 WHERE id = $2', [
-      endpoint.dynamic ? 1 : 0,
-      existing.rows[0].id,
-    ]);
+    const updates = ['dynamic = $1'];
+    const values: unknown[] = [endpoint.dynamic ? 1 : 0];
+    if (endpoint.event_type !== undefined) {
+      updates.push(`event_type = $${values.length + 1}`);
+      values.push(eventType);
+    }
+    if (endpoint.domain_id !== undefined) {
+      updates.push(`domain_id = $${values.length + 1}`);
+      values.push(domainId);
+    }
+    values.push(existing.rows[0].id);
+    await client.query(
+      `UPDATE endpoints SET ${updates.join(', ')} WHERE id = $${values.length}`,
+      values,
+    );
     await attachEndpointToDefaultRouter(client, 'ws_default', existing.rows[0].id);
     return;
   }
@@ -172,8 +214,8 @@ async function seedEndpoint(
        id, workspace_id, url, name, notes, http_method, event_filter, headers, timeout_ms, max_retries,
        rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms,
        drain_policy, batch_size, batch_window_ms, transform_script, transform_failure_policy,
-       connect_timeout_ms, allow_insecure_tls, kafka_reply_topic, dynamic
-     ) VALUES ($1, 'ws_default', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)`,
+       connect_timeout_ms, allow_insecure_tls, kafka_reply_topic, dynamic, event_type, domain_id
+     ) VALUES ($1, 'ws_default', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)`,
     [
       endpointId,
       endpoint.url,
@@ -197,6 +239,8 @@ async function seedEndpoint(
       http.value.allowInsecureTls ? 1 : 0,
       kafkaReplyTopic.value,
       endpoint.dynamic ? 1 : 0,
+      eventType,
+      domainId,
     ],
   );
   await attachEndpointToDefaultRouter(client, 'ws_default', endpointId);

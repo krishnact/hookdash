@@ -33,6 +33,11 @@ const endpointConfigSchema = z.object({
   transform_failure_policy: z.enum(['passthrough', 'park']).optional(),
   kafka_reply_topic: z.string().max(249).optional().nullable(),
   dynamic: z.boolean().optional(),
+  domain_id: z.string().trim().min(1).max(64).regex(
+    /^[a-z0-9][a-z0-9._-]*$/i,
+    'Domain ID must start with a letter or number and contain only letters, numbers, dots, underscores, or hyphens.',
+  ).optional().nullable(),
+  event_type: z.string().trim().max(200).optional().nullable(),
   http_method: z.enum(['POST', 'GET']).optional(),
 });
 

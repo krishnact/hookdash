@@ -34,6 +34,24 @@ describe('one-click backup export/import (never delivered events)', () => {
           rows: [{ id: 'ev_pending', source_name: 'orders', event_type: 'order.created', headers: '{}', body: '{}', content_type: 'application/json', signature_valid: 1, received_at: new Date().toISOString() }],
         };
       }
+      if (typeof sql === 'string' && sql.includes('FROM endpoints e')) {
+        return {
+          rows: [{
+            url: 'https://a.test/hook',
+            http_method: 'POST',
+            timeout_ms: 30000,
+            connect_timeout_ms: 10000,
+            allow_insecure_tls: 0,
+            max_retries: 8,
+            initial_delay_ms: 0,
+            drain_policy: 'fifo',
+            dynamic: 0,
+            domain_id: 'dom_acme',
+            event_type: 'order.created',
+            active: 1,
+          }],
+        };
+      }
       if (typeof sql === 'string' && sql.includes('FROM deliveries d')) {
         return {
           rows: [{ id: 'del_p1', event_id: 'ev_pending', endpoint_url: 'https://a.test/hook', router_name: 'default', status: 'pending', attempts: 0, next_retry_at: null, last_error: null, created_at: new Date().toISOString() }],
@@ -55,6 +73,7 @@ describe('one-click backup export/import (never delivered events)', () => {
     const json = res.json();
     expect(json.format).toBe('hookrelay-backup');
     expect(json.sources[0].signing_secret).toBeUndefined(); // secrets omitted by default
+    expect(json.endpoints[0]).toMatchObject({ domain_id: 'dom_acme', event_type: 'order.created' });
     expect(json.pending_events).toHaveLength(1);
     const pendingSql = dbQuery.mock.calls.find((call) => String(call[0]).includes('FROM events e'))?.[0];
     expect(pendingSql).toContain("d.status IN ('pending', 'retrying')");

@@ -47,6 +47,8 @@ CREATE TABLE IF NOT EXISTS endpoints (
   notes TEXT,
   http_method TEXT NOT NULL DEFAULT 'POST',
   event_filter TEXT,
+  event_type TEXT,
+  domain_id TEXT,
   headers TEXT,
   timeout_ms INTEGER NOT NULL DEFAULT 30000,
   connect_timeout_ms INTEGER NOT NULL DEFAULT 10000,
@@ -313,6 +315,7 @@ CREATE INDEX IF NOT EXISTS idx_source_auth_tokens_token ON source_auth_tokens(to
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   username TEXT NOT NULL UNIQUE,
+  domain_id TEXT NOT NULL UNIQUE,
   display_name TEXT,
   password_hash TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'operator' CHECK (role IN ('operator', 'admin')),

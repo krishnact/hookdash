@@ -36,6 +36,7 @@ function serializeUser(row: any, workspaceIds: string[] = []) {
   return {
     id: row.id,
     username: row.username,
+    domain_id: row.domain_id ?? null,
     display_name: row.display_name ?? null,
     role: row.role === 'admin' ? 'admin' : 'operator',
     active: Number(row.active) === 1,
@@ -81,7 +82,7 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
   // GET /api/users
   fastify.get('/', async () => {
     const res = await db.query(
-      `SELECT id, username, display_name, role, active, must_change_password, last_login_at, created_at, updated_at
+      `SELECT id, username, domain_id, display_name, role, active, must_change_password, last_login_at, created_at, updated_at
        FROM users
        ORDER BY created_at DESC`,
     );
@@ -128,12 +129,13 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
 
     try {
       const res = await db.query(
-        `INSERT INTO users (id, username, display_name, password_hash, role, active, must_change_password)
-         VALUES ($1, $2, $3, $4, $5, 1, $6)
-         RETURNING id, username, display_name, role, active, must_change_password, last_login_at, created_at, updated_at`,
+        `INSERT INTO users (id, username, domain_id, display_name, password_hash, role, active, must_change_password)
+         VALUES ($1, $2, $3, $4, $5, $6, 1, $7)
+         RETURNING id, username, domain_id, display_name, role, active, must_change_password, last_login_at, created_at, updated_at`,
         [
           id,
           username,
+          `dom_${nanoid(16).toLowerCase()}`,
           parsed.data.display_name || null,
           passwordHash,
           parsed.data.role,
@@ -182,7 +184,7 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
       `UPDATE users
        SET display_name = $1, role = $2, active = $3, must_change_password = $4, updated_at = NOW()
        WHERE id = $5
-       RETURNING id, username, display_name, role, active, must_change_password, last_login_at, created_at, updated_at`,
+       RETURNING id, username, domain_id, display_name, role, active, must_change_password, last_login_at, created_at, updated_at`,
       [displayName, role, active, mustChange, id],
     );
 

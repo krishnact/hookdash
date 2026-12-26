@@ -13,11 +13,18 @@ export interface RoutingHookInput {
   eventType: string | null;
   sourceName: string;
   context: Partial<DeliveryTemplateContext>;
+  platform: {
+    eventRegistry: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>>;
+  };
+}
+
+export interface RoutingHookResult extends RoutingHookInput {
+  endpointIds?: string[];
 }
 
 type RoutingHook = (
   input: RoutingHookInput,
-) => RoutingHookInput | Partial<RoutingHookInput> | void | Promise<RoutingHookInput | Partial<RoutingHookInput> | void>;
+) => RoutingHookResult | Partial<RoutingHookResult> | void | Promise<RoutingHookResult | Partial<RoutingHookResult> | void>;
 
 function hooksDirectory(): string {
   return resolve(process.env.HOOKRELAY_HOOKS_DIR || 'config/hooks');
@@ -49,15 +56,25 @@ function normalizeOutput(
   phase: RoutingHookPhase,
   input: RoutingHookInput,
   output: unknown,
-): RoutingHookInput {
+): RoutingHookResult {
   if (output === undefined) return input;
   if (!output || typeof output !== 'object' || Array.isArray(output)) {
     throw new Error('Routing hook must return an object or undefined.');
   }
-  const returned = output as Partial<RoutingHookInput>;
+  const returned = output as Partial<RoutingHookResult>;
   const eventType = Object.prototype.hasOwnProperty.call(returned, 'eventType')
     ? returned.eventType
     : input.eventType;
+  let endpointIds: string[] | undefined;
+  if (Object.prototype.hasOwnProperty.call(returned, 'endpointIds')) {
+    if (!Array.isArray(returned.endpointIds) || returned.endpointIds.some((id) => typeof id !== 'string' || !id.trim())) {
+      throw new Error('Routing hook endpointIds must be an array of non-empty strings.');
+    }
+    if (phase === 'post-routing') {
+      throw new Error('Post-routing hooks cannot change endpointIds.');
+    }
+    endpointIds = returned.endpointIds;
+  }
   const result = {
     ...input,
     body: returned.body ?? input.body,
@@ -81,14 +98,21 @@ function normalizeOutput(
   if (phase === 'post-routing' && eventType !== input.eventType) {
     throw new Error('Post-routing hooks cannot change eventType.');
   }
-  return { ...result, eventType, sourceName: input.sourceName, context: input.context };
+  return {
+    ...result,
+    eventType,
+    sourceName: input.sourceName,
+    context: input.context,
+    platform: input.platform,
+    ...(endpointIds === undefined ? {} : { endpointIds }),
+  };
 }
 
 export async function runRoutingHook(
   phase: RoutingHookPhase,
   routerName: string,
   input: RoutingHookInput,
-): Promise<RoutingHookInput | undefined> {
+): Promise<RoutingHookResult | undefined> {
   const filePath = await hookFile(phase, routerName);
   if (!filePath) return undefined;
 

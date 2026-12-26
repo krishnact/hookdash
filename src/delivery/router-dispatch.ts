@@ -28,6 +28,51 @@ export interface DispatchEventInput {
   contentType?: string | null;
 }
 
+export type EventRegistry = Readonly<Record<string, Readonly<Record<string, readonly string[]>>>>;
+
+export function buildEventRegistry(routes: RouteMatch[]): EventRegistry {
+  const mutable = Object.create(null) as Record<string, Record<string, string[]>>;
+  for (const route of routes) {
+    const domainId = route.endpoint_domain_id?.trim();
+    const eventType = route.endpoint_event_type?.trim();
+    if (!domainId || !eventType) continue;
+    const byEventType = mutable[domainId] ?? (mutable[domainId] = Object.create(null) as Record<string, string[]>);
+    const endpointIds = byEventType[eventType] ?? (byEventType[eventType] = []);
+    if (!endpointIds.includes(route.endpoint_id)) endpointIds.push(route.endpoint_id);
+  }
+
+  const frozen = Object.create(null) as Record<string, Readonly<Record<string, readonly string[]>>>;
+  for (const [domainId, byEventType] of Object.entries(mutable)) {
+    const frozenByEventType = Object.create(null) as Record<string, readonly string[]>;
+    for (const [eventType, endpointIds] of Object.entries(byEventType)) {
+      frozenByEventType[eventType] = Object.freeze([...endpointIds]);
+    }
+    frozen[domainId] = Object.freeze(frozenByEventType);
+  }
+  return Object.freeze(frozen);
+}
+
+function payloadEventType(body: string): string | null {
+  try {
+    const payload: unknown = JSON.parse(body);
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+    const event = payload as Record<string, unknown>;
+    for (const key of ['event_type', 'eventType', 'eventtype', 'EventType']) {
+      const value = event[key];
+      if (typeof value === 'string' && value.trim()) return value.trim();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function queryDomainId(query: string): string | null {
+  const params = new URLSearchParams(query.startsWith('?') ? query.slice(1) : query);
+  const value = params.get('domain_id')?.trim().toLowerCase();
+  return value || null;
+}
+
 function normalizeKey(value: string): string {
   return value.trim().toLowerCase();
 }
@@ -114,6 +159,15 @@ export async function dispatchEventDeliveries(
   input: DispatchEventInput,
 ): Promise<string[]> {
   const ids: string[] = [];
+  const eventRegistry = buildEventRegistry(input.routes);
+  const domainId = queryDomainId(input.query ?? '');
+  const registryEventType = payloadEventType(input.body) ?? input.eventType;
+  const registeredEndpointIds =
+    domainId && registryEventType
+      ? eventRegistry[domainId]?.[registryEventType]
+      : undefined;
+  const registrySelection = registeredEndpointIds?.length ? [...registeredEndpointIds] : null;
+  const preRoutingPlatform = Object.freeze({ eventRegistry });
   for (const candidateRoutes of groupRoutesByRouter(input.routes)) {
     let routerRoutes = candidateRoutes;
     let first = routerRoutes[0];
@@ -162,8 +216,9 @@ export async function dispatchEventDeliveries(
     let eventBody = input.body;
     let eventHeaders = input.headers;
     let eventQuery = input.query ?? '';
-    let eventType = input.eventType;
+    let eventType = registrySelection ? registryEventType : input.eventType;
     let hasRoutingHook = false;
+    let endpointSelectionApplied = false;
     let processingStage = 'pre-routing hook';
     try {
       const preHook = await runRoutingHook('pre-routing', first.router_name, {
@@ -173,6 +228,7 @@ export async function dispatchEventDeliveries(
         eventType,
         sourceName: input.source.name,
         context: buildContext(eventBody, eventHeaders, eventQuery, eventType),
+        platform: preRoutingPlatform,
       });
       if (preHook) {
         hasRoutingHook = true;
@@ -180,6 +236,12 @@ export async function dispatchEventDeliveries(
         eventHeaders = preHook.headers;
         eventQuery = preHook.query;
         eventType = preHook.eventType;
+      }
+      const selectedEndpointIds = preHook?.endpointIds ?? registrySelection;
+      if (selectedEndpointIds !== null && selectedEndpointIds !== undefined) {
+        const selected = new Set(selectedEndpointIds);
+        routerRoutes = routerRoutes.filter((route) => selected.has(route.endpoint_id));
+        endpointSelectionApplied = true;
       }
       routerRoutes = filterRoutesForEvent(routerRoutes, eventType);
       if (routerRoutes.length === 0) continue;
@@ -234,6 +296,7 @@ export async function dispatchEventDeliveries(
         eventType,
         sourceName: input.source.name,
         context: buildContext(eventBody, eventHeaders, eventQuery, eventType),
+        platform: preRoutingPlatform,
       });
       if (postHook) {
         hasRoutingHook = true;
@@ -248,8 +311,14 @@ export async function dispatchEventDeliveries(
         transformedQuery = eventQuery;
       }
     } catch (err) {
-      routerRoutes = filterRoutesForEvent(candidateRoutes, input.eventType);
+      const fallbackRoutes = endpointSelectionApplied
+        ? routerRoutes
+        : registrySelection
+          ? candidateRoutes.filter((route) => registrySelection.includes(route.endpoint_id))
+          : candidateRoutes;
+      routerRoutes = filterRoutesForEvent(fallbackRoutes, input.eventType);
       if (routerRoutes.length === 0) continue;
+      first = routerRoutes[0];
       transformError = `${processingStage} error: ${(err as Error).message}`;
     }
 

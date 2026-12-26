@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
+import { invalidateRouteCache } from '../routing.js';
 import {
   authenticateCredentials,
   buildAnonymousUser,
@@ -27,6 +28,13 @@ const loginSchema = z.object({
 const changePasswordSchema = z.object({
   current_password: z.string().min(1, 'Current password is required').max(200),
   new_password: z.string().min(8, 'New password must be at least 8 characters').max(128),
+});
+
+const updateProfileSchema = z.object({
+  domain_id: z.string().trim().min(3).max(64).regex(
+    /^[a-z0-9][a-z0-9._-]*$/i,
+    'Domain ID must start with a letter or number and contain only letters, numbers, dots, underscores, or hyphens.',
+  ),
 });
 
 // Simple per-IP login brute-force protection (10 failed attempts / 15 min)
@@ -79,6 +87,54 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
       authenticated: Boolean(user),
       user,
     };
+  });
+
+  fastify.get('/domain-profiles', async () => {
+    const res = await db.query(
+      `SELECT display_name, domain_id
+       FROM users
+       ORDER BY display_name ASC NULLS LAST, domain_id ASC`,
+    );
+    return { profiles: res.rows };
+  });
+
+  fastify.put('/profile', async (request, reply) => {
+    const user = request.authUser;
+    if (!user || user.is_env_admin || user.id === 'anon') {
+      return reply.status(400).send({ error: 'A local user profile is required to configure a domain ID.' });
+    }
+
+    const parsed = updateProfileSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply.status(400).send({ error: parsed.error.errors.map((e) => e.message).join('; ') });
+    }
+
+    const domainId = parsed.data.domain_id.toLowerCase();
+    const affected = await db.query<{ workspace_id: string }>(
+      `SELECT DISTINCT workspace_id
+       FROM endpoints
+       WHERE domain_id = (SELECT domain_id FROM users WHERE id = $1)`,
+      [user.id],
+    );
+    try {
+      const updated = await db.query<{ domain_id: string }>(
+        `UPDATE users
+         SET domain_id = $1, updated_at = NOW()
+         WHERE id = $2
+         RETURNING domain_id`,
+        [domainId, user.id],
+      );
+      if (!updated.rows[0]) {
+        return reply.status(404).send({ error: 'User profile not found.' });
+      }
+      await Promise.all(affected.rows.map((row) => invalidateRouteCache(row.workspace_id)));
+      return { domain_id: updated.rows[0].domain_id };
+    } catch (err) {
+      if ((err as { code?: string }).code === '23505') {
+        return reply.status(409).send({ error: `Domain ID "${domainId}" is already assigned to another user.` });
+      }
+      throw err;
+    }
   });
 
   // POST /api/auth/login — authenticates env admin or local DB user and sets HttpOnly session cookie

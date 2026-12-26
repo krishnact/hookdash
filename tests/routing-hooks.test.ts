@@ -12,6 +12,7 @@ const input: RoutingHookInput = {
   eventType: 'order.created',
   sourceName: 'orders',
   context: {},
+  platform: { eventRegistry: Object.freeze({}) },
 };
 
 describe('routing hooks', () => {
@@ -98,6 +99,61 @@ describe('routing hooks', () => {
     const insert = query.mock.calls.find(([sql]) => String(sql).includes('INSERT INTO deliveries'));
     expect(ids).toHaveLength(1);
     expect(JSON.parse(insert?.[1][9])).toEqual({ pre: true, post: true });
+  });
+
+  it('exposes the event registry to pre-routing hooks and lets them override endpoint selection', async () => {
+    await writeFile(
+      join(directory, 'pre-routing.js'),
+      `export default ({ platform }) => ({
+        endpointIds: platform.eventRegistry.dom_acme['order.created'].filter((id) => id === 'ep_2')
+      });`,
+    );
+    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    await dispatchEventDeliveries(
+      { query } as any,
+      {
+        eventId: 'evt_registry_hook',
+        routes: [
+          {
+            router_id: 'rtr_1',
+            router_name: 'orders',
+            router_event_filter: null,
+            router_transform_script: null,
+            endpoint_id: 'ep_1',
+            endpoint_name: 'one',
+            endpoint_url: 'https://example.test/one',
+            endpoint_dynamic: 0,
+            endpoint_domain_id: 'dom_acme',
+            endpoint_event_type: 'order.created',
+            endpoint_event_filter: null,
+            initial_delay_ms: 0,
+          },
+          {
+            router_id: 'rtr_1',
+            router_name: 'orders',
+            router_event_filter: null,
+            router_transform_script: null,
+            endpoint_id: 'ep_2',
+            endpoint_name: 'two',
+            endpoint_url: 'https://example.test/two',
+            endpoint_dynamic: 0,
+            endpoint_domain_id: 'dom_acme',
+            endpoint_event_type: 'order.created',
+            endpoint_event_filter: null,
+            initial_delay_ms: 0,
+          },
+        ],
+        workspace: { id: 'ws_default', slug: 'default' },
+        source: { id: 'src_1', name: 'orders', provider: 'generic' },
+        eventType: 'order.created',
+        headers: {},
+        query: '?domain_id=dom_acme',
+        body: '{}',
+      },
+    );
+
+    const inserts = query.mock.calls.filter(([sql]) => String(sql).includes('INSERT INTO deliveries'));
+    expect(inserts.map((call) => call[1][3])).toEqual(['ep_2']);
   });
 
   it('rejects invalid hook results and event-type changes after routing', async () => {

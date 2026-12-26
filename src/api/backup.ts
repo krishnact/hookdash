@@ -47,7 +47,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
                 e.connect_timeout_ms, e.allow_insecure_tls,
                 e.max_retries, e.rate_limit_count, e.rate_limit_window_sec,
                 e.max_in_flight, e.initial_delay_ms, e.drain_policy, e.batch_size, e.batch_window_ms,
-                e.transform_script, e.transform_failure_policy, e.kafka_reply_topic, e.dynamic, e.active
+                e.transform_script, e.transform_failure_policy, e.kafka_reply_topic, e.dynamic, e.domain_id, e.event_type, e.active
          FROM endpoints e
          WHERE e.workspace_id = $1
          ORDER BY e.url ASC`,
@@ -207,6 +207,8 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           transform_failure_policy: parseTransformFailurePolicy(ep.transform_failure_policy),
           kafka_reply_topic: ep.kafka_reply_topic ?? null,
           dynamic: Number(ep.dynamic) === 1,
+          domain_id: ep.domain_id ?? null,
+          event_type: ep.event_type ?? null,
           active: Number(ep.active) === 1,
         })),
         auth_tokens: tokensRes.rows.map((t: any) => ({
@@ -409,6 +411,27 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           summary.warnings.push(`Endpoint ${ep.url}: ${kafkaReplyTopic.error}`);
           continue;
         }
+        if (ep.event_type != null &&
+          (typeof ep.event_type !== 'string' || ep.event_type.trim().length > 200)) {
+          summary.warnings.push(`Endpoint ${ep.url}: event_type must be a string of at most 200 characters or null.`);
+          continue;
+        }
+        if (ep.domain_id != null &&
+          (typeof ep.domain_id !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(ep.domain_id.trim()))) {
+          summary.warnings.push(`Endpoint ${ep.url}: domain_id must be a valid profile ID or null.`);
+          continue;
+        }
+        const domainId = typeof ep.domain_id === 'string' && ep.domain_id.trim()
+          ? ep.domain_id.trim().toLowerCase()
+          : null;
+        if (domainId) {
+          const profile = await client.query('SELECT 1 FROM users WHERE domain_id = $1', [domainId]);
+          if (!profile.rows[0]) {
+            summary.warnings.push(`Endpoint ${ep.url}: domain_id "${domainId}" does not match a user profile.`);
+            continue;
+          }
+        }
+        const eventType = typeof ep.event_type === 'string' && ep.event_type.trim() ? ep.event_type.trim() : null;
 
         if (existingId) {
           await client.query(
@@ -418,7 +441,8 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
                  initial_delay_ms = $9, drain_policy = $10, batch_size = $11, batch_window_ms = $12,
                  transform_script = $13, transform_failure_policy = $14, active = $15,
                  connect_timeout_ms = $16, allow_insecure_tls = $17,
-                 name = $18, notes = $19, kafka_reply_topic = $21, dynamic = $22
+                 name = $18, notes = $19, kafka_reply_topic = $21, dynamic = $22,
+                 event_type = $23, domain_id = $24
              WHERE id = $20`,
             [
               httpMethod,
@@ -443,6 +467,8 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
               existingId,
               kafkaReplyTopic.value,
               ep.dynamic === true ? 1 : 0,
+              eventType,
+              domainId,
             ],
           );
         } else {
@@ -452,8 +478,8 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
                id, workspace_id, url, name, notes, http_method, event_filter, headers, timeout_ms, max_retries,
                rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy,
                batch_size, batch_window_ms, transform_script, transform_failure_policy, active, connect_timeout_ms, allow_insecure_tls, kafka_reply_topic,
-               dynamic
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)`,
+               dynamic, event_type, domain_id
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)`,
             [
               newId,
               ws.id,
@@ -479,6 +505,8 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
               allowInsecure,
               kafkaReplyTopic.value,
               ep.dynamic === true ? 1 : 0,
+              eventType,
+              domainId,
             ],
           );
           endpointByKey.set(key, newId);
