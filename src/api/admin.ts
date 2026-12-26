@@ -107,16 +107,34 @@ export const adminRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(400).send({ error: parsed.error.errors.map((e) => e.message).join('; ') });
     }
     const { slug, name, transform_mode } = parsed.data;
-    const domainId = (parsed.data.domain_id ?? generateOrganizationDomainId(slug)).toLowerCase();
+    const explicitDomainId = parsed.data.domain_id?.toLowerCase() ?? null;
     const id = `org_${nanoid(12)}`;
     const defaultWsId = `ws_${nanoid(12)}`;
 
+    let domainId = explicitDomainId ?? generateOrganizationDomainId();
     try {
-      await db.query(
-        `INSERT INTO organizations (id, slug, name, domain_id, is_site_admin, status, transform_mode)
-         VALUES ($1, $2, $3, $4, 0, 'active', $5)`,
-        [id, slug, name, domainId, transform_mode ?? null],
-      );
+      let inserted = false;
+      for (let attempt = 0; attempt < 10; attempt++) {
+        try {
+          await db.query(
+            `INSERT INTO organizations (id, slug, name, domain_id, is_site_admin, status, transform_mode)
+             VALUES ($1, $2, $3, $4, 0, 'active', $5)`,
+            [id, slug, name, domainId, transform_mode ?? null],
+          );
+          inserted = true;
+          break;
+        } catch (err: any) {
+          const isDomainConflict =
+            err?.code === '23505' &&
+            !explicitDomainId &&
+            String(err?.constraint ?? err?.detail ?? '').toLowerCase().includes('domain_id');
+          if (!isDomainConflict || attempt === 9) throw err;
+          domainId = generateOrganizationDomainId();
+        }
+      }
+      if (!inserted) {
+        return reply.status(409).send({ error: 'Could not allocate a unique domain_id. Please specify one.' });
+      }
       await db.query(
         `INSERT INTO workspaces (id, organization_id, slug, name, description, is_default)
          VALUES ($1, $2, 'default', 'Default', 'Default workspace.', 1)`,

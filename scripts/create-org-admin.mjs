@@ -20,8 +20,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import readline from 'node:readline';
 import bcrypt from 'bcryptjs';
-import { nanoid } from 'nanoid';
+import { customAlphabet, nanoid } from 'nanoid';
 import pg from 'pg';
+
+const generateShortDomainId = customAlphabet('abcdefghijklmnopqrstuvwxyz', 4);
 
 const { Pool } = pg;
 const BCRYPT_ROUNDS = 12;
@@ -60,7 +62,7 @@ Run with no flags for full interactive mode:
 Organization options:
   --slug <slug>             Organization slug (lowercase alphanumeric & hyphens)
   --name <name>             Organization display name (defaults to slug when creating)
-  --domain-id <id>          Routing domain_id (defaults to slug when creating; unique)
+  --domain-id <id>          Routing domain_id (defaults to random 4 lowercase letters; unique)
   --transform-mode <mode>   Optional override: disabled | vm | vm-pool | isolated
 
 User & membership options:
@@ -298,10 +300,11 @@ async function main() {
         orgName = interactive ? await promptLine('Organization display name', slug) : slug;
       }
       if (!args.hasDomainId) {
+        const defaultDomainId = generateShortDomainId();
         domainId = interactive
           ? (
               await promptValidated('Routing domain_id', {
-                defaultValue: slug,
+                defaultValue: defaultDomainId,
                 required: true,
                 validate: (v) =>
                   DOMAIN_ID_REGEX.test(v)
@@ -309,7 +312,7 @@ async function main() {
                     : 'Must start with a letter/number and contain only letters, numbers, dots, underscores, or hyphens (max 64 chars).',
               })
             ).toLowerCase()
-          : slug;
+          : defaultDomainId;
       } else if (!DOMAIN_ID_REGEX.test(domainId)) {
         console.error(
           'Error: domain_id must start with a letter or number and contain only letters, numbers, dots, underscores, or hyphens (max 64 chars).',

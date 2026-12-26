@@ -1,5 +1,7 @@
-import { nanoid } from 'nanoid';
+import { customAlphabet } from 'nanoid';
 import type { Pool, PoolClient } from 'pg';
+
+const generateShortDomainLetters = customAlphabet('abcdefghijklmnopqrstuvwxyz', 4);
 
 export const SITE_ADMIN_ORG_ID = 'org_site_admin';
 export const SITE_ADMIN_ORG_SLUG = 'site-admin';
@@ -91,16 +93,8 @@ export function showImpersonationToOrganizations(env: NodeJS.ProcessEnv = proces
   return raw === 'true' || raw === '1' || raw === 'yes';
 }
 
-export function generateOrganizationDomainId(slug?: string): string {
-  const prefix = slug
-    ? slug
-        .toLowerCase()
-        .replace(/[^a-z0-9-]+/g, '-')
-        .replace(/^-+|-+$/g, '')
-        .slice(0, 20)
-    : '';
-  const suffix = nanoid(10).toLowerCase().replace(/[^a-z0-9]/g, 'x');
-  return prefix ? `org_${prefix}_${suffix}` : `org_${suffix}`;
+export function generateOrganizationDomainId(): string {
+  return generateShortDomainLetters();
 }
 
 const orgCache = new Map<string, { org: Organization; expiresAt: number }>();

@@ -12,7 +12,7 @@ import {
   extractPoolEventType,
   routeCommonPoolEvent,
 } from '../src/delivery/pool-routing.js';
-import { showImpersonationToOrganizations } from '../src/organizations.js';
+import { generateOrganizationDomainId, showImpersonationToOrganizations } from '../src/organizations.js';
 import { adminRoutes } from '../src/api/admin.js';
 import { organizationRoutes } from '../src/api/organizations.js';
 import { invitationPublicRoutes } from '../src/api/invitations.js';
@@ -26,6 +26,12 @@ describe('multi-organization architecture', () => {
   afterEach(() => {
     clearTransformVmPools();
     registerIsolatedTransformAdapter(null);
+  });
+
+  it('generates short 4-letter lowercase domain IDs', () => {
+    for (let i = 0; i < 20; i++) {
+      expect(generateOrganizationDomainId()).toMatch(/^[a-z]{4}$/);
+    }
   });
 
   it('controls impersonation audit visibility via environment variable', () => {
