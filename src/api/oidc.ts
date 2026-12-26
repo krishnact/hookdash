@@ -258,9 +258,9 @@ export const oidcPublicRoutes: FastifyPluginAsync = async (fastify) => {
 
         userId = `usr_${nanoid(12)}`;
         await db.query(
-          `INSERT INTO users (id, username, display_name, password_hash, role, active, must_change_password, last_login_at)
-           VALUES ($1, $2, $3, $4, $5, 1, 0, NOW())`,
-          [userId, finalUsername, displayName, OIDC_PASSWORD_SENTINEL, mappedRole],
+          `INSERT INTO users (id, username, domain_id, display_name, password_hash, role, active, must_change_password, last_login_at)
+           VALUES ($1, $2, $3, $4, $5, $6, 1, 0, NOW())`,
+          [userId, finalUsername, `dom_${nanoid(16).toLowerCase()}`, displayName, OIDC_PASSWORD_SENTINEL, mappedRole],
         );
         await db.query(
           `INSERT INTO user_identities (id, user_id, provider_id, subject, email)

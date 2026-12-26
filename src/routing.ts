@@ -15,7 +15,10 @@ export interface RouteMatch {
   endpoint_id: string;
   endpoint_name: string | null;
   endpoint_url: string;
+  endpoint_dynamic: number;
   endpoint_event_filter: string | null;
+  endpoint_event_type?: string | null;
+  endpoint_domain_id?: string | null;
   initial_delay_ms: number;
 }
 
@@ -63,7 +66,10 @@ async function loadRoutesFromDb(
             e.id AS endpoint_id,
             e.name AS endpoint_name,
             e.url AS endpoint_url,
+            e.dynamic AS endpoint_dynamic,
             e.event_filter AS endpoint_event_filter,
+            e.event_type AS endpoint_event_type,
+            e.domain_id AS endpoint_domain_id,
             e.initial_delay_ms
      FROM routers r
      JOIN router_sources rs ON rs.router_id = r.id
@@ -150,6 +156,7 @@ export async function insertRouteDeliveries(
     transformedBody?: string | null;
     transformedHeaders?: Record<string, string> | null;
     transformedQuery?: string | null;
+    endpointUrlOverrides?: Record<string, string>;
     transformFailedStage?: 'router' | 'endpoint' | null;
   },
 ): Promise<string[]> {
@@ -170,9 +177,9 @@ export async function insertRouteDeliveries(
       `INSERT INTO deliveries (
          id, event_id, router_id, endpoint_id, status, first_eligible_at, last_error,
          completed_at, max_retries, router_transformed_body, router_transformed_headers,
-         router_transformed_query, transform_failed_stage
+         router_transformed_query, endpoint_url_override, transform_failed_stage
        )
-       VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7, $8::timestamptz, $9, $10, $11, $12, $13)`,
+       VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7, $8::timestamptz, $9, $10, $11, $12, $13, $14)`,
       [
         deliveryId,
         opts.eventId,
@@ -186,6 +193,7 @@ export async function insertRouteDeliveries(
         opts.transformedBody ?? null,
         opts.transformedHeaders ? JSON.stringify(opts.transformedHeaders) : null,
         opts.transformedQuery ?? null,
+        opts.endpointUrlOverrides?.[route.endpoint_id] ?? null,
         status === 'transform_failed' ? (opts.transformFailedStage ?? 'router') : null,
       ],
     );

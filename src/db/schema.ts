@@ -47,6 +47,8 @@ CREATE TABLE IF NOT EXISTS endpoints (
   notes TEXT,
   http_method TEXT NOT NULL DEFAULT 'POST',
   event_filter TEXT,
+  event_type TEXT,
+  domain_id TEXT,
   headers TEXT,
   timeout_ms INTEGER NOT NULL DEFAULT 30000,
   connect_timeout_ms INTEGER NOT NULL DEFAULT 10000,
@@ -62,6 +64,7 @@ CREATE TABLE IF NOT EXISTS endpoints (
   transform_script TEXT,
   transform_failure_policy TEXT NOT NULL DEFAULT 'park',
   kafka_reply_topic TEXT,
+  dynamic SMALLINT NOT NULL DEFAULT 0,
   active SMALLINT NOT NULL DEFAULT 1,
   locked SMALLINT NOT NULL DEFAULT 0,
   unlocked_until TIMESTAMPTZ,
@@ -130,6 +133,7 @@ CREATE TABLE IF NOT EXISTS events (
   query TEXT NOT NULL DEFAULT '',
   content_type TEXT,
   signature_valid SMALLINT,
+  auth_token_valid SMALLINT NOT NULL DEFAULT 0,
   received_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -158,6 +162,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
   last_response_body TEXT,
   last_error TEXT,
   max_retries INTEGER,
+  endpoint_url_override TEXT,
   router_transformed_body TEXT,
   router_transformed_headers TEXT,
   router_transformed_query TEXT,
@@ -307,9 +312,12 @@ CREATE INDEX IF NOT EXISTS idx_source_auth_tokens_token ON source_auth_tokens(to
 
 -- Local database-backed users (roles: operator | admin)
 -- Env-defined HOOKRELAY_USERNAME/HOOKRELAY_PASSWORD acts as super-admin and is the only principal allowed to manage users.
+-- Note: endpoints_domain_id_fkey (ON UPDATE CASCADE ON DELETE SET NULL) is added in applySchema()
+-- because endpoints is declared before users.
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   username TEXT NOT NULL UNIQUE,
+  domain_id TEXT NOT NULL UNIQUE,
   display_name TEXT,
   password_hash TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'operator' CHECK (role IN ('operator', 'admin')),

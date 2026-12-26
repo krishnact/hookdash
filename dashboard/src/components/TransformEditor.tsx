@@ -6,11 +6,13 @@ import { ContextTree, flattenPayloadFields, type InsertMode } from './PayloadTre
 import type { FieldSuggestion } from './CodeEditor.tsx';
 import {
   CodeIcon,
+  HelpCircleIcon,
   MaximizeIcon,
   MinimizeIcon,
   PlayIcon,
   XIcon,
 } from './Icons.tsx';
+import { TransformHelp } from './TransformHelp.tsx';
 
 const SCRIPT_TEMPLATES: { label: string; code: string; routerOnly?: boolean }[] = [
   {
@@ -63,11 +65,12 @@ export interface TransformPreviewContext {
     drain_policy?: string;
     batch_size?: number | null;
     batch_window_ms?: number | null;
+    dynamic?: boolean;
   };
   router?: {
     id?: string | null;
     name?: string;
-    endpoints?: Array<{ id: string; name: string | null; url: string }>;
+    endpoints?: Array<{ id: string; name: string | null; url: string; dynamic?: boolean }>;
   };
   workspace?: { id?: string; slug?: string };
 }
@@ -140,6 +143,7 @@ export function TransformEditor({
 }: TransformEditorProps) {
   const templates = SCRIPT_TEMPLATES.filter((tpl) => scope === 'router' || !tpl.routerOnly);
   const [maximized, setMaximized] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
   const [sampleJson, setSampleJson] = useState('{}');
   const [sampleSource, setSampleSource] = useState<string>(sourceName || 'sample');
   const [sampleEventType, setSampleEventType] = useState<string>('');
@@ -283,11 +287,12 @@ export function TransformEditor({
       drain_policy: row.drain_policy ?? 'fifo',
       batch_size: row.batch_size ?? null,
       batch_window_ms: row.batch_window_ms ?? null,
+      dynamic: row.dynamic === true,
     }));
     const routerEndpoints =
       previewContext?.router?.endpoints && previewContext.router.endpoints.length > 0
         ? previewContext.router.endpoints
-        : catalogEndpoints.map(({ id, name, url }) => ({ id, name, url }));
+        : catalogEndpoints.map(({ id, name, url, dynamic }) => ({ id, name, url, dynamic }));
     const matchedEndpoint =
       catalogEndpoints.find((row) => row.id === previewContext?.endpoint?.id) ?? catalogEndpoints[0];
     const endpoint = {
@@ -296,6 +301,7 @@ export function TransformEditor({
       drain_policy: previewContext?.endpoint?.drain_policy ?? matchedEndpoint?.drain_policy ?? 'fifo',
       batch_size: previewContext?.endpoint?.batch_size ?? matchedEndpoint?.batch_size ?? null,
       batch_window_ms: previewContext?.endpoint?.batch_window_ms ?? matchedEndpoint?.batch_window_ms ?? null,
+      dynamic: previewContext?.endpoint?.dynamic ?? matchedEndpoint?.dynamic ?? false,
     };
     const matchedRouter =
       catalog.routers.find((row) => row.id === previewContext?.router?.id) ??
@@ -693,6 +699,15 @@ export function TransformEditor({
           <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
             <button
               type="button"
+              className="btn btn-ghost btn-xs"
+              onClick={() => setShowHelp(true)}
+              aria-label="Transform help"
+              title="Transform help and examples"
+            >
+              <HelpCircleIcon size={13} />
+            </button>
+            <button
+              type="button"
               className="btn btn-secondary btn-xs"
               onClick={handleRunPreview}
               disabled={previewing || !value.trim()}
@@ -809,6 +824,16 @@ export function TransformEditor({
                 </div>
               </div>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setShowHelp(true)}
+                  aria-label="Transform help"
+                  title="Transform help and examples"
+                >
+                  <HelpCircleIcon size={13} />
+                  Help
+                </button>
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
@@ -1062,6 +1087,7 @@ export function TransformEditor({
         </div>,
         document.body,
       )}
+      {showHelp && <TransformHelp onBack={() => setShowHelp(false)} />}
     </>
   );
 }

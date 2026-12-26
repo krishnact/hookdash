@@ -41,6 +41,8 @@ See [Users, Roles & SSO / OIDC](./auth-and-sso.md) for the full RBAC matrix and 
 | `POST` | `/api/auth/login` | Public | Authenticate env admin or local DB user (`hr_session` cookie) |
 | `POST` | `/api/auth/logout` | Public | Revoke DB session and clear `hr_session` cookie |
 | `POST` | `/api/auth/change-password` | Local DB User | Change own password and revoke all other active sessions. SSO accounts are rejected. |
+| `GET` | `/api/auth/domain-profiles` | Authenticated | Return the current user's own domain profile (`display_name`, `domain_id`) |
+| `PUT` | `/api/auth/profile` | Local DB User | Change the current user's unique `domain_id` (`{ domain_id }`; returns `409` on collision) |
 | `GET` | `/api/auth/oidc/providers` | Public | Enabled SSO provider buttons (`id`, `slug`, `name`, `provider_type`) |
 | `GET` | `/api/auth/oidc/:slug/start` | Public | Start OIDC Authorization Code + PKCE (`S256`) flow |
 | `GET` | `/api/auth/oidc/:slug/callback` | Public | Validate `state`/`nonce`/PKCE, link/provision user, set `hr_session` cookie |
@@ -202,6 +204,9 @@ These are not implemented yet: `hold`, `skip_batch`, `priority`, `batch_key`, `r
 | `transform_script` | `string \| null` | Sandboxed JS body (50ms VM timeout) |
 | `transform_failure_policy` | `'park' \| 'passthrough'` | What to do when the transform throws. Default `park`. |
 | `kafka_reply_topic` | `string \| null` | Optional Kafka topic for the final destination response. Publishing happens only when Kafka reply is enabled in Settings or by `HOOKRELAY_KAFKA_BROKERS`. Topic names may use letters, numbers, dots, underscores, and hyphens. |
+| `domain_id` | `string \| null` | Profile association used by the event registry. Auto-assigned from the authenticated user's profile on create when omitted; non-admins cannot assign another user's `domain_id`. Must match a user's unique domain ID (`1–64` chars). |
+| `event_type` | `string \| null` | Optional exact event type paired with `domain_id` for registry routing. |
+| `dynamic` | `boolean` | Allow transforms to override the destination URL via `decisions.endpoint_urls` on authenticated events (`signature_valid` or `auth_token_valid`). Disables batching. Replaying pre-migration token-protected events fails validation because `auth_token_valid` defaults to `0`. Private/internal HTTP(S) hosts are not blocked by default—only grant transform authoring to trusted administrators. |
 
 ### Transform Script Sandbox Helpers
 

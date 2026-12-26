@@ -376,7 +376,12 @@ export function RouterForm({ routerId, onBack }: RouterFormProps) {
                   endpoints: (endpointIds.length > 0
                     ? endpoints.filter((ep) => endpointIds.includes(ep.id))
                     : endpoints
-                  ).map((ep) => ({ id: ep.id, name: ep.name ?? null, url: ep.url })),
+                  ).map((ep) => ({
+                    id: ep.id,
+                    name: ep.name ?? null,
+                    url: ep.url,
+                    dynamic: ep.dynamic === true,
+                  })),
                 },
                 source: (() => {
                   const selected = sources.find((src) => sourceIds.includes(src.id)) ?? sources[0];

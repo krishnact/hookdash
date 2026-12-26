@@ -1,7 +1,9 @@
 import type { Pool, PoolClient } from 'pg';
-import { applyTransform, type TransformDecisions } from './transform.js';
+import { applyTransform, type TransformDecisions, resolveDynamicEndpointUrl } from './transform.js';
 import { buildDeliveryContext } from './templates.js';
+import { runRoutingHook } from './routing-hooks.js';
 import {
+  filterRoutesForEvent,
   insertRouteDeliveries,
   type RouteMatch,
 } from '../routing.js';
@@ -22,7 +24,53 @@ export interface DispatchEventInput {
   body: string;
   query?: string;
   signatureValid?: boolean | number | null;
+  authTokenValid?: boolean | number | null;
   contentType?: string | null;
+}
+
+export type EventRegistry = Readonly<Record<string, Readonly<Record<string, readonly string[]>>>>;
+
+export function buildEventRegistry(routes: RouteMatch[]): EventRegistry {
+  const mutable = Object.create(null) as Record<string, Record<string, string[]>>;
+  for (const route of routes) {
+    const domainId = route.endpoint_domain_id?.trim().toLowerCase();
+    const eventType = route.endpoint_event_type?.trim();
+    if (!domainId || !eventType) continue;
+    const byEventType = mutable[domainId] ?? (mutable[domainId] = Object.create(null) as Record<string, string[]>);
+    const endpointIds = byEventType[eventType] ?? (byEventType[eventType] = []);
+    if (!endpointIds.includes(route.endpoint_id)) endpointIds.push(route.endpoint_id);
+  }
+
+  const frozen = Object.create(null) as Record<string, Readonly<Record<string, readonly string[]>>>;
+  for (const [domainId, byEventType] of Object.entries(mutable)) {
+    const frozenByEventType = Object.create(null) as Record<string, readonly string[]>;
+    for (const [eventType, endpointIds] of Object.entries(byEventType)) {
+      frozenByEventType[eventType] = Object.freeze([...endpointIds]);
+    }
+    frozen[domainId] = Object.freeze(frozenByEventType);
+  }
+  return Object.freeze(frozen);
+}
+
+function payloadEventType(body: string): string | null {
+  try {
+    const payload: unknown = JSON.parse(body);
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+    const event = payload as Record<string, unknown>;
+    for (const key of ['event_type', 'eventType', 'eventtype', 'EventType']) {
+      const value = event[key];
+      if (typeof value === 'string' && value.trim()) return value.trim();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function queryDomainId(query: string): string | null {
+  const params = new URLSearchParams(query.startsWith('?') ? query.slice(1) : query);
+  const value = params.get('domain_id')?.trim().toLowerCase();
+  return value || null;
 }
 
 function normalizeKey(value: string): string {
@@ -111,12 +159,23 @@ export async function dispatchEventDeliveries(
   input: DispatchEventInput,
 ): Promise<string[]> {
   const ids: string[] = [];
-  for (const routerRoutes of groupRoutesByRouter(input.routes)) {
-    const first = routerRoutes[0];
-    const endpoints = routerRoutes.map((route) => ({
+  const eventRegistry = buildEventRegistry(input.routes);
+  const domainId = queryDomainId(input.query ?? '');
+  const registryEventType = payloadEventType(input.body) ?? input.eventType;
+  const registeredEndpointIds =
+    domainId && registryEventType
+      ? eventRegistry[domainId]?.[registryEventType]
+      : undefined;
+  const registrySelection = registeredEndpointIds?.length ? [...registeredEndpointIds] : null;
+  const preRoutingPlatform = Object.freeze({ eventRegistry });
+  for (const candidateRoutes of groupRoutesByRouter(input.routes)) {
+    let routerRoutes = candidateRoutes;
+    let first = routerRoutes[0];
+    let endpoints = routerRoutes.map((route) => ({
       id: route.endpoint_id,
       name: route.endpoint_name,
       url: route.endpoint_url,
+      dynamic: Number(route.endpoint_dynamic) === 1,
     }));
 
     let transformedBody: string | null = null;
@@ -124,40 +183,146 @@ export async function dispatchEventDeliveries(
     let transformedQuery: string | null = null;
     let decisions: TransformDecisions = { drop: false };
     let transformError: string | null = null;
+    let endpointUrlOverrides: Record<string, string> = {};
 
-    if (first.router_transform_script && first.router_transform_script.trim()) {
-      try {
-        const ctx = buildDeliveryContext({
-          source: input.source,
-          router: { id: first.router_id, name: first.router_name, endpoints },
-          workspace: input.workspace,
-          requestHeaders: input.headers,
-          rawBody: input.body,
-          query: input.query ?? '',
-          contentType: input.contentType ?? input.headers['content-type'] ?? null,
-          receivedAt: input.receivedAt ?? null,
-          signatureValid: input.signatureValid ?? null,
-          eventId: input.eventId,
-          eventType: input.eventType,
-        });
+    const buildContext = (
+      body: string,
+      headers: Record<string, string>,
+      query: string,
+      eventType: string | null,
+    ) =>
+      buildDeliveryContext({
+        source: input.source,
+        endpoint: {
+          id: first.endpoint_id,
+          url: first.endpoint_url,
+          drain_policy: 'fifo',
+          batch_size: null,
+          batch_window_ms: null,
+          dynamic: Number(first.endpoint_dynamic) === 1,
+        },
+        router: { id: first.router_id, name: first.router_name, endpoints },
+        workspace: input.workspace,
+        eventType,
+        requestHeaders: headers,
+        rawBody: body,
+        query,
+        contentType: input.contentType ?? headers['content-type'] ?? null,
+        receivedAt: input.receivedAt ?? null,
+        signatureValid: input.signatureValid ?? null,
+        eventId: input.eventId,
+      });
+
+    const initialHeaders = { ...input.headers };
+    let eventBody = input.body;
+    let eventHeaders = { ...initialHeaders };
+    let eventQuery = input.query ?? '';
+    let eventType = registrySelection ? registryEventType : input.eventType;
+    let hasRoutingHook = false;
+    let endpointSelectionApplied = false;
+    let processingStage = 'pre-routing hook';
+    try {
+      const preHook = await runRoutingHook('pre-routing', first.router_name, {
+        body: eventBody,
+        headers: eventHeaders,
+        query: eventQuery,
+        eventType,
+        sourceName: input.source.name,
+        context: buildContext(eventBody, eventHeaders, eventQuery, eventType),
+        platform: preRoutingPlatform,
+      });
+      if (preHook) {
+        hasRoutingHook = true;
+        eventBody = preHook.body;
+        eventHeaders = preHook.headers;
+        eventQuery = preHook.query;
+        eventType = preHook.eventType;
+      }
+      const selectedEndpointIds = preHook?.endpointIds ?? registrySelection;
+      if (selectedEndpointIds !== null && selectedEndpointIds !== undefined) {
+        const selected = new Set(selectedEndpointIds);
+        routerRoutes = routerRoutes.filter((route) => selected.has(route.endpoint_id));
+        endpointSelectionApplied = true;
+      }
+      routerRoutes = filterRoutesForEvent(routerRoutes, eventType);
+      if (routerRoutes.length === 0) continue;
+      first = routerRoutes[0];
+      endpoints = routerRoutes.map((route) => ({
+        id: route.endpoint_id,
+        name: route.endpoint_name,
+        url: route.endpoint_url,
+        dynamic: Number(route.endpoint_dynamic) === 1,
+      }));
+
+      if (first.router_transform_script && first.router_transform_script.trim()) {
+        processingStage = 'router transform';
         const transformed = applyTransform(first.router_transform_script, {
-          body: input.body,
-          headers: input.headers,
-          query: input.query ?? '',
-          eventType: input.eventType,
+          body: eventBody,
+          headers: eventHeaders,
+          query: eventQuery,
+          eventType,
           sourceName: input.source.name,
-          context: ctx,
+          context: buildContext(eventBody, eventHeaders, eventQuery, eventType),
         });
         decisions = transformed.decisions;
-        transformedBody = transformed.body;
-        transformedHeaders = transformed.headers;
-        transformedQuery = transformed.query;
+        for (const endpointId of Object.keys(decisions.endpoint_urls ?? {})) {
+          const route = candidateRoutes.find((item) => item.endpoint_id === endpointId);
+          if (!route) throw new Error(`Transform returned an unknown endpoint id "${endpointId}".`);
+          if (!routerRoutes.some((item) => item.endpoint_id === endpointId)) continue;
+          const resolvedUrl = resolveDynamicEndpointUrl(
+            decisions,
+            endpointId,
+            Number(route.endpoint_dynamic) === 1,
+            input.signatureValid === true ||
+              Number(input.signatureValid) === 1 ||
+              input.authTokenValid === true ||
+              Number(input.authTokenValid) === 1,
+          );
+          if (resolvedUrl) endpointUrlOverrides[endpointId] = resolvedUrl;
+        }
+        eventBody = transformed.body;
+        eventHeaders = transformed.headers;
+        eventQuery = transformed.query;
+        hasRoutingHook = true;
         if (transformed.dropped) {
           decisions = { ...decisions, drop: true, reason: transformed.dropReason ?? decisions.reason };
         }
-      } catch (err) {
-        transformError = `router transform error: ${(err as Error).message}`;
       }
+
+      processingStage = 'post-routing hook';
+      const postHook = await runRoutingHook('post-routing', first.router_name, {
+        body: eventBody,
+        headers: eventHeaders,
+        query: eventQuery,
+        eventType,
+        sourceName: input.source.name,
+        context: buildContext(eventBody, eventHeaders, eventQuery, eventType),
+        platform: preRoutingPlatform,
+      });
+      if (postHook) {
+        hasRoutingHook = true;
+        eventBody = postHook.body;
+        eventHeaders = postHook.headers;
+        eventQuery = postHook.query;
+        eventType = postHook.eventType;
+      }
+      if (hasRoutingHook) {
+        transformedBody = eventBody;
+        transformedHeaders = eventHeaders;
+        transformedQuery = eventQuery;
+      }
+    } catch (err) {
+      const fallbackRoutes = endpointSelectionApplied
+        ? routerRoutes
+        : registrySelection
+          ? candidateRoutes.filter((route) => registrySelection.includes(route.endpoint_id))
+          : candidateRoutes;
+      routerRoutes = endpointSelectionApplied
+        ? fallbackRoutes
+        : filterRoutesForEvent(fallbackRoutes, eventType);
+      if (routerRoutes.length === 0) continue;
+      first = routerRoutes[0];
+      transformError = `${processingStage} error: ${(err as Error).message}`;
     }
 
     if (transformError) {
@@ -173,7 +338,7 @@ export async function dispatchEventDeliveries(
             status: 'pending',
             lastError: transformError,
             transformedBody: input.body,
-            transformedHeaders: input.headers,
+            transformedHeaders: initialHeaders,
             transformedQuery: input.query ?? '',
           })),
         );
@@ -224,6 +389,7 @@ export async function dispatchEventDeliveries(
         transformedBody,
         transformedHeaders,
         transformedQuery,
+        endpointUrlOverrides,
       })),
     );
   }

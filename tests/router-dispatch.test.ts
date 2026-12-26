@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
+  buildEventRegistry,
   deliveryExcludedByDecisions,
   dispatchEventDeliveries,
   endpointMatchesSelector,
@@ -19,6 +20,9 @@ function route(overrides: Partial<RouteMatch> = {}): RouteMatch {
     endpoint_id: 'ep_orders',
     endpoint_name: 'orders-receiver',
     endpoint_url: 'https://example.test/orders',
+    endpoint_dynamic: 0,
+    endpoint_domain_id: null,
+    endpoint_event_type: null,
     endpoint_event_filter: null,
     initial_delay_ms: 0,
     ...overrides,
@@ -33,6 +37,124 @@ describe('Router transform decisions', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('builds an immutable registry from endpoint profile and event type assignments', () => {
+    const registry = buildEventRegistry([
+      route({ endpoint_domain_id: 'dom_acme', endpoint_event_type: 'order.created' }),
+      route({
+        endpoint_id: 'ep_audit',
+        endpoint_domain_id: 'dom_acme',
+        endpoint_event_type: 'order.created',
+      }),
+      route({ endpoint_id: 'ep_other', endpoint_domain_id: 'dom_other', endpoint_event_type: 'order.created' }),
+      route({ endpoint_id: 'ep_unconfigured' }),
+    ]);
+
+    expect(registry.dom_acme['order.created']).toEqual(['ep_orders', 'ep_audit']);
+    expect(registry.dom_other['order.created']).toEqual(['ep_other']);
+    expect(Object.isFrozen(registry)).toBe(true);
+    expect(Object.isFrozen(registry.dom_acme)).toBe(true);
+    expect(Object.isFrozen(registry.dom_acme['order.created'])).toBe(true);
+
+    const mixedCase = buildEventRegistry([
+      route({ endpoint_domain_id: 'DOM_ACME', endpoint_event_type: 'order.created' }),
+    ]);
+    expect(mixedCase.dom_acme['order.created']).toEqual(['ep_orders']);
+  });
+
+  it('selects registered endpoints from the domain query and payload event type aliases', async () => {
+    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const routes = [
+      route({ endpoint_domain_id: 'dom_acme', endpoint_event_type: 'order.created' }),
+      route({
+        endpoint_id: 'ep_wrong_type',
+        endpoint_name: 'wrong-type',
+        endpoint_domain_id: 'dom_acme',
+        endpoint_event_type: 'order.updated',
+      }),
+      route({
+        endpoint_id: 'ep_other_domain',
+        endpoint_name: 'other-domain',
+        endpoint_domain_id: 'dom_other',
+        endpoint_event_type: 'order.created',
+      }),
+    ];
+    await dispatchEventDeliveries(
+      { query } as any,
+      {
+        eventId: 'evt_registry',
+        routes,
+        workspace: { id: 'ws_default', slug: 'default' },
+        source: { id: 'src_1', name: 'orders', provider: 'generic' },
+        eventType: 'order.updated',
+        headers: {},
+        query: '?domain_id=DOM_ACME',
+        body: JSON.stringify({ event_type: 'order.created', eventType: 'order.updated' }),
+      },
+    );
+
+    const inserts = query.mock.calls.filter(([sql]) => String(sql).includes('INSERT INTO deliveries'));
+    expect(inserts.map((call) => call[1][3])).toEqual(['ep_orders']);
+  });
+
+  it('parks registry-selected deliveries when transform fails even if incoming eventType differed', async () => {
+    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    await dispatchEventDeliveries(
+      { query } as any,
+      {
+        eventId: 'evt_registry_fail',
+        routes: [
+          route({
+            endpoint_domain_id: 'dom_acme',
+            endpoint_event_type: 'order.created',
+            router_event_filter: JSON.stringify(['order.created']),
+            router_transform_script: 'throw new Error("boom");',
+          }),
+        ],
+        workspace: { id: 'ws_default', slug: 'default' },
+        source: { id: 'src_1', name: 'orders', provider: 'generic' },
+        eventType: 'order.updated',
+        headers: {},
+        query: '?domain_id=dom_acme',
+        body: JSON.stringify({ event_type: 'order.created' }),
+      },
+    );
+
+    const inserts = query.mock.calls.filter(([sql]) => String(sql).includes('INSERT INTO deliveries'));
+    expect(inserts).toHaveLength(1);
+    expect(inserts[0][1][3]).toBe('ep_orders');
+    expect(inserts[0][1][4]).toBe('transform_failed');
+  });
+
+  it('keeps ordinary routing when no domain is provided or the registry has no match', async () => {
+    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const routes = [
+      route({ endpoint_domain_id: 'dom_acme', endpoint_event_type: 'order.created' }),
+      route({ endpoint_id: 'ep_fallback', endpoint_name: 'fallback' }),
+    ];
+    const base = {
+      routes,
+      workspace: { id: 'ws_default', slug: 'default' },
+      source: { id: 'src_1', name: 'orders', provider: 'generic' },
+      eventType: 'order.created',
+      headers: {},
+      body: '{}',
+    };
+
+    await dispatchEventDeliveries({ query } as any, { ...base, eventId: 'evt_no_domain' });
+    await dispatchEventDeliveries(
+      { query } as any,
+      { ...base, eventId: 'evt_registry_miss', query: '?domain_id=dom_unknown' },
+    );
+
+    const inserts = query.mock.calls.filter(([sql]) => String(sql).includes('INSERT INTO deliveries'));
+    expect(inserts.map((call) => call[1][3])).toEqual([
+      'ep_orders',
+      'ep_fallback',
+      'ep_orders',
+      'ep_fallback',
+    ]);
   });
 
   it('matches include/exclude selectors by endpoint id, name, or url', () => {
@@ -117,6 +239,64 @@ describe('Router transform decisions', () => {
     expect(JSON.parse(insert![1][9])).toEqual({ id: 'ord_1', routed: true });
   });
 
+  it('stores an authenticated router transform dynamic URL on the delivery', async () => {
+    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    await dispatchEventDeliveries(
+      { query } as any,
+      {
+        eventId: 'evt_dynamic',
+        routes: [
+          route({
+            endpoint_dynamic: 1,
+            router_transform_script: `return {
+              payload,
+              decisions: { endpoint_urls: { ep_orders: 'https://tenant.example.test/orders' } }
+            };`,
+          }),
+        ],
+        receivedAt: NOW,
+        workspace: { id: 'ws_default', slug: 'default' },
+        source: { id: 'src_1', name: 'orders', provider: 'generic' },
+        eventType: 'order.created',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: 'ord_1' }),
+        authTokenValid: true,
+      },
+    );
+
+    const insert = query.mock.calls.find(([sql]) => String(sql).includes('INSERT INTO deliveries'));
+    expect(insert?.[1][12]).toBe('https://tenant.example.test/orders');
+  });
+
+  it('rejects dynamic URL decisions from unauthenticated router transforms', async () => {
+    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    await dispatchEventDeliveries(
+      { query } as any,
+      {
+        eventId: 'evt_unauth_dynamic',
+        routes: [
+          route({
+            endpoint_dynamic: 1,
+            router_transform_script: `return {
+              payload,
+              decisions: { endpoint_urls: { ep_orders: 'https://tenant.example.test/orders' } }
+            };`,
+          }),
+        ],
+        receivedAt: NOW,
+        workspace: { id: 'ws_default', slug: 'default' },
+        source: { id: 'src_1', name: 'orders', provider: 'generic' },
+        eventType: 'order.created',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: 'ord_1' }),
+      },
+    );
+
+    const insert = query.mock.calls.find(([sql]) => String(sql).includes('INSERT INTO deliveries'));
+    expect(insert?.[1][4]).toBe('transform_failed');
+    expect(insert?.[1][12]).toBeNull();
+  });
+
   it('creates dead deliveries for drop and duplicate dedupe keys', async () => {
     const query = vi.fn(async (sql: string) => {
       if (String(sql).includes('INSERT INTO router_dedupe_keys')) {
@@ -194,7 +374,7 @@ describe('Router transform decisions', () => {
     expect(insert![1][5]).toBe('2026-12-22T12:00:05.000Z');
     expect(insert![1][7]).toBeNull();
     expect(String(insert![1][6])).toContain('router transform error');
-    expect(insert![1][12]).toBe('router');
+    expect(insert![1][13]).toBe('router');
   });
 
   it('passes through a failed router transform when the policy is passthrough', async () => {

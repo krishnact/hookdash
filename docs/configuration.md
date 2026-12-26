@@ -65,6 +65,8 @@ sources:
 
 endpoints:
   - url: https://api.example.com/webhooks/stripe
+    domain_id: dom_acme          # optional; select a profile under Account Settings
+    event_type: payment.created  # optional; used with domain_id for registry routing
     events: ["payment_intent.*", "charge.*"]
     headers:
       X-Custom-Source: hookrelay

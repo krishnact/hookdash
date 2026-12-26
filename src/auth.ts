@@ -13,6 +13,7 @@ export interface AuthConfig {
 export interface AuthenticatedUser {
   id: string;
   username: string;
+  domain_id: string | null;
   display_name: string | null;
   role: UserRole;
   is_env_admin: boolean;
@@ -98,6 +99,7 @@ export function buildEnvAdminUser(auth: AuthConfig): AuthenticatedUser {
   return {
     id: `env:${auth.username}`,
     username: auth.username,
+    domain_id: null,
     display_name: 'Environment Admin',
     role: 'admin',
     is_env_admin: true,
@@ -247,6 +249,7 @@ export function buildAnonymousUser(): AuthenticatedUser {
   return {
     id: 'anon',
     username: 'local',
+    domain_id: null,
     display_name: 'Local Admin',
     role: 'admin',
     is_env_admin: false,
@@ -275,13 +278,14 @@ async function resolveSessionCookieUser(
     const res = await db.query<{
       id: string;
       username: string;
+      domain_id: string;
       display_name: string | null;
       role: UserRole;
       active: number;
       must_change_password: number;
       password_hash: string;
     }>(
-      `SELECT u.id, u.username, u.display_name, u.role, u.active, u.must_change_password, u.password_hash
+      `SELECT u.id, u.username, u.domain_id, u.display_name, u.role, u.active, u.must_change_password, u.password_hash
        FROM user_sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = $1 AND s.expires_at > NOW()`,
@@ -292,6 +296,7 @@ async function resolveSessionCookieUser(
     return {
       id: row.id,
       username: row.username,
+      domain_id: row.domain_id ?? null,
       display_name: row.display_name,
       role: row.role === 'admin' ? 'admin' : 'operator',
       is_env_admin: false,
@@ -319,13 +324,14 @@ export async function authenticateCredentials(
   const res = await db.query<{
     id: string;
     username: string;
+    domain_id: string;
     display_name: string | null;
     password_hash: string;
     role: UserRole;
     active: number;
     must_change_password: number;
   }>(
-    `SELECT id, username, display_name, password_hash, role, active, must_change_password
+    `SELECT id, username, domain_id, display_name, password_hash, role, active, must_change_password
      FROM users
      WHERE username = $1`,
     [normalized],
@@ -339,6 +345,7 @@ export async function authenticateCredentials(
   return {
     id: row.id,
     username: row.username,
+    domain_id: row.domain_id ?? null,
     display_name: row.display_name,
     role: row.role === 'admin' ? 'admin' : 'operator',
     is_env_admin: false,
@@ -445,6 +452,9 @@ function checkAuthorization(
 
   // Own password change (DB users only; enforced inside handler for env admin message)
   if (path === '/api/auth/change-password') {
+    return { ok: true };
+  }
+  if (path === '/api/auth/profile' && method === 'PUT') {
     return { ok: true };
   }
 

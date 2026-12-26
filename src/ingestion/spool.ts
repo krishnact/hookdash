@@ -18,7 +18,7 @@ import { nanoid } from 'nanoid';
 import { getPool, withTransaction } from '../db/connection.js';
 import { getProvider } from '../providers/registry.js';
 import { parseBodyEventType } from './parser.js';
-import { resolveEventRoutes } from '../routing.js';
+import { loadSourceRoutes } from '../routing.js';
 import { dispatchEventDeliveries } from '../delivery/router-dispatch.js';
 import type { Source } from '../types/index.js';
 import type { EndpointRateLimiter } from '../delivery/rate-limiter.js';
@@ -34,6 +34,7 @@ export interface SpoolEnvelope {
   headers: Record<string, string>;
   body_base64: string;
   query?: string;
+  auth_token_valid?: boolean;
   sha256: string;
   received_at: string;
 }
@@ -216,6 +217,7 @@ export class WebhookSpool {
     headers: Record<string, string>;
     rawBody: Buffer;
     query?: string;
+    authTokenValid?: boolean;
   }): { eventId: string; filePath: string; sha256: string; receivedAt: string } {
     const eventId = input.eventId || nanoid();
     const receivedAt = new Date().toISOString();
@@ -230,6 +232,7 @@ export class WebhookSpool {
       headers: input.headers,
       body_base64: input.rawBody.toString('base64'),
       query: input.query ?? '',
+      auth_token_valid: input.authTokenValid ?? false,
       sha256,
       received_at: receivedAt,
     };
@@ -849,8 +852,8 @@ export class WebhookSpool {
 
     const inserted = await withTransaction(async (client) => {
       const evInsert = await client.query(
-        `INSERT INTO events (id, workspace_id, source_id, event_type, headers, body, query, content_type, signature_valid, received_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz)
+        `INSERT INTO events (id, workspace_id, source_id, event_type, headers, body, query, content_type, signature_valid, auth_token_valid, received_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::timestamptz)
          ON CONFLICT (id) DO NOTHING
          RETURNING id`,
         [
@@ -863,6 +866,7 @@ export class WebhookSpool {
           envelope.query ?? '',
           contentType,
           signatureValid === null ? null : signatureValid ? 1 : 0,
+          envelope.auth_token_valid ? 1 : 0,
           envelope.received_at,
         ],
       );
@@ -872,7 +876,7 @@ export class WebhookSpool {
         return false;
       }
 
-      const routes = await resolveEventRoutes(client, workspace.id, source.id, eventType);
+      const routes = await loadSourceRoutes(client, workspace.id, source.id);
       const deliveryIds = await dispatchEventDeliveries(client, {
         eventId: envelope.event_id,
         routes,
@@ -884,6 +888,7 @@ export class WebhookSpool {
         body: rawBody.toString('utf8'),
         query: envelope.query ?? '',
         signatureValid,
+        authTokenValid: envelope.auth_token_valid,
         contentType,
       });
       deliveryCount = deliveryIds.length;

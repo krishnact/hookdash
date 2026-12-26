@@ -7,6 +7,7 @@ import { MAX_INITIAL_DELAY_MS } from '../delivery/delay.js';
 import { deliverHttp, parseEndpointHttpSettings } from '../delivery/http-client.js';
 import { parseArtifactName, parseArtifactNotes } from '../artifact-meta.js';
 import { attachEndpointToDefaultRouter, type Queryable } from '../default-router.js';
+import { DOMAIN_ID_REGEX } from '../config/schema.js';
 import { invalidateRouteCache } from '../routing.js';
 
 function parseInitialDelayMs(
@@ -113,6 +114,22 @@ function parseMaxInFlight(
   return { ok: true, value: val };
 }
 
+function parseDomainId(raw: unknown): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (raw === undefined || raw === null || raw === '') return { ok: true, value: null };
+  if (typeof raw !== 'string' || raw.trim().length > 64 || !DOMAIN_ID_REGEX.test(raw.trim())) {
+    return { ok: false, error: 'domain_id must start with a letter or number and contain only letters, numbers, dots, underscores, or hyphens (max 64 characters).' };
+  }
+  return { ok: true, value: raw.trim().toLowerCase() };
+}
+
+function parseEndpointEventType(raw: unknown): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (raw === undefined || raw === null || raw === '') return { ok: true, value: null };
+  if (typeof raw !== 'string' || raw.trim().length > 200) {
+    return { ok: false, error: 'event_type must be a string of at most 200 characters or null.' };
+  }
+  return { ok: true, value: raw.trim() || null };
+}
+
 export interface PortableImportResult {
   created: number;
   updated: number;
@@ -142,6 +159,9 @@ export function serializePortableEndpoint(ep: any) {
     transform_script: ep.transform_script ?? null,
     transform_failure_policy: parseTransformFailurePolicy(ep.transform_failure_policy),
     kafka_reply_topic: ep.kafka_reply_topic ?? null,
+    dynamic: Number(ep.dynamic) === 1,
+    domain_id: ep.domain_id ?? null,
+    event_type: ep.event_type ?? null,
     active: Number(ep.active) === 1,
   };
 }
@@ -159,6 +179,23 @@ export async function importPortableEndpoints(
 
   for (let i = 0; i < list.length; i++) {
     const item = list[i] as any;
+    if (item && item.dynamic !== undefined && typeof item.dynamic !== 'boolean') {
+      skipped++;
+      errors.push(`Endpoint #${i + 1}: dynamic must be a boolean.`);
+      continue;
+    }
+    const parsedDomainId = parseDomainId(item?.domain_id);
+    if (!parsedDomainId.ok) {
+      skipped++;
+      errors.push(`Endpoint #${i + 1}: ${parsedDomainId.error}`);
+      continue;
+    }
+    const parsedEventType = parseEndpointEventType(item?.event_type);
+    if (!parsedEventType.ok) {
+      skipped++;
+      errors.push(`Endpoint #${i + 1}: ${parsedEventType.error}`);
+      continue;
+    }
     if (!item || typeof item.url !== 'string' || !item.url.trim()) {
       skipped++;
       errors.push(`Endpoint #${i + 1}: url is required.`);
@@ -225,6 +262,15 @@ export async function importPortableEndpoints(
       'SELECT id, locked, unlocked_until, transform_script FROM endpoints WHERE workspace_id = $1 AND url = $2',
       [workspaceId, item.url.trim()],
     );
+    const domainId = parsedDomainId.value;
+    if (domainId) {
+      const profile = await db.query('SELECT 1 FROM users WHERE domain_id = $1', [domainId]);
+      if (!profile.rows[0]) {
+        skipped++;
+        errors.push(`Endpoint #${i + 1}: domain_id "${domainId}" does not match a user profile.`);
+        continue;
+      }
+    }
 
     if (existing.rows[0] && isArtifactLocked(existing.rows[0])) {
       skipped++;
@@ -274,7 +320,8 @@ export async function importPortableEndpoints(
              initial_delay_ms = $9, drain_policy = $10, batch_size = $11, batch_window_ms = $12,
              transform_script = $13, transform_failure_policy = $14, active = $15,
              connect_timeout_ms = $16, allow_insecure_tls = $17,
-             name = $18, notes = $19, kafka_reply_topic = $21
+             name = $18, notes = $19, kafka_reply_topic = $21, dynamic = $22,
+             event_type = $23, domain_id = $24
          WHERE id = $20`,
         [
           httpMethod.value,
@@ -298,6 +345,9 @@ export async function importPortableEndpoints(
           endpointNotes.value,
           existing.rows[0].id,
           kafkaReplyTopic.value,
+          item.dynamic === true ? 1 : 0,
+          parsedEventType.value,
+          domainId,
         ],
       );
       invalidateTransformScript(existing.rows[0].transform_script);
@@ -309,8 +359,9 @@ export async function importPortableEndpoints(
         `INSERT INTO endpoints (
            id, workspace_id, url, name, notes, http_method, event_filter, headers, timeout_ms, max_retries,
            rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy,
-           batch_size, batch_window_ms, transform_script, transform_failure_policy, active, connect_timeout_ms, allow_insecure_tls, kafka_reply_topic
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)`,
+           batch_size, batch_window_ms, transform_script, transform_failure_policy, active, connect_timeout_ms, allow_insecure_tls, kafka_reply_topic,
+           dynamic, event_type, domain_id
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)`,
         [
           endpointId,
           workspaceId,
@@ -335,6 +386,9 @@ export async function importPortableEndpoints(
           http.value.connectTimeoutMs,
           allowInsecure,
           kafkaReplyTopic.value,
+          item.dynamic === true ? 1 : 0,
+          parsedEventType.value,
+          domainId,
         ],
       );
       await attachEndpointToDefaultRouter(db, workspaceId, endpointId);
@@ -366,6 +420,9 @@ function serializeEndpoint(ep: any) {
     transform_script: ep.transform_script ?? null,
     transform_failure_policy: parseTransformFailurePolicy(ep.transform_failure_policy),
     kafka_reply_topic: ep.kafka_reply_topic ?? null,
+    dynamic: Number(ep.dynamic) === 1,
+    domain_id: ep.domain_id ?? null,
+    event_type: ep.event_type ?? null,
     ...serializeLockFields(ep),
     created_at: toIsoTimestamp(ep.created_at) ?? String(ep.created_at),
     circuit_last_failure_at:
@@ -432,6 +489,9 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
 
     const defaults = await getDeliverySettings(db, fastify.hookrelayConfig?.delivery);
     const result = await importPortableEndpoints(db, ws.id, list, defaults);
+    if (result.created > 0 || result.updated > 0) {
+      await invalidateRouteCache(ws.id);
+    }
     return { success: true, ...result };
   });
 
@@ -518,6 +578,31 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     if (!body.url) {
       return reply.status(400).send({ error: 'url is required' });
     }
+    if (body.dynamic !== undefined && typeof body.dynamic !== 'boolean') {
+      return reply.status(400).send({ error: 'dynamic must be a boolean.' });
+    }
+    const caller = request.authUser;
+    const hasExplicitDomainId = 'domain_id' in body && body.domain_id !== undefined && body.domain_id !== null && body.domain_id !== '';
+    const parsedDomainId = hasExplicitDomainId
+      ? parseDomainId(body.domain_id)
+      : { ok: true as const, value: caller?.domain_id ?? null };
+    if (!parsedDomainId.ok) return reply.status(400).send({ error: parsedDomainId.error });
+    if (
+      caller &&
+      caller.role !== 'admin' &&
+      hasExplicitDomainId &&
+      parsedDomainId.value !== caller.domain_id
+    ) {
+      return reply.status(403).send({ error: 'You can only assign your own domain ID to an endpoint.' });
+    }
+    const parsedEventType = parseEndpointEventType(body.event_type);
+    if (!parsedEventType.ok) return reply.status(400).send({ error: parsedEventType.error });
+    if (parsedDomainId.value) {
+      const profile = await db.query('SELECT 1 FROM users WHERE domain_id = $1', [parsedDomainId.value]);
+      if (!profile.rows[0]) {
+        return reply.status(400).send({ error: `Domain ID "${parsedDomainId.value}" does not match a user profile.` });
+      }
+    }
     const rateLimit = parseRateLimit(body.rate_limit_count, body.rate_limit_window_sec);
     if (!rateLimit.ok) return reply.status(400).send({ error: rateLimit.error });
 
@@ -572,8 +657,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         `INSERT INTO endpoints (
            id, workspace_id, url, name, notes, http_method, event_filter, headers, timeout_ms, max_retries,
            rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy, batch_size, batch_window_ms, transform_script, transform_failure_policy, active,
-           connect_timeout_ms, allow_insecure_tls, kafka_reply_topic
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)`,
+           connect_timeout_ms, allow_insecure_tls, kafka_reply_topic, dynamic, event_type, domain_id
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)`,
         [
           id,
           ws.id,
@@ -598,6 +683,9 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
           http.value.connectTimeoutMs,
           http.value.allowInsecureTls ? 1 : 0,
           kafkaReplyTopic.value,
+          body.dynamic === true ? 1 : 0,
+          parsedEventType.value,
+          parsedDomainId.value,
         ],
       );
     } catch (err) {
@@ -731,6 +819,32 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       if (!parsedTopic.ok) return reply.status(400).send({ error: parsedTopic.error });
       nextKafkaReplyTopic = parsedTopic.value;
     }
+    if ('dynamic' in body && typeof body.dynamic !== 'boolean') {
+      return reply.status(400).send({ error: 'dynamic must be a boolean.' });
+    }
+    const nextDynamic = 'dynamic' in body ? (body.dynamic ? 1 : 0) : Number(existing.dynamic) === 1 ? 1 : 0;
+    const caller = request.authUser;
+    const parsedDomainId = 'domain_id' in body ? parseDomainId(body.domain_id) : { ok: true as const, value: existing.domain_id ?? null };
+    if (!parsedDomainId.ok) return reply.status(400).send({ error: parsedDomainId.error });
+    if (
+      caller &&
+      caller.role !== 'admin' &&
+      'domain_id' in body &&
+      parsedDomainId.value !== (existing.domain_id ?? null) &&
+      parsedDomainId.value !== caller.domain_id
+    ) {
+      return reply.status(403).send({ error: 'You cannot change an endpoint to another user\'s domain ID.' });
+    }
+    const parsedEventType = 'event_type' in body
+      ? parseEndpointEventType(body.event_type)
+      : { ok: true as const, value: existing.event_type ?? null };
+    if (!parsedEventType.ok) return reply.status(400).send({ error: parsedEventType.error });
+    if (parsedDomainId.value) {
+      const profile = await db.query('SELECT 1 FROM users WHERE domain_id = $1', [parsedDomainId.value]);
+      if (!profile.rows[0]) {
+        return reply.status(400).send({ error: `Domain ID "${parsedDomainId.value}" does not match a user profile.` });
+      }
+    }
 
     await db.query(
       `UPDATE endpoints
@@ -738,14 +852,16 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
            timeout_ms = $5, max_retries = $6, rate_limit_count = $7,
            rate_limit_window_sec = $8, max_in_flight = $9, initial_delay_ms = $10, drain_policy = $11, batch_size = $12, batch_window_ms = $13,
            transform_script = $14, transform_failure_policy = $15, active = $16, connect_timeout_ms = $17, allow_insecure_tls = $18,
-           name = $19, notes = $20, kafka_reply_topic = $22
+           name = $19, notes = $20, kafka_reply_topic = $22, dynamic = $23,
+           event_type = $24, domain_id = $25
        WHERE id = $21`,
       [
         nextUrl, nextHttpMethod, nextEventFilter, nextHeaders,
         http.value.timeoutMs, nextMaxRetries, nextRateLimitCount,
         nextRateLimitWindow, nextMaxInFlight, nextInitialDelayMs, nextDrainPolicy, nextBatchSize, nextBatchWindowMs,
         nextTransformScript, nextFailurePolicy, nextActive, http.value.connectTimeoutMs, http.value.allowInsecureTls ? 1 : 0,
-        nextName, nextNotes, id, nextKafkaReplyTopic,
+        nextName, nextNotes, id, nextKafkaReplyTopic, nextDynamic,
+        parsedEventType.value, parsedDomainId.value,
       ],
     );
     invalidateTransformScript(existing.transform_script);

@@ -5,6 +5,7 @@ import { KeyIcon, XIcon } from './Icons.tsx';
 export interface AuthUserInfo {
   id: string;
   username: string;
+  domain_id?: string | null;
   display_name: string | null;
   role: 'operator' | 'admin';
   is_env_admin: boolean;
@@ -83,6 +84,17 @@ export function AccountSettings({ user, onPasswordChanged }: AccountSettingsProp
               {user?.display_name || '—'}
             </div>
           </div>
+          {user && !user.is_env_admin && user.id !== 'anon' && (
+            <div style={{ gridColumn: '1 / -1' }}>
+              <div className="field-hint">System-wide Domain ID</div>
+              <div className="mono" style={{ fontSize: '13px', marginTop: '2px' }}>
+                {user.domain_id || '—'}
+              </div>
+              <div className="field-hint" style={{ marginTop: '2px' }}>
+                Assigned automatically to your account and applied to new endpoints you create (read-only).
+              </div>
+            </div>
+          )}
           <div style={{ gridColumn: '1 / -1' }}>
             <div className="field-hint">Saved Filters Scope</div>
             <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)', marginTop: '2px' }}>

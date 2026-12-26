@@ -1,13 +1,35 @@
 import { describe, it, expect } from 'vitest';
 import {
   applyTransform,
+  parseTransformDecisions,
+  resolveDynamicEndpointUrl,
+  validateDynamicEndpointUrl,
   getTransformCacheStats,
   invalidateTransformCache,
   invalidateTransformScript,
+  scriptReferencesIdentifier,
   validateTransformScript,
 } from '../src/delivery/transform.js';
 
 describe('Webhook forwarding transforms', () => {
+  it('accepts dynamic HTTP(S) URLs only for dynamic endpoints and authenticated events', () => {
+    const decisions = parseTransformDecisions({
+      endpoint_urls: { ep_1: 'https://hooks.example.test/tenant/123' },
+    });
+
+    expect(resolveDynamicEndpointUrl(decisions, 'ep_1', true, true)).toBe(
+      'https://hooks.example.test/tenant/123',
+    );
+    expect(() => resolveDynamicEndpointUrl(decisions, 'ep_1', false, true)).toThrow(/not marked dynamic/);
+    expect(() => resolveDynamicEndpointUrl(decisions, 'ep_1', true, false)).toThrow(/authenticated source/);
+  });
+
+  it('rejects unsafe and oversized dynamic URLs', () => {
+    expect(() => validateDynamicEndpointUrl('file:///etc/passwd')).toThrow(/HTTP or HTTPS/);
+    expect(() => validateDynamicEndpointUrl('https://user:pass@example.test/hook')).toThrow(/credentials/);
+    expect(() => validateDynamicEndpointUrl(`https://example.test/${'a'.repeat(2048)}`)).toThrow(/2048/);
+  });
+
   it('reuses compiled scripts and invalidates saved script sources', () => {
     invalidateTransformCache();
     const script = `return { payload: { ...payload, cached: true } };`;
@@ -64,6 +86,37 @@ describe('Webhook forwarding transforms', () => {
       amount_dollars: 42.5,
     });
     expect(res.headers['x-custom-source']).toBe('stripe');
+  });
+
+  it('provides Lodash and Day.js inside the transform VM', () => {
+    const result = applyTransform(
+      `return {
+        payload: {
+          key: lodash.snakeCase(payload.label),
+          day: dayjs(payload.date).format('YYYY-MM-DD'),
+          same_key: _.snakeCase(payload.label),
+        },
+      };`,
+      {
+        body: JSON.stringify({ label: 'Order Created', date: '2025-02-03' }),
+        headers: { 'content-type': 'application/json' },
+        eventType: null,
+        sourceName: 'generic',
+      },
+    );
+
+    expect(JSON.parse(result.body)).toEqual({
+      key: 'order_created',
+      day: '2025-02-03',
+      same_key: 'order_created',
+    });
+  });
+
+  it('ignores comments and quoted strings when detecting VM libraries', () => {
+    expect(scriptReferencesIdentifier('// use _ or dayjs here\nreturn { payload: "_" };', /\b(?:lodash|_)\b/)).toBe(false);
+    expect(scriptReferencesIdentifier("return { payload: 'dayjs' };", /\bdayjs\b/)).toBe(false);
+    expect(scriptReferencesIdentifier('return { payload: { k: _.snakeCase(payload.a) } };', /\b(?:lodash|_)\b/)).toBe(true);
+    expect(scriptReferencesIdentifier('return { payload: `${dayjs(payload.d).year()}` };', /\bdayjs\b/)).toBe(true);
   });
 
   it('supports returning { payload, headers } wrapper', () => {

@@ -30,6 +30,9 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
   const [activeTab, setActiveTab] = useState<EndpointFormTab>('destination');
 
   const [url, setUrl] = useState('');
+  const [dynamic, setDynamic] = useState(false);
+  const [domainId, setDomainId] = useState('');
+  const [eventType, setEventType] = useState('');
   const [name, setName] = useState('');
   const [notes, setNotes] = useState('');
   const [httpMethod, setHttpMethod] = useState<'POST' | 'GET'>('POST');
@@ -74,8 +77,15 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
       } catch {
         // Keep built-in defaults when settings are unavailable.
       }
-
       if (!endpointId) {
+        try {
+          const authState = await api.getAuthMe();
+          if (!cancelled && authState?.user?.domain_id) {
+            setDomainId(authState.user.domain_id);
+          }
+        } catch {
+          // Leave blank when auth profile is unavailable.
+        }
         if (!cancelled) {
           setTimeoutMs(timeout);
           setConnectTimeoutMs(Math.min(10000, timeout));
@@ -96,6 +106,9 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
         }
         setLocked(Boolean(ep.is_locked));
         setUrl(ep.url || '');
+        setDynamic(ep.dynamic === true);
+        setDomainId(ep.domain_id || '');
+        setEventType(ep.event_type || '');
         setName(ep.name || '');
         setNotes(ep.notes || '');
         setHttpMethod(ep.http_method === 'GET' ? 'GET' : 'POST');
@@ -235,6 +248,8 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
 
     const payload = {
       url,
+      dynamic,
+      event_type: eventType.trim() || null,
       name: name.trim() || null,
       notes: notes.trim() || null,
       http_method: httpMethod,
@@ -399,6 +414,44 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
                 disabled={locked}
               />
             </div>
+            <div className="field">
+              <label className="field-label">Domain ID</label>
+              <input
+                type="text"
+                className="input mono"
+                value={domainId || '—'}
+                readOnly
+                disabled
+              />
+              <span className="field-hint">
+                Automatically assigned from your user profile (read-only). Used with Event Type to route requests containing a matching <code className="mono">domain_id</code> query parameter.
+              </span>
+            </div>
+            <div className="field">
+              <label className="field-label">Event Type (optional)</label>
+              <input
+                type="text"
+                className="input mono"
+                maxLength={200}
+                placeholder="order.created"
+                value={eventType}
+                onChange={(e) => setEventType(e.target.value)}
+                disabled={locked}
+              />
+              <span className="field-hint">When both profile and event type are set, this endpoint is registered for that pair.</span>
+            </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: 'var(--text-secondary)', cursor: locked ? 'default' : 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={dynamic}
+                disabled={locked}
+                onChange={(e) => setDynamic(e.target.checked)}
+              />
+              Allow transform to set the destination URL
+            </label>
+            <span className="field-hint">
+              Dynamic URLs are honored only when the source authenticated with a valid token or signature, and disable batching for this endpoint. A transform sets one with <code className="mono">decisions.endpoint_urls</code>.
+            </span>
             <div className="field">
               <label className="field-label">HTTP Method</label>
               <select
@@ -713,6 +766,7 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
                 endpoint: {
                   id: endpointId ?? '',
                   url,
+                  dynamic,
                   drain_policy: drainPolicy,
                   batch_size: batchSizeStr.trim() ? Number(batchSizeStr) : null,
                   batch_window_ms: batchWindowMsStr.trim() ? Number(batchWindowMsStr) : null,

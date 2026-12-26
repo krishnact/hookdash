@@ -8,7 +8,7 @@ import { CircuitBreaker } from './circuit-breaker.js';
 import { getNextRetryDelay, shouldRetry } from './retry.js';
 import { getDeliverySettings, settingsEvents } from './settings.js';
 import { EndpointRateLimiter } from './rate-limiter.js';
-import { applyTransform } from './transform.js';
+import { applyTransform, resolveDynamicEndpointUrl } from './transform.js';
 import { parseTransformFailurePolicy } from './transform-failure.js';
 import { deliveryExcludedByDecisions } from './router-dispatch.js';
 import { buildDeliveryContext, renderHeadersTemplate } from './templates.js';
@@ -652,7 +652,8 @@ export class DeliveryWorker {
            WHERE d.id = c.id
            RETURNING d.*, c.rn
          )
-         SELECT c.*, e.name AS endpoint_name, e.url AS endpoint_url, e.http_method AS endpoint_http_method, e.headers AS endpoint_headers, e.timeout_ms AS endpoint_timeout,
+         SELECT c.*, e.name AS endpoint_name, COALESCE(c.endpoint_url_override, e.url) AS endpoint_url,
+                e.dynamic AS endpoint_dynamic, e.http_method AS endpoint_http_method, e.headers AS endpoint_headers, e.timeout_ms AS endpoint_timeout,
                 e.connect_timeout_ms AS endpoint_connect_timeout, e.allow_insecure_tls AS endpoint_allow_insecure_tls,
                 e.max_retries AS endpoint_max_retries,
                 e.rate_limit_count AS endpoint_rate_limit_count,
@@ -673,6 +674,7 @@ export class DeliveryWorker {
                 ev.received_at AS event_received_at,
                 ev.content_type AS event_content_type,
                 ev.signature_valid AS event_signature_valid,
+                ev.auth_token_valid AS event_auth_token_valid,
                 s.id AS source_id,
                 s.name AS source_name,
                 s.provider AS source_provider,
@@ -700,8 +702,12 @@ export class DeliveryWorker {
     this.waitingBatches.clear();
 
     for (const d of dueDeliveries) {
-      if (d.endpoint_batch_size >= 2 && d.endpoint_batch_window_ms >= 100) {
-        const batchKey = `${d.endpoint_id}:${d.router_id}`;
+      if (
+        Number(d.endpoint_dynamic) !== 1 &&
+        d.endpoint_batch_size >= 2 &&
+        d.endpoint_batch_window_ms >= 100
+      ) {
+        const batchKey = `${d.endpoint_id}:${d.router_id}:${d.endpoint_url}`;
         const list = batchedByEndpoint.get(batchKey);
         if (list) list.push(d);
         else batchedByEndpoint.set(batchKey, [d]);
@@ -938,6 +944,7 @@ export class DeliveryWorker {
         drain_policy: first.endpoint_drain_policy,
         batch_size: first.endpoint_batch_size ?? null,
         batch_window_ms: first.endpoint_batch_window_ms ?? null,
+        dynamic: Number(first.endpoint_dynamic) === 1,
       },
       router: { id: first.router_id ?? null, name: first.router_name ?? '' },
       workspace: { id: first.workspace_id ?? 'ws_default', slug: first.workspace_slug ?? 'default' },
@@ -991,6 +998,7 @@ export class DeliveryWorker {
               drain_policy: d.endpoint_drain_policy,
               batch_size: d.endpoint_batch_size ?? null,
               batch_window_ms: d.endpoint_batch_window_ms ?? null,
+              dynamic: Number(d.endpoint_dynamic) === 1,
             },
             router: { id: d.router_id ?? null, name: d.router_name ?? '' },
             workspace: { id: d.workspace_id ?? 'ws_default', slug: d.workspace_slug ?? 'default' },
@@ -1017,6 +1025,20 @@ export class DeliveryWorker {
           });
           const excludedByRouter =
             stage.label === 'router' && deliveryExcludedByDecisions(d, transformed.decisions);
+          if (stage.label === 'endpoint') {
+            for (const endpointId of Object.keys(transformed.decisions.endpoint_urls ?? {})) {
+              if (endpointId !== d.endpoint_id) {
+                throw new Error(`Transform returned an unknown endpoint id "${endpointId}".`);
+              }
+            }
+          }
+          // Batching is disabled for dynamic endpoints, so this only guards against invalid overrides.
+          resolveDynamicEndpointUrl(
+            transformed.decisions,
+            d.endpoint_id,
+            false,
+            Number(d.event_signature_valid) === 1 || Number(d.event_auth_token_valid) === 1,
+          );
           if (transformed.dropped || excludedByRouter) {
             const skipMsg = transformed.dropped
               ? transformed.dropReason
@@ -1111,7 +1133,6 @@ export class DeliveryWorker {
     }
 
     if (eventsEnvelope.length === 0) return true;
-
     const timeout = first.endpoint_timeout;
     const connectTimeout = Number(first.endpoint_connect_timeout);
     const allowInsecureTls = Number(first.endpoint_allow_insecure_tls) === 1;
@@ -1324,6 +1345,7 @@ export class DeliveryWorker {
         drain_policy: d.endpoint_drain_policy,
         batch_size: d.endpoint_batch_size ?? null,
         batch_window_ms: d.endpoint_batch_window_ms ?? null,
+        dynamic: Number(d.endpoint_dynamic) === 1,
       },
       router: { id: d.router_id ?? null, name: d.router_name ?? '' },
       workspace: { id: d.workspace_id ?? 'ws_default', slug: d.workspace_slug ?? 'default' },
@@ -1388,6 +1410,31 @@ export class DeliveryWorker {
         });
         const excludedByRouter =
           stage.label === 'router' && deliveryExcludedByDecisions(d, transformed.decisions);
+        if (stage.label === 'endpoint') {
+          for (const endpointId of Object.keys(transformed.decisions.endpoint_urls ?? {})) {
+            if (endpointId !== d.endpoint_id) {
+              throw new Error(`Transform returned an unknown endpoint id "${endpointId}".`);
+            }
+          }
+        }
+        const resolvedUrl = resolveDynamicEndpointUrl(
+          transformed.decisions,
+          d.endpoint_id,
+          Number(d.endpoint_dynamic) === 1,
+          Number(d.event_signature_valid) === 1 || Number(d.event_auth_token_valid) === 1,
+        );
+        if (resolvedUrl) {
+          d.endpoint_url = resolvedUrl;
+          const update = await this.db.query(
+            `UPDATE deliveries SET endpoint_url_override = $1
+             WHERE id = $2 AND lock_token IS NOT DISTINCT FROM $3`,
+            [resolvedUrl, d.id, d.lock_token ?? null],
+          );
+          if ((update.rowCount ?? 0) === 0) {
+            console.warn(`[hookrelay-worker:${this.workerId}] Ignored stale dynamic URL update for delivery ${d.id}`);
+            return;
+          }
+        }
         if (transformed.dropped || excludedByRouter) {
           const skipMsg = transformed.dropped
             ? transformed.dropReason
