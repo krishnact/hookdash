@@ -1,40 +1,48 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client.ts';
+import type { SiteAdminTab } from '../utils/router.ts';
 import type { AuthUserInfo } from './AccountSettings.tsx';
 import { XIcon } from './Icons.tsx';
+import { UserManagement } from './UserManagement.tsx';
 
 interface SiteAdminConsoleProps {
   user: AuthUserInfo | null;
+  activeTab?: SiteAdminTab;
+  onTabChange?: (tab: SiteAdminTab) => void;
   onImpersonationChanged?: () => void;
 }
 
-type AdminTab = 'organizations' | 'pool' | 'audit' | 'smtp' | 'transforms';
-
-export function SiteAdminConsole({ user, onImpersonationChanged }: SiteAdminConsoleProps) {
+export function SiteAdminConsole({
+  user,
+  activeTab: controlledTab,
+  onTabChange,
+  onImpersonationChanged,
+}: SiteAdminConsoleProps) {
   const canWrite = user?.org_role === 'super_admin' || user?.org_role === 'admin';
-  const [tab, setTab] = useState<AdminTab>('organizations');
+  const canManageUsers = Boolean(user?.is_env_admin || (user?.is_site_admin_org && user?.org_role === 'super_admin'));
+
+  const [internalTab, setInternalTab] = useState<SiteAdminTab>('organizations');
+  const activeTab = controlledTab ?? internalTab;
+  const setTab = (next: SiteAdminTab) => {
+    if (onTabChange) {
+      onTabChange(next);
+    } else {
+      setInternalTab(next);
+    }
+  };
+
+  const tabs: [SiteAdminTab, string][] = [
+    ['organizations', 'Organizations'],
+    ['pool', 'Common Pool'],
+    ...(canManageUsers ? [['users', 'Global Users'] as [SiteAdminTab, string]] : []),
+    ['audit', 'Audit Log'],
+  ];
+  const resolvedTab = tabs.some(([id]) => id === activeTab) ? activeTab : 'organizations';
+
   const [orgs, setOrgs] = useState<any[]>([]);
   const [poolSources, setPoolSources] = useState<any[]>([]);
   const [poolEvents, setPoolEvents] = useState<any[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
-  const [smtp, setSmtp] = useState<any>({
-    enabled: false,
-    host: '',
-    port: 587,
-    secure: false,
-    username: '',
-    password: '',
-    from_email: '',
-    app_base_url: '',
-  });
-  const [smtpTestTo, setSmtpTestTo] = useState('');
-  const [transformSettings, setTransformSettings] = useState<any>({
-    default_mode: 'vm',
-    vm_pool_max_per_org: 4,
-    vm_pool_max_uses: 500,
-    vm_pool_idle_ttl_ms: 300000,
-  });
-  const [poolStats, setPoolStats] = useState<any>(null);
 
   const [newOrgSlug, setNewOrgSlug] = useState('');
   const [newOrgName, setNewOrgName] = useState('');
@@ -47,21 +55,16 @@ export function SiteAdminConsole({ user, onImpersonationChanged }: SiteAdminCons
 
   const loadAll = async () => {
     try {
-      const [orgsRes, psRes, peRes, audRes, smtpRes, trRes] = await Promise.all([
+      const [orgsRes, psRes, peRes, audRes] = await Promise.all([
         api.getAdminOrganizations(),
         api.getAdminPoolSources(),
         api.getAdminPoolEvents(),
         api.getAdminAuditLogs({ limit: 100 }),
-        api.getSmtpSettings(),
-        api.getTransformSettings(),
       ]);
       setOrgs(orgsRes?.organizations ?? []);
       setPoolSources(psRes?.sources ?? []);
       setPoolEvents(peRes?.events ?? []);
       setAuditLogs(audRes?.logs ?? []);
-      setSmtp((prev: any) => ({ ...prev, ...smtpRes, password: '' }));
-      if (trRes?.settings) setTransformSettings(trRes.settings);
-      if (trRes?.pool_stats) setPoolStats(trRes.pool_stats);
     } catch (err: any) {
       setFeedback({ type: 'error', message: err.message || 'Failed to load Site Admin data.' });
     }
@@ -139,68 +142,27 @@ export function SiteAdminConsole({ user, onImpersonationChanged }: SiteAdminCons
     }
   };
 
-  const handleSaveSmtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      const saved = await api.saveSmtpSettings({
-        ...smtp,
-        port: Number(smtp.port),
-      });
-      setSmtp((prev: any) => ({ ...prev, ...saved, password: '' }));
-      setFeedback({ type: 'success', message: 'SMTP settings saved.' });
-    } catch (err: any) {
-      setFeedback({ type: 'error', message: err.message || 'Failed to save SMTP settings.' });
-    }
-  };
-
-  const handleTestSmtp = async () => {
-    try {
-      await api.testSmtpSettings(smtpTestTo.trim() || undefined);
-      setFeedback({ type: 'success', message: smtpTestTo.trim() ? 'Test email sent.' : 'SMTP connection verified.' });
-    } catch (err: any) {
-      setFeedback({ type: 'error', message: err.message || 'SMTP test failed.' });
-    }
-  };
-
-  const handleSaveTransformSettings = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      const res = await api.saveTransformSettings({
-        default_mode: transformSettings.default_mode,
-        vm_pool_max_per_org: Number(transformSettings.vm_pool_max_per_org),
-        vm_pool_max_uses: Number(transformSettings.vm_pool_max_uses),
-        vm_pool_idle_ttl_ms: Number(transformSettings.vm_pool_idle_ttl_ms),
-      });
-      setTransformSettings(res.settings);
-      setPoolStats(res.pool_stats);
-      setFeedback({ type: 'success', message: 'Transform sandbox settings saved.' });
-    } catch (err: any) {
-      setFeedback({ type: 'error', message: err.message || 'Failed to save transform settings.' });
-    }
-  };
-
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      <div className="settings-tabs" role="tablist">
-        {([
-          ['organizations', 'Organizations'],
-          ['pool', 'Common Pool'],
-          ['audit', 'Audit Log'],
-          ['smtp', 'SMTP Email'],
-          ['transforms', 'Transform Sandbox'],
-        ] as [AdminTab, string][]).map(([id, label]) => (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }} className="animate-fade-in">
+      <div className="settings-tabs" role="tablist" aria-label="Site Admin sections">
+        {tabs.map(([id, label]) => (
           <button
             key={id}
             type="button"
-            className={`settings-tab ${tab === id ? 'settings-tab-active' : ''}`}
-            onClick={() => setTab(id)}
+            role="tab"
+            aria-selected={resolvedTab === id}
+            className={`settings-tab ${resolvedTab === id ? 'settings-tab-active' : ''}`}
+            onClick={() => {
+              setTab(id);
+              setFeedback(null);
+            }}
           >
             {label}
           </button>
         ))}
       </div>
 
-      {feedback && (
+      {feedback && resolvedTab !== 'users' && (
         <div className={`banner ${feedback.type === 'success' ? 'banner-success' : 'banner-error'}`}>
           <span>{feedback.message}</span>
           <button type="button" className="banner-close" onClick={() => setFeedback(null)} aria-label="Dismiss">
@@ -209,7 +171,7 @@ export function SiteAdminConsole({ user, onImpersonationChanged }: SiteAdminCons
         </div>
       )}
 
-      {tab === 'organizations' && (
+      {resolvedTab === 'organizations' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           {canWrite && (
             <form onSubmit={handleCreateOrg} className="card">
@@ -279,7 +241,7 @@ export function SiteAdminConsole({ user, onImpersonationChanged }: SiteAdminCons
         </div>
       )}
 
-      {tab === 'pool' && (
+      {resolvedTab === 'pool' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           {canWrite && (
             <form onSubmit={handleCreatePoolSource} className="card">
@@ -348,7 +310,9 @@ export function SiteAdminConsole({ user, onImpersonationChanged }: SiteAdminCons
         </div>
       )}
 
-      {tab === 'audit' && (
+      {resolvedTab === 'users' && canManageUsers && <UserManagement />}
+
+      {resolvedTab === 'audit' && (
         <div className="card">
           <div className="card-header"><h2 className="card-title">Global Audit Log</h2></div>
           <div className="table-wrap">
@@ -372,91 +336,6 @@ export function SiteAdminConsole({ user, onImpersonationChanged }: SiteAdminCons
             </table>
           </div>
         </div>
-      )}
-
-      {tab === 'smtp' && (
-        <form onSubmit={handleSaveSmtp} className="card">
-          <div className="card-header">
-            <div>
-              <h2 className="card-title">SMTP Email (Invitations)</h2>
-              <p className="card-subtitle">Optional. Copyable one-time invitation links are always returned even if SMTP is disabled or fails.</p>
-            </div>
-          </div>
-          <div className="card-body form-grid-2" style={{ gap: '14px' }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', gridColumn: '1 / -1' }}>
-              <input type="checkbox" checked={Boolean(smtp.enabled)} disabled={!canWrite} onChange={(e) => setSmtp({ ...smtp, enabled: e.target.checked })} />
-              Enable SMTP invitation emails
-            </label>
-            <div className="field"><label className="field-label">Host</label><input className="input mono" disabled={!canWrite} value={smtp.host} onChange={(e) => setSmtp({ ...smtp, host: e.target.value })} placeholder="smtp.example.com" /></div>
-            <div className="field"><label className="field-label">Port</label><input type="number" className="input mono" disabled={!canWrite} value={smtp.port} onChange={(e) => setSmtp({ ...smtp, port: e.target.value })} /></div>
-            <div className="field"><label className="field-label">Username</label><input className="input mono" disabled={!canWrite} value={smtp.username} onChange={(e) => setSmtp({ ...smtp, username: e.target.value })} /></div>
-            <div className="field"><label className="field-label">Password {smtp.has_password ? '(set — leave blank to keep)' : ''}</label><input type="password" className="input mono" disabled={!canWrite} value={smtp.password} onChange={(e) => setSmtp({ ...smtp, password: e.target.value })} /></div>
-            <div className="field"><label className="field-label">From Email</label><input className="input mono" disabled={!canWrite} value={smtp.from_email} onChange={(e) => setSmtp({ ...smtp, from_email: e.target.value })} placeholder="noreply@example.com" /></div>
-            <div className="field"><label className="field-label">App Base URL</label><input className="input mono" disabled={!canWrite} value={smtp.app_base_url} onChange={(e) => setSmtp({ ...smtp, app_base_url: e.target.value })} placeholder="https://hooks.example.com" /></div>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', gridColumn: '1 / -1' }}>
-              <input type="checkbox" checked={Boolean(smtp.secure)} disabled={!canWrite} onChange={(e) => setSmtp({ ...smtp, secure: e.target.checked })} />
-              Use TLS/SSL (port 465)
-            </label>
-          </div>
-          {canWrite && (
-            <div className="card-footer" style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <input className="input" placeholder="Test recipient (optional)" value={smtpTestTo} onChange={(e) => setSmtpTestTo(e.target.value)} />
-                <button type="button" className="btn btn-secondary btn-sm" onClick={handleTestSmtp}>Test SMTP</button>
-              </div>
-              <button type="submit" className="btn btn-primary btn-sm">Save SMTP</button>
-            </div>
-          )}
-        </form>
-      )}
-
-      {tab === 'transforms' && (
-        <form onSubmit={handleSaveTransformSettings} className="card">
-          <div className="card-header">
-            <div>
-              <h2 className="card-title">Transform Sandbox &amp; Organization VM Pools</h2>
-              <p className="card-subtitle">Trade off efficiency (<code className="mono">vm-pool</code>) vs isolation (<code className="mono">isolated</code> / <code className="mono">disabled</code>). Per-organization overrides can be configured on the Organizations tab.</p>
-            </div>
-          </div>
-          <div className="card-body form-grid-2" style={{ gap: '14px' }}>
-            <div className="field">
-              <label className="field-label">Default Mode</label>
-              <select
-                className="input"
-                disabled={!canWrite}
-                value={transformSettings.default_mode}
-                onChange={(e) => setTransformSettings({ ...transformSettings, default_mode: e.target.value })}
-              >
-                <option value="vm">vm — fresh VM context per execution</option>
-                <option value="vm-pool">vm-pool — per-organization pooled VM contexts</option>
-                <option value="isolated">isolated — pluggable hard-sandbox adapter</option>
-                <option value="disabled">disabled — disallow custom JS transforms</option>
-              </select>
-            </div>
-            <div className="field">
-              <label className="field-label">Max Pooled Contexts / Org</label>
-              <input type="number" className="input mono" disabled={!canWrite} min={1} max={64} value={transformSettings.vm_pool_max_per_org} onChange={(e) => setTransformSettings({ ...transformSettings, vm_pool_max_per_org: e.target.value })} />
-            </div>
-            <div className="field">
-              <label className="field-label">Max Uses Before Recycle</label>
-              <input type="number" className="input mono" disabled={!canWrite} min={1} max={100000} value={transformSettings.vm_pool_max_uses} onChange={(e) => setTransformSettings({ ...transformSettings, vm_pool_max_uses: e.target.value })} />
-            </div>
-            <div className="field">
-              <label className="field-label">Idle TTL (ms)</label>
-              <input type="number" className="input mono" disabled={!canWrite} min={5000} value={transformSettings.vm_pool_idle_ttl_ms} onChange={(e) => setTransformSettings({ ...transformSettings, vm_pool_idle_ttl_ms: e.target.value })} />
-            </div>
-            {poolStats && (
-              <div style={{ gridColumn: '1 / -1', fontSize: '12px', color: 'var(--text-secondary)' }}>
-                Pool stats: {poolStats.active_orgs} org(s) · {poolStats.total_contexts} context(s) · {poolStats.hits} hits · {poolStats.misses} misses · {poolStats.recycles} recycles · {poolStats.errors} errors
-              </div>
-            )}
-          </div>
-          {canWrite && (
-            <div className="card-footer">
-              <button type="submit" className="btn btn-primary btn-sm">Save Transform Settings</button>
-            </div>
-          )}
-        </form>
       )}
     </div>
   );

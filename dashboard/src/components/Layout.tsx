@@ -13,6 +13,8 @@ import {
   RouterIcon,
   SendIcon,
   SettingsIcon,
+  ShieldCheckIcon,
+  SlidersIcon,
 } from './Icons.tsx';
 import { ThemeSelector } from './ThemeSelector.tsx';
 import { TimeRangePicker } from './TimeRangePicker.tsx';
@@ -84,9 +86,14 @@ const NAV_GROUPS = [
     label: 'Operations',
     items: [
       { id: 'diagnostics', label: 'Diagnostics', icon: AlertTriangleIcon },
-      { id: 'retry', label: 'Settings', icon: SettingsIcon },
+      { id: 'settings', label: 'Settings', icon: SettingsIcon },
     ],
   },
+] as const;
+
+const ADMIN_NAV_ITEMS = [
+  { id: 'platform', label: 'Platform Settings', icon: SlidersIcon, siteAdminOnly: false },
+  { id: 'site-admin', label: 'Site Admin', icon: ShieldCheckIcon, siteAdminOnly: true },
 ] as const;
 
 export function Layout({
@@ -307,6 +314,27 @@ export function Layout({
               })}
             </div>
           ))}
+          {(!authEnabled || currentUser?.is_site_admin_org) && (
+            <div className="nav-group">
+              <div className="nav-section-label">Administration</div>
+              {ADMIN_NAV_ITEMS.filter((item) => !item.siteAdminOnly || currentUser?.is_site_admin_org).map((item) => {
+                const Icon = item.icon;
+                const active = currentPage === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onNavigate(item.id)}
+                    className={`nav-btn ${active ? 'nav-btn-active' : ''}`}
+                    aria-current={active ? 'page' : undefined}
+                  >
+                    <Icon size={15} />
+                    <span style={{ flex: 1, textAlign: 'left' }}>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </nav>
 
         <div className="sidebar-status">

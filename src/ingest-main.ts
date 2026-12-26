@@ -193,6 +193,56 @@ export async function runStandaloneIngest(options: {
     }
   };
 
+  app.post<{ Params: { source: string } }>(
+    '/webhook/pool/:source',
+    async (request, reply) => handleWebhook(request, reply, 'ws_site_admin', request.params.source),
+  );
+
+  app.get<{ Params: { source: string } }>(
+    '/webhook/pool/:source',
+    async (request, reply) => handleWebhook(request, reply, 'ws_site_admin', request.params.source),
+  );
+
+  app.post<{ Params: { organization: string; workspace: string; source: string } }>(
+    '/webhook/:organization/:workspace/:source',
+    async (request, reply) => {
+      const orgSlug = request.params.organization.trim().toLowerCase();
+      const wsSlug = request.params.workspace.trim().toLowerCase();
+      const wsRes = await db.query<{ id: string }>(
+        `SELECT w.id
+         FROM workspaces w
+         JOIN organizations o ON o.id = w.organization_id
+         WHERE LOWER(o.slug) = $1 AND LOWER(w.slug) = $2
+         LIMIT 1`,
+        [orgSlug, wsSlug],
+      );
+      if (!wsRes.rows[0]) {
+        return reply.status(404).send({ error: `Workspace "${orgSlug}/${wsSlug}" not found.` });
+      }
+      return handleWebhook(request, reply, wsRes.rows[0].id, request.params.source);
+    },
+  );
+
+  app.get<{ Params: { organization: string; workspace: string; source: string } }>(
+    '/webhook/:organization/:workspace/:source',
+    async (request, reply) => {
+      const orgSlug = request.params.organization.trim().toLowerCase();
+      const wsSlug = request.params.workspace.trim().toLowerCase();
+      const wsRes = await db.query<{ id: string }>(
+        `SELECT w.id
+         FROM workspaces w
+         JOIN organizations o ON o.id = w.organization_id
+         WHERE LOWER(o.slug) = $1 AND LOWER(w.slug) = $2
+         LIMIT 1`,
+        [orgSlug, wsSlug],
+      );
+      if (!wsRes.rows[0]) {
+        return reply.status(404).send({ error: `Workspace "${orgSlug}/${wsSlug}" not found.` });
+      }
+      return handleWebhook(request, reply, wsRes.rows[0].id, request.params.source);
+    },
+  );
+
   app.post<{ Params: { workspace: string; source: string } }>(
     '/webhook/:workspace/:source',
     async (request, reply) => handleWebhook(request, reply, request.params.workspace, request.params.source),

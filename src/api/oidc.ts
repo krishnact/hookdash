@@ -210,8 +210,8 @@ export const oidcPublicRoutes: FastifyPluginAsync = async (fastify) => {
       );
 
       // Look up existing linked identity
-      const idRes = await db.query<{ user_id: string; active: number; role: string }>(
-        `SELECT ui.user_id, u.active, u.role
+      const idRes = await db.query<{ user_id: string; active: number }>(
+        `SELECT ui.user_id, u.active
          FROM user_identities ui
          JOIN users u ON u.id = ui.user_id
          WHERE ui.provider_id = $1 AND ui.subject = $2`,
@@ -225,11 +225,16 @@ export const oidcPublicRoutes: FastifyPluginAsync = async (fastify) => {
         }
         userId = idRes.rows[0].user_id;
 
-        // Keep role synced when an admin_claim mapping is configured
+        // Keep membership role synced when an admin_claim mapping is configured
         if (provider.admin_claim && provider.admin_claim_value) {
           await db.query(
-            'UPDATE users SET role = $1, display_name = COALESCE($2, display_name), last_login_at = NOW(), updated_at = NOW() WHERE id = $3',
-            [mappedRole, displayName, userId],
+            'UPDATE users SET display_name = COALESCE($1, display_name), last_login_at = NOW(), updated_at = NOW() WHERE id = $2',
+            [displayName, userId],
+          );
+          await db.query(
+            `UPDATE organization_memberships SET role = $1, updated_at = NOW()
+             WHERE user_id = $2 AND organization_id = 'org_default'`,
+            [mappedRole === 'admin' ? 'admin' : 'operator', userId],
           );
         } else {
           await db.query('UPDATE users SET last_login_at = NOW() WHERE id = $1', [userId]);
@@ -258,9 +263,9 @@ export const oidcPublicRoutes: FastifyPluginAsync = async (fastify) => {
 
         userId = `usr_${nanoid(12)}`;
         await db.query(
-          `INSERT INTO users (id, username, email, display_name, password_hash, role, active, must_change_password, last_login_at)
-           VALUES ($1, $2, $3, $4, $5, $6, 1, 0, NOW())`,
-          [userId, finalUsername, email ? email.toLowerCase() : null, displayName, OIDC_PASSWORD_SENTINEL, mappedRole],
+          `INSERT INTO users (id, username, email, display_name, password_hash, active, must_change_password, last_login_at)
+           VALUES ($1, $2, $3, $4, $5, 1, 0, NOW())`,
+          [userId, finalUsername, email ? email.toLowerCase() : null, displayName, OIDC_PASSWORD_SENTINEL],
         );
         await db.query(
           `INSERT INTO organization_memberships (organization_id, user_id, role)

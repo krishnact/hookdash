@@ -175,15 +175,14 @@ export const invitationPublicRoutes: FastifyPluginAsync = async (fastify) => {
       userId = `usr_${nanoid(12)}`;
       const passwordHash = await hashPassword(parsed.data.password!);
       await db.query(
-        `INSERT INTO users (id, username, email, display_name, password_hash, role, active, must_change_password)
-         VALUES ($1, $2, $3, $4, $5, $6, 1, 0)`,
+        `INSERT INTO users (id, username, email, display_name, password_hash, active, must_change_password)
+         VALUES ($1, $2, $3, $4, $5, 1, 0)`,
         [
           userId,
           username,
           invite.email.toLowerCase(),
           parsed.data.display_name || username,
           passwordHash,
-          invite.role === 'super_admin' || invite.role === 'admin' ? 'admin' : 'operator',
         ],
       );
       createdNewUser = true;

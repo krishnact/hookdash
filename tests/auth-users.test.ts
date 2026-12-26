@@ -26,6 +26,40 @@ describe('local users, bcrypt passwords, env-admin tokens, and RBAC', () => {
 
     const mockDb = {
       query: async (sql: string, params: any[] = []) => {
+        if (sql.includes('FROM organization_memberships')) {
+          const userId = params[0];
+          if (userId === 'usr_op') {
+            return {
+              rows: [
+                {
+                  organization_id: 'org_default',
+                  organization_slug: 'default',
+                  organization_name: 'Default Organization',
+                  organization_domain_id: 'default',
+                  is_site_admin: 0,
+                  status: 'active',
+                  role: 'operator',
+                },
+              ],
+            };
+          }
+          if (userId === 'usr_adm') {
+            return {
+              rows: [
+                {
+                  organization_id: 'org_default',
+                  organization_slug: 'default',
+                  organization_name: 'Default Organization',
+                  organization_domain_id: 'default',
+                  is_site_admin: 0,
+                  status: 'active',
+                  role: 'admin',
+                },
+              ],
+            };
+          }
+          return { rows: [] };
+        }
         if (sql.includes('FROM user_sessions s')) {
           const hash = params[0];
           if (hash === sha256Hex('u.viewer_tok')) {
@@ -35,7 +69,6 @@ describe('local users, bcrypt passwords, env-admin tokens, and RBAC', () => {
                   id: 'usr_op',
                   username: 'operator',
                   display_name: 'Operator User',
-                  role: 'operator',
                   active: 1,
                   must_change_password: 0,
                   password_hash: viewerHash,
@@ -50,7 +83,6 @@ describe('local users, bcrypt passwords, env-admin tokens, and RBAC', () => {
                   id: 'usr_adm',
                   username: 'dbadmin',
                   display_name: 'DB Admin',
-                  role: 'admin',
                   active: 1,
                   must_change_password: 0,
                   password_hash: dbAdminHash,
@@ -68,7 +100,6 @@ describe('local users, bcrypt passwords, env-admin tokens, and RBAC', () => {
                 username: 'operator',
                 display_name: 'Operator User',
                 password_hash: viewerHash,
-                role: 'operator',
                 active: 1,
                 must_change_password: 0,
               },
@@ -83,7 +114,6 @@ describe('local users, bcrypt passwords, env-admin tokens, and RBAC', () => {
                 username: 'dbadmin',
                 display_name: 'DB Admin',
                 password_hash: dbAdminHash,
-                role: 'admin',
                 active: 1,
                 must_change_password: 0,
               },

@@ -339,9 +339,7 @@ async function hydrateDbUserOrganization(
     id: string;
     username: string;
     email?: string | null;
-    domain_id?: string | null;
     display_name: string | null;
-    legacyRole: UserRole;
     must_change_password: boolean;
     has_local_password: boolean;
   },
@@ -362,7 +360,6 @@ async function hydrateDbUserOrganization(
     memberships = [];
   }
 
-  // Fallback for mocked/legacy rows without organization_memberships yet.
   const activeMembership =
     (session?.active_organization_id
       ? memberships.find((m) => m.organization_id === session.active_organization_id)
@@ -371,10 +368,10 @@ async function hydrateDbUserOrganization(
   let organizationId = activeMembership?.organization_id ?? DEFAULT_ORG_ID;
   let organizationSlug = activeMembership?.organization_slug ?? DEFAULT_ORG_SLUG;
   let organizationName = activeMembership?.organization_name ?? 'Default Organization';
-  let organizationDomainId = activeMembership?.organization_domain_id ?? base.domain_id ?? DEFAULT_ORG_SLUG;
+  let organizationDomainId = activeMembership?.organization_domain_id ?? DEFAULT_ORG_SLUG;
   let organizationStatus: OrganizationStatus = activeMembership?.status ?? 'active';
   let isSiteAdminOrg = activeMembership?.is_site_admin ?? false;
-  let orgRole: OrganizationRole = activeMembership?.role ?? base.legacyRole;
+  let orgRole: OrganizationRole = activeMembership?.role ?? 'operator';
   let impersonation: ImpersonationState | null = null;
 
   const siteAdminMembership = memberships.find((m) => m.is_site_admin);
@@ -486,9 +483,7 @@ async function resolveSessionCookieUser(
       id: string;
       username: string;
       email?: string | null;
-      domain_id: string | null;
       display_name: string | null;
-      role: UserRole;
       active: number;
       must_change_password: number;
       password_hash: string;
@@ -499,7 +494,7 @@ async function resolveSessionCookieUser(
       impersonation_expires_at?: Date | string | null;
       impersonation_reason?: string | null;
     }>(
-      `SELECT u.id, u.username, u.email, u.domain_id, u.display_name, u.role, u.active,
+      `SELECT u.id, u.username, u.email, u.display_name, u.active,
               u.must_change_password, u.password_hash,
               s.active_organization_id, s.impersonated_organization_id, s.impersonated_role,
               s.impersonation_started_at, s.impersonation_expires_at, s.impersonation_reason
@@ -510,15 +505,13 @@ async function resolveSessionCookieUser(
     );
     const row = res.rows[0];
     if (!row || Number(row.active) !== 1) return null;
-    return hydrateDbUserOrganization(
-      db,
-      {
-        id: row.id,
-        username: row.username,
-        email: row.email ?? null,
-        domain_id: row.domain_id ?? null,
-        display_name: row.display_name,
-        legacyRole: row.role === 'admin' ? 'admin' : 'operator',
+      return hydrateDbUserOrganization(
+        db,
+        {
+          id: row.id,
+          username: row.username,
+          email: row.email ?? null,
+          display_name: row.display_name,
         must_change_password: Number(row.must_change_password) === 1,
         has_local_password: userHasLocalPassword(row.password_hash),
       },
@@ -553,14 +546,12 @@ export async function authenticateCredentials(
     id: string;
     username: string;
     email?: string | null;
-    domain_id: string | null;
     display_name: string | null;
     password_hash: string;
-    role: UserRole;
     active: number;
     must_change_password: number;
   }>(
-    `SELECT id, username, email, domain_id, display_name, password_hash, role, active, must_change_password
+    `SELECT id, username, email, display_name, password_hash, active, must_change_password
      FROM users
      WHERE username = $1`,
     [normalized],
@@ -575,9 +566,7 @@ export async function authenticateCredentials(
     id: row.id,
     username: row.username,
     email: row.email ?? null,
-    domain_id: row.domain_id ?? null,
     display_name: row.display_name,
-    legacyRole: row.role === 'admin' ? 'admin' : 'operator',
     must_change_password: Number(row.must_change_password) === 1,
     has_local_password: userHasLocalPassword(row.password_hash),
   });
@@ -599,18 +588,6 @@ export async function resolveRequestUser(
     const creds = parseBasicAuthHeader(request.headers.authorization);
     if (creds) {
       user = await authenticateCredentials(creds.username, creds.password, db, envAuth);
-    }
-  }
-
-  if (user && db && !user.is_env_admin && user.id !== 'anon' && user.role !== 'admin') {
-    try {
-      const wsRes = await db.query<{ workspace_id: string }>(
-        'SELECT workspace_id FROM user_workspaces WHERE user_id = $1',
-        [user.id],
-      );
-      user.workspace_ids = wsRes.rows.map((r) => r.workspace_id);
-    } catch {
-      user.workspace_ids = [];
     }
   }
 

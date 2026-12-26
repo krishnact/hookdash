@@ -4,7 +4,7 @@
 
 hookrelay ingests and delivers **HTTP**. Kafka, RabbitMQ, NATS, MQTT, SQS, and similar systems can still work with this server through a small bridge that turns broker messages into `POST /webhook/:source` calls, and turns hookrelay HTTP deliveries back into broker publishes.
 
-A separate optional Kafka connection can publish each endpoint’s **HTTP response** after the final delivery attempt. Configure that reply publisher in **Settings → Kafka reply**, or with `HOOKRELAY_KAFKA_BROKERS` as the starting default, and set a per-endpoint `kafka_reply_topic`. It is not the Redpanda Connect bridge. See [Kafka reply publishing](#kafka-reply-publishing).
+A separate optional Kafka connection can publish each endpoint’s **HTTP response** after the final delivery attempt. Configure that reply publisher in **Platform Settings → Kafka Reply**, or with `HOOKRELAY_KAFKA_BROKERS` as the starting default, and set a per-endpoint `kafka_reply_topic`. It is not the Redpanda Connect bridge. See [Kafka reply publishing](#kafka-reply-publishing).
 
 The examples below use **[Redpanda Connect](https://docs.redpanda.com/redpanda-connect/about/)** because one process can speak Kafka/Redpanda, AMQP 0.9.1 (RabbitMQ), HTTP, NATS, MQTT, and several cloud queues. Other workable bridges include Kafka Connect HTTP sinks, Confluent REST Proxy, Apache Camel, Vector, Node-RED, and n8n. Any of those can sit beside hookrelay as long as they POST JSON to a hookrelay source.
 
@@ -136,7 +136,7 @@ This path publishes the destination’s response, not the outbound request body.
 
 App X can offer a synchronous POST API on top of this path. It receives the caller’s POST, sends the message to HookRelay, gets the message id, and waits on a Kafka reply topic. When the endpoint POST is done, HookRelay publishes the destination response on the Kafka bus. App X reads that reply, correlates it with the event id, and returns the result to the caller. The full App X setup is in [Use cases](./use-cases.md#app-x-synchronous-post-over-hookrelay-and-kafka).
 
-1. Open **Settings → Kafka reply**. Enter brokers, optional TLS and SASL, then use **Test connection**. Save to apply the change live. `HOOKRELAY_KAFKA_BROKERS` and the other `HOOKRELAY_KAFKA_*` variables remain optional starting defaults. Leave publishing off to skip replies even if an endpoint has a topic.
+1. Open **Platform Settings → Kafka Reply**. Enter brokers, optional TLS and SASL, then use **Test connection**. Save to apply the change live. `HOOKRELAY_KAFKA_BROKERS` and the other `HOOKRELAY_KAFKA_*` variables remain optional starting defaults. Leave publishing off to skip replies even if an endpoint has a topic.
 2. Set `kafka_reply_topic` on the endpoint. Several endpoints may share one topic.
 3. POST to `/webhook/:source`. The `202` body includes `event_id`.
 4. After the final HTTP attempt, HookRelay publishes a JSON reply keyed by `event_id`. Intermediate retries are not published.

@@ -78,7 +78,7 @@ Matches `--header "Authorization: Bearer YOUR_TOKEN"` in `test1.sh`:
    - **Source:** Select `test`
    - **Event Filter:** Leave blank *(deliver all events)*
    - **Rate Limit Count / Window:** Leave blank for unlimited
-   - **Max In-Flight Requests (Per Receiver):** **Raise this for high-throughput tests!** By default hookrelay caps each receiver at **`5`** concurrent in-flight requests (`default_max_in_flight`) so one slow endpoint can't starve others. Set this to e.g. **`50`** or **`200`** (matching your worker `concurrency` in **Settings → Worker**).
+   - **Max In-Flight Requests (Per Receiver):** **Raise this for high-throughput tests!** By default hookrelay caps each receiver at **`5`** concurrent in-flight requests (`default_max_in_flight`) so one slow endpoint can't starve others. Set this to e.g. **`50`** or **`200`** (matching your worker `concurrency` in **Platform Settings → Worker & Circuit**).
    - **Batch Size / Batch Window:** Leave blank! *(The load tester checks for top-level `_loadtest` on each callback; batching wraps payloads inside `events: [...]` and will count them as `Unmatched`.)*
    - **Payload Transform:** Leave blank (or preserve `payload._loadtest` if you add a transform).
 3. Click **Add Endpoint**.
@@ -230,7 +230,7 @@ Available Jinja2 variables and helpers:
 
 - **Gateway accepts fast (`202`), but `Receiving` is stuck at low RPS:**
   - Raise **Max In-Flight Requests (Per Receiver)** on the `test` endpoint (default is `5`).
-  - Raise **Settings → Worker → Parallel Concurrency** (default `25`) and/or scale worker pods (`docker compose up -d --scale worker=4`).
+  - Raise **Platform Settings → Worker & Circuit → Parallel Concurrency** (default `25`) and/or scale worker pods (`docker compose up -d --scale worker=4`).
   - Ensure **Rate Limit** on the endpoint is blank.
 - **High `Unmatched` count:**
   - Make sure **Batch Size / Batch Window** are blank on the endpoint.

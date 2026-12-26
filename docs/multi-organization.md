@@ -138,7 +138,7 @@ HookRelay prevents collisions across organizations at **five layers**:
 - Organization admins manage teammates under **Settings → Organization → Members / Invitations**.
 - **Invitations** generate a 32-byte cryptographically random token and store only its SHA-256 hash (`token_hash`).
 - **One-time copyable invite links are always returned** in the API response and displayed in the UI — even when SMTP is disabled or fails to send.
-- If **SMTP** is configured (via env vars or **Settings → Site Admin → SMTP Email**), HookRelay also emails the invitation link automatically and records `email_sent_at` (or `email_error`).
+- If **SMTP** is configured (via env vars or **Platform Settings → SMTP Email**), HookRelay also emails the invitation link automatically and records `email_sent_at` (or `email_error`).
 - Pending invitations can be **resent** (rotates the token hash and extends expiry by 7 days) or **revoked** (`status = 'revoked'`).
 - Public acceptance (`/invite/:token`) atomically transitions `status = 'pending' → 'accepted'` (preventing double-accept races) and supports both already signed-in users and new account signup.
 - Removing a member immediately clears active sessions targeting that organization (and any active impersonations if removed from Site Admin).
@@ -162,7 +162,7 @@ HookRelay prevents collisions across organizations at **five layers**:
 
 ## Transform Sandbox Modes & Per-Organization VM Pools
 
-Configure globally via `TRANSFORM_SANDBOX_MODE` (or **Settings → Site Admin → Transform Sandbox**) and optionally override per organization (`organizations.transform_mode`):
+Configure globally via `TRANSFORM_SANDBOX_MODE` (or **Platform Settings → Transform Sandbox**) and optionally override per organization (`organizations.transform_mode`):
 
 | Mode | Behavior | Trade-off |
 |---|---|---|
@@ -171,7 +171,7 @@ Configure globally via `TRANSFORM_SANDBOX_MODE` (or **Settings → Site Admin �
 | `isolated` | Delegates to a pluggable adapter registered via `registerIsolatedTransformAdapter(...)` (fails closed with an error if none is registered) | Highest security tier for untrusted organization JS (e.g., `isolated-vm` or dedicated worker/subprocess) |
 | `disabled` | Rejects custom JS transform execution | Zero JS execution surface |
 
-Live pool diagnostics (`active_orgs`, `total_contexts`, `hits`, `misses`, `recycles`, `errors`) are visible in **Settings → Site Admin → Transform Sandbox**.
+Live pool diagnostics (`active_orgs`, `total_contexts`, `hits`, `misses`, `recycles`, `errors`) are visible in **Platform Settings → Transform Sandbox**.
 
 ---
 
@@ -181,7 +181,9 @@ Live pool diagnostics (`active_orgs`, `total_contexts`, `hits`, `misses`, `recyc
 |---|---|---|
 | `HOOKRELAY_AUDIT_SHOW_IMPERSONATION_TO_ORGS` | `false` | Show impersonation entries inside organization audit logs (`true` / `1` / `yes`). Always visible to Site Admin. |
 | `TRANSFORM_SANDBOX_MODE` | `vm` | Default transform mode: `disabled`, `vm`, `vm-pool`, or `isolated`. |
-| `TRANSFORM_VM_POOL_MAX_PER_TENANT` | `4` | Max cached VM contexts per organization in `vm-pool` mode (alias: `TRANSFORM_VM_POOL_MAX_PER_ORG`). |
+| `TRANSFORM_VM_POOL_MAX_PER_ORG` | `4` | Max cached VM contexts per organization in `vm-pool` mode. |
+| `HOOKRELAY_SEED_SAMPLE_ORGS` | `false` | Seed sample organizations (`acme`, `beta`), users, common pool source (`orders-pool`), and routes on startup (`true` / `1` / `yes`). |
+| `HOOKRELAY_SAMPLE_PASSWORD` | `ChangeMe123!` | Password assigned to seeded sample users. |
 | `TRANSFORM_VM_POOL_MAX_USES` | `500` | Executions before a pooled VM context is recycled. |
 | `TRANSFORM_VM_POOL_IDLE_TTL_MS` | `300000` | Idle TTL (ms) before a pooled VM context is evicted. |
 | `SMTP_HOST` | `""` | SMTP server hostname for invitation emails. |
@@ -194,6 +196,12 @@ Live pool diagnostics (`active_orgs`, `total_contexts`, `hits`, `misses`, `recyc
 | `HOOKRELAY_REPO_URL` | `...#main` | Used by `docker-compose.yml` build context — override to test a branch (e.g., `https://github.com/krishnact/hookrelay.git#feat/multi-tenant`). |
 
 ---
+
+## Dashboard Navigation Layout
+
+- **Operations → Settings** (`/settings/*`): Organization (General, Members, Invitations, Pool Subscriptions, Org Audit Log), Workspaces, Backup & Restore, Account, About.
+- **Administration → Platform Settings** (`/platform/*`): Retry & Backoff, Worker & Circuit, Limits, Kafka Reply, Data Retention, Transform Sandbox, SMTP Email, SSO / OIDC.
+- **Administration → Site Admin** (`/site-admin/*`): Organizations, Common Pool, Global Users, Global Audit Log.
 
 ## API Endpoint Summary
 
@@ -220,3 +228,41 @@ Live pool diagnostics (`active_orgs`, `total_contexts`, `hits`, `misses`, `recyc
 ### Public Invitation Acceptance
 - `GET /api/invitations/:token` — non-sensitive invite preview.
 - `POST /api/invitations/:token/accept` — atomic acceptance for signed-in users or new account signup.
+
+---
+
+## Fresh Install & Sample Organizations / Routes
+
+HookRelay uses a single collapsed PostgreSQL schema (`src/db/schema.ts`) for fresh multi-organization installations (no legacy `ALTER TABLE` migrations).
+
+To seed sample organizations, users, a common pool source, and routes idempotently on a fresh database:
+
+- **On startup:** set `HOOKRELAY_SEED_SAMPLE_ORGS=true` (and optionally `HOOKRELAY_SAMPLE_PASSWORD=<password>`).
+- **Or manually via CLI:** `npm run seed:sample`.
+
+### What gets seeded
+
+| Category | Records |
+|---|---|
+| Organizations | `org_acme` (`domain_id: acme`), `org_beta` (`domain_id: beta`) |
+| Workspaces | `ws_acme_default` (`default`), `ws_acme_billing` (`billing`), `ws_beta_default` (`default`) |
+| Sample Users *(password: `HOOKRELAY_SAMPLE_PASSWORD` or `ChangeMe123!`)* | `siteadmin` (Site Admin `admin`), `support` (Site Admin `support`), `acme_admin` (Acme `admin`), `acme_op` (Acme `operator`), `beta_admin` (Beta `admin`) |
+| Common Pool Source | `orders-pool` (`secret: whsec_sample_orders_pool`) at `/webhook/pool/orders-pool` |
+| Direct Sources | `stripe` in Acme (`/webhook/acme/default/stripe`) and `stripe` in Beta (`/webhook/beta/default/stripe`) |
+| Endpoints (`event_type: order.created`) | `ep_acme_orders` (`ws_acme_default`), `ep_acme_billing` (`ws_acme_billing`), `ep_beta_orders` (`ws_beta_default`) |
+| Routers | `rtr_acme_orders` (cross-workspace inside Acme: `ws_acme_default` + `ws_acme_billing`), `rtr_beta_orders` (Beta only) |
+| Pool Subscriptions | `psub_acme_orders`, `psub_acme_billing`, `psub_beta_orders` |
+
+### Quick test requests
+
+```bash
+# Common pool routing -> fans out to BOTH Acme workspaces only (never Beta)
+curl -X POST "http://localhost:3000/webhook/pool/orders-pool?domain_id=acme" \
+  -H "Content-Type: application/json" \
+  -d '{"event_type":"order.created","order_id":"ord_1001"}'
+
+# Direct organization routing -> isolated by org/workspace/source
+curl -X POST "http://localhost:3000/webhook/beta/default/stripe" \
+  -H "Content-Type: application/json" \
+  -d '{"event_type":"order.created","order_id":"ord_2001"}'
+```

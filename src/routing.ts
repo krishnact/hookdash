@@ -69,12 +69,13 @@ async function loadRoutesFromDb(
             e.dynamic AS endpoint_dynamic,
             e.event_filter AS endpoint_event_filter,
             e.event_type AS endpoint_event_type,
-            e.domain_id AS endpoint_domain_id,
+            o.domain_id AS endpoint_domain_id,
             e.initial_delay_ms
      FROM routers r
      JOIN router_sources rs ON rs.router_id = r.id
      JOIN router_endpoints re ON re.router_id = r.id
      JOIN endpoints e ON e.id = re.endpoint_id
+     LEFT JOIN organizations o ON o.id = e.organization_id
      WHERE r.workspace_id = $1
        AND rs.source_id = $2
        AND r.active = 1

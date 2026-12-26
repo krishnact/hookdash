@@ -8,7 +8,7 @@ hookrelay supports **three layers of authentication** working together through `
 2. **Local PostgreSQL-backed users** — hashed with **`bcryptjs`** (cost `12`), two roles (`operator` and `admin`), self-service password change, per-user saved filters, and CLI password reset script.
 3. **OpenID Connect (OIDC) SSO providers** — powered by the OpenID Certified™ **`openid-client` v6** library (Authorization Code + **PKCE `S256`**), supporting **Zitadel**, **Authentik**, **Keycloak**, **Google**, **Microsoft Entra ID**, **Okta**, **Auth0**, **GitLab**, and any generic OIDC provider.
 
-> **Default configuration note:** No local users and **no SSO providers are pre-configured by default**. Sign in using `HOOKRELAY_USERNAME` / `HOOKRELAY_PASSWORD` and add local users under **Settings → Users** or SSO providers under **Settings → SSO / OIDC**. Runtime limits in `.env` (`SPOOL_*`, `SHUTDOWN_*`, `ALLOW_WEBHOOK_LOOPS`, `HOOKRELAY_METRICS_PUBLIC`) are **starting defaults only** and can be overridden live in **Settings → Limits**. Prometheus scraping uses `HOOKRELAY_METRICS_API_KEY`, not dashboard login.
+> **Default configuration note:** No local users and **no SSO providers are pre-configured by default**. Sign in using `HOOKRELAY_USERNAME` / `HOOKRELAY_PASSWORD` (or a Site Admin `super_admin` / `admin`) and add local users under **Site Admin → Global Users** (`/site-admin/users`) or SSO providers under **Platform Settings → SSO / OIDC** (`/platform/sso`). Runtime limits in `.env` (`SPOOL_*`, `SHUTDOWN_*`, `ALLOW_WEBHOOK_LOOPS`, `HOOKRELAY_METRICS_PUBLIC`) are **starting defaults only** and can be overridden live in **Platform Settings → Limits** (`/platform/limits`). Prometheus scraping uses `HOOKRELAY_METRICS_API_KEY`, not dashboard login.
 
 ---
 
@@ -69,7 +69,7 @@ hookrelay includes a built-in **Zitadel** preset supporting both **Public PKCE**
 ### Step 3: Add Zitadel in HookRelay
 
 1. Sign in to HookRelay as your env-defined admin (`HOOKRELAY_USERNAME`).
-2. Go to **Settings → SSO / OIDC** (`/settings/sso`) and click **+ Add Provider**.
+2. Go to **Platform Settings → SSO / OIDC** (`/platform/sso`) and click **+ Add Provider**.
 3. Select preset **Zitadel** and fill in:
 
 | Field | Example Value |
@@ -91,7 +91,7 @@ hookrelay includes a built-in **Zitadel** preset supporting both **Public PKCE**
 
 ### Common Zitadel Troubleshooting
 
-- **`redirect_uri mismatch`:** Ensure the callback URI registered in Zitadel matches the exact scheme/host/port shown in **Settings → SSO / OIDC** (behind Caddy/Dokploy, verify your proxy forwards `X-Forwarded-Proto: https` and `X-Forwarded-Host`).
+- **`redirect_uri mismatch`:** Ensure the callback URI registered in Zitadel matches the exact scheme/host/port shown in **Platform Settings → SSO / OIDC** (behind Caddy/Dokploy, verify your proxy forwards `X-Forwarded-Proto: https` and `X-Forwarded-Host`).
 - **Admin user signs in as `view` instead of `admin`:**
   1. Confirm the Zitadel project has **"Assert Roles on Authentication"** enabled.
   2. Confirm **Scopes** includes `urn:zitadel:iam:org:project:roles`.
@@ -103,7 +103,7 @@ hookrelay includes a built-in **Zitadel** preset supporting both **Public PKCE**
 
 ## Configuration Examples for Other Popular Providers
 
-All providers are added in **Settings → SSO / OIDC → + Add Provider**. Callback URI is always:
+All providers are added in **Platform Settings → SSO / OIDC → + Add Provider**. Callback URI is always:
 
 ```text
 https://<your-hookrelay-host>/api/auth/oidc/<slug>/callback
@@ -127,7 +127,7 @@ https://<your-hookrelay-host>/api/auth/oidc/<slug>/callback
 ## Local Users & Password Reset CLI
 
 ### Manage Users in the UI
-Sign in as `HOOKRELAY_USERNAME` → **Settings → Users** (`/settings/users`):
+Sign in as `HOOKRELAY_USERNAME` (or Site Admin `super_admin`) → **Site Admin → Global Users** (`/site-admin/users`):
 - Create `view` or `admin` accounts (min 8-character password, optionally require change on first login).
 - Toggle **Active / Disabled** (disabling immediately revokes all active sessions).
 - Click **Reset PW** to set a new password and revoke all active sessions.

@@ -1,18 +1,13 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client.ts';
-import { RetentionSettings } from './RetentionSettings.tsx';
-import { BackupSettings } from './BackupSettings.tsx';
-import { AboutSettings } from './AboutSettings.tsx';
-import { RuntimeLimitsSettings } from './RuntimeLimitsSettings.tsx';
-import { KafkaReplySettings } from './KafkaReplySettings.tsx';
-import { AccountSettings, type AuthUserInfo } from './AccountSettings.tsx';
-import { UserManagement } from './UserManagement.tsx';
-import { OidcProvidersSettings } from './OidcProvidersSettings.tsx';
-import { WorkspaceSettings } from './WorkspaceSettings.tsx';
-import { OrganizationSettings } from './OrganizationSettings.tsx';
-import { SiteAdminConsole } from './SiteAdminConsole.tsx';
+import type { AuthUserInfo } from './AccountSettings.tsx';
 import { HelpTooltip } from './HelpTooltip.tsx';
 import { XIcon } from './Icons.tsx';
+import { KafkaReplySettings } from './KafkaReplySettings.tsx';
+import { OidcProvidersSettings } from './OidcProvidersSettings.tsx';
+import { RetentionSettings } from './RetentionSettings.tsx';
+import { RuntimeLimitsSettings } from './RuntimeLimitsSettings.tsx';
+import type { PlatformTab } from '../utils/router.ts';
 
 interface DeliverySettings {
   poll_interval: number;
@@ -35,8 +30,6 @@ interface SettingsStateResponse {
   updated_at: string | null;
 }
 
-type SettingsTab = 'retry' | 'worker' | 'limits' | 'kafka' | 'retention' | 'backup' | 'workspaces' | 'organization' | 'site-admin' | 'account' | 'users' | 'sso' | 'about';
-
 function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return '—';
   if (ms < 1000) return `${Math.round(ms)}ms`;
@@ -48,34 +41,41 @@ function formatDuration(ms: number): string {
   return `${hours % 1 === 0 ? hours.toFixed(0) : hours.toFixed(1)}h`;
 }
 
-interface RetrySettingsProps {
-  activeTab?: SettingsTab;
-  onTabChange?: (tab: SettingsTab) => void;
+interface PlatformSettingsProps {
+  activeTab?: PlatformTab | null;
+  onTabChange: (tab: PlatformTab) => void;
   currentUser?: AuthUserInfo | null;
   authEnabled?: boolean;
-  activeWorkspaceSlug?: string;
-  onWorkspacesChanged?: (nextSlug?: string) => void;
-  onPasswordChanged?: () => void;
 }
 
-export function RetrySettings({
-  activeTab: controlledTab,
+export function PlatformSettings({
+  activeTab,
   onTabChange,
   currentUser,
   authEnabled,
-  activeWorkspaceSlug = 'default',
-  onWorkspacesChanged,
-  onPasswordChanged,
-}: RetrySettingsProps = {}) {
-  const [internalTab, setInternalTab] = useState<SettingsTab>('retry');
-  const activeTab = controlledTab ?? internalTab;
-  const setActiveTab = (tab: SettingsTab) => {
-    if (onTabChange) {
-      onTabChange(tab);
-    } else {
-      setInternalTab(tab);
-    }
-  };
+}: PlatformSettingsProps) {
+  const isSiteAdmin = Boolean(currentUser?.is_site_admin_org);
+  const canAccessPlatform = !authEnabled || isSiteAdmin;
+  const canWrite = !authEnabled || (isSiteAdmin && currentUser?.org_role !== 'support');
+
+  const tabs: { id: PlatformTab; label: string }[] = [
+    { id: 'retry', label: 'Retry & Backoff' },
+    { id: 'worker', label: 'Worker & Circuit' },
+    { id: 'limits', label: 'Limits' },
+    { id: 'kafka', label: 'Kafka Reply' },
+    { id: 'retention', label: 'Data Retention' },
+    ...(isSiteAdmin
+      ? [
+          { id: 'transforms' as PlatformTab, label: 'Transform Sandbox' },
+          { id: 'smtp' as PlatformTab, label: 'SMTP Email' },
+          { id: 'sso' as PlatformTab, label: 'SSO / OIDC' },
+        ]
+      : []),
+  ];
+
+  const resolvedTab = activeTab && tabs.some((t) => t.id === activeTab) ? activeTab : 'retry';
+
+  // Retry & Worker state
   const [savedForm, setSavedForm] = useState<DeliverySettings | null>(null);
   const [form, setForm] = useState<DeliverySettings | null>(null);
   const [defaults, setDefaults] = useState<DeliverySettings | null>(null);
@@ -84,6 +84,31 @@ export function RetrySettings({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
+
+  // SMTP state (Site Admin)
+  const [smtp, setSmtp] = useState<any>({
+    enabled: false,
+    host: '',
+    port: 587,
+    secure: false,
+    username: '',
+    password: '',
+    from_email: '',
+    app_base_url: '',
+  });
+  const [smtpTestTo, setSmtpTestTo] = useState('');
+  const [smtpLoaded, setSmtpLoaded] = useState(false);
+
+  // Transform sandbox state (Site Admin)
+  const [transformSettings, setTransformSettings] = useState<any>({
+    default_mode: 'vm',
+    vm_pool_max_per_org: 4,
+    vm_pool_max_uses: 500,
+    vm_pool_idle_ttl_ms: 300000,
+  });
+  const [poolStats, setPoolStats] = useState<any>(null);
+  const [transformsLoaded, setTransformsLoaded] = useState(false);
+
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const applyResponse = (res: SettingsStateResponse) => {
@@ -95,8 +120,7 @@ export function RetrySettings({
   };
 
   useEffect(() => {
-    const canViewPlatformSettings = !authEnabled || Boolean(currentUser?.is_site_admin_org);
-    if (!canViewPlatformSettings) {
+    if (!canAccessPlatform) {
       setLoading(false);
       return;
     }
@@ -106,12 +130,35 @@ export function RetrySettings({
         const res = (await api.getRetrySettings()) as SettingsStateResponse;
         applyResponse(res);
       } catch (err: any) {
-        setFeedback({ type: 'error', message: err.message || 'Failed to load settings.' });
+        setFeedback({ type: 'error', message: err.message || 'Failed to load platform settings.' });
       } finally {
         setLoading(false);
       }
     })();
-  }, [authEnabled, currentUser?.is_site_admin_org]);
+  }, [canAccessPlatform]);
+
+  useEffect(() => {
+    if (!isSiteAdmin) return;
+    if (resolvedTab === 'smtp' && !smtpLoaded) {
+      api
+        .getSmtpSettings()
+        .then((res) => {
+          setSmtp((prev: any) => ({ ...prev, ...res, password: '' }));
+          setSmtpLoaded(true);
+        })
+        .catch((err: any) => setFeedback({ type: 'error', message: err.message || 'Failed to load SMTP settings.' }));
+    }
+    if (resolvedTab === 'transforms' && !transformsLoaded) {
+      api
+        .getTransformSettings()
+        .then((res) => {
+          if (res?.settings) setTransformSettings(res.settings);
+          if (res?.pool_stats) setPoolStats(res.pool_stats);
+          setTransformsLoaded(true);
+        })
+        .catch((err: any) => setFeedback({ type: 'error', message: err.message || 'Failed to load transform settings.' }));
+    }
+  }, [isSiteAdmin, resolvedTab, smtpLoaded, transformsLoaded]);
 
   const updateField = (key: keyof DeliverySettings, rawValue: string, isFloat = false) => {
     setForm((prev) => {
@@ -159,15 +206,14 @@ export function RetrySettings({
       setFeedback({ type: 'error', message: 'Max delay must be greater than or equal to base delay.' });
       return;
     }
-
     try {
       setSaving(true);
       setFeedback(null);
       const res = (await api.updateRetrySettings({ ...form })) as SettingsStateResponse;
       applyResponse(res);
-      setFeedback({ type: 'success', message: 'Settings saved and applied live.' });
+      setFeedback({ type: 'success', message: 'Platform settings saved and applied live.' });
     } catch (err: any) {
-      setFeedback({ type: 'error', message: err.message || 'Failed to save settings.' });
+      setFeedback({ type: 'error', message: err.message || 'Failed to save platform settings.' });
     } finally {
       setSaving(false);
     }
@@ -188,33 +234,57 @@ export function RetrySettings({
     }
   };
 
-  const isSiteAdmin = Boolean(currentUser?.is_site_admin_org);
-  const canViewPlatformSettings = !authEnabled || isSiteAdmin;
-  if (loading || (canViewPlatformSettings && !form && (activeTab === 'retry' || activeTab === 'worker'))) {
-    return <div style={{ color: 'var(--text-secondary)' }}>Loading settings...</div>;
+  const handleSaveSmtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      setFeedback(null);
+      const saved = await api.saveSmtpSettings({ ...smtp, port: Number(smtp.port) });
+      setSmtp((prev: any) => ({ ...prev, ...saved, password: '' }));
+      setFeedback({ type: 'success', message: 'SMTP settings saved.' });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err.message || 'Failed to save SMTP settings.' });
+    }
+  };
+
+  const handleTestSmtp = async () => {
+    try {
+      setFeedback(null);
+      await api.testSmtpSettings(smtpTestTo.trim() || undefined);
+      setFeedback({ type: 'success', message: smtpTestTo.trim() ? 'Test email sent.' : 'SMTP connection verified.' });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err.message || 'SMTP test failed.' });
+    }
+  };
+
+  const handleSaveTransformSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      setFeedback(null);
+      const res = await api.saveTransformSettings({
+        default_mode: transformSettings.default_mode,
+        vm_pool_max_per_org: Number(transformSettings.vm_pool_max_per_org),
+        vm_pool_max_uses: Number(transformSettings.vm_pool_max_uses),
+        vm_pool_idle_ttl_ms: Number(transformSettings.vm_pool_idle_ttl_ms),
+      });
+      setTransformSettings(res.settings);
+      setPoolStats(res.pool_stats);
+      setFeedback({ type: 'success', message: 'Transform sandbox settings saved.' });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err.message || 'Failed to save transform settings.' });
+    }
+  };
+
+  if (!canAccessPlatform) {
+    return (
+      <div className="banner banner-error">
+        <span>Platform Settings are restricted to the Site Admin organization.</span>
+      </div>
+    );
   }
 
-  const tabs: { id: SettingsTab; label: string }[] = [
-    ...(canViewPlatformSettings
-      ? [
-          { id: 'retry' as SettingsTab, label: 'Retry & Backoff' },
-          { id: 'worker' as SettingsTab, label: 'Worker & Circuit' },
-          { id: 'limits' as SettingsTab, label: 'Limits' },
-          { id: 'kafka' as SettingsTab, label: 'Kafka reply' },
-          { id: 'retention' as SettingsTab, label: 'Data Retention' },
-        ]
-      : []),
-    { id: 'backup', label: 'Backup & Restore' },
-    { id: 'workspaces', label: 'Workspaces' },
-    ...(authEnabled ? [{ id: 'organization' as SettingsTab, label: 'Organization' }] : []),
-    ...(isSiteAdmin ? [{ id: 'site-admin' as SettingsTab, label: 'Site Admin' }] : []),
-    ...(authEnabled ? [{ id: 'account' as SettingsTab, label: 'Account' }] : []),
-    ...(currentUser?.is_env_admin || (isSiteAdmin && currentUser?.org_role === 'super_admin')
-      ? [{ id: 'users' as SettingsTab, label: 'Users' }]
-      : []),
-    ...(isSiteAdmin ? [{ id: 'sso' as SettingsTab, label: 'SSO / OIDC' }] : []),
-    { id: 'about', label: 'About' },
-  ];
+  if (loading && (resolvedTab === 'retry' || resolvedTab === 'worker')) {
+    return <div style={{ color: 'var(--text-secondary)' }}>Loading platform settings...</div>;
+  }
 
   const renderFooter = () => (
     <div className="card-footer">
@@ -229,36 +299,37 @@ export function RetrySettings({
           <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>Applied live without restart</span>
         )}
       </div>
-      <div style={{ display: 'flex', gap: '8px' }}>
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          onClick={handleReset}
-          disabled={saving || resetting || !isCustomized}
-        >
-          {resetting ? 'Resetting...' : 'Reset Defaults'}
-        </button>
-        <button type="submit" className="btn btn-primary btn-sm" disabled={saving || resetting}>
-          {saving ? 'Saving...' : 'Save Changes'}
-        </button>
-      </div>
+      {canWrite && (
+        <div style={{ display: 'flex', gap: '8px' }}>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={handleReset}
+            disabled={saving || resetting || !isCustomized}
+          >
+            {resetting ? 'Resetting...' : 'Reset Defaults'}
+          </button>
+          <button type="submit" className="btn btn-primary btn-sm" disabled={saving || resetting}>
+            {saving ? 'Saving...' : 'Save Changes'}
+          </button>
+        </div>
+      )}
     </div>
   );
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }} className="animate-fade-in">
-      {/* Sub-navigation bar */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-        <div className="settings-tabs" role="tablist" aria-label="Settings sections">
+        <div className="settings-tabs" role="tablist" aria-label="Platform settings sections">
           {tabs.map((tab) => (
             <button
               key={tab.id}
               type="button"
               role="tab"
-              aria-selected={activeTab === tab.id}
-              className={`settings-tab ${activeTab === tab.id ? 'settings-tab-active' : ''}`}
+              aria-selected={resolvedTab === tab.id}
+              className={`settings-tab ${resolvedTab === tab.id ? 'settings-tab-active' : ''}`}
               onClick={() => {
-                setActiveTab(tab.id);
+                onTabChange(tab.id);
                 setFeedback(null);
               }}
             >
@@ -273,12 +344,14 @@ export function RetrySettings({
           ))}
         </div>
 
-        <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-          Hover or click <strong style={{ color: 'var(--text-secondary)' }}>?</strong> next to any field for help
-        </span>
+        {(resolvedTab === 'retry' || resolvedTab === 'worker') && (
+          <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+            Hover or click <strong style={{ color: 'var(--text-secondary)' }}>?</strong> next to any field for help
+          </span>
+        )}
       </div>
 
-      {feedback && !['limits', 'retention', 'backup', 'workspaces', 'organization', 'site-admin', 'account', 'users', 'sso', 'about'].includes(activeTab) && (
+      {feedback && (resolvedTab === 'retry' || resolvedTab === 'worker' || resolvedTab === 'smtp' || resolvedTab === 'transforms') && (
         <div className={`banner ${feedback.type === 'success' ? 'banner-success' : 'banner-error'}`}>
           <span>{feedback.message}</span>
           <button type="button" className="banner-close" onClick={() => setFeedback(null)} aria-label="Dismiss">
@@ -287,8 +360,7 @@ export function RetrySettings({
         </div>
       )}
 
-      {/* TAB 1: Retry & Backoff */}
-      {activeTab === 'retry' && form && (
+      {resolvedTab === 'retry' && form && (
         <div className="split-layout-settings">
           <form onSubmit={handleSave} className="card">
             <div className="card-header">
@@ -316,17 +388,7 @@ export function RetrySettings({
                     </span>
                     <span className="setting-unit">{formatDuration(form.retry_base_delay_ms)}</span>
                   </div>
-                  <input
-                    id="retry-base-delay"
-                    type="number"
-                    className="input mono"
-                    min={100}
-                    max={3600000}
-                    step={100}
-                    value={form.retry_base_delay_ms}
-                    onChange={(e) => updateField('retry_base_delay_ms', e.target.value)}
-                    required
-                  />
+                  <input id="retry-base-delay" type="number" className="input mono" disabled={!canWrite} min={100} max={3600000} step={100} value={form.retry_base_delay_ms} onChange={(e) => updateField('retry_base_delay_ms', e.target.value)} required />
                 </div>
 
                 <div className="field">
@@ -342,17 +404,7 @@ export function RetrySettings({
                     </span>
                     <span className="setting-unit">{form.retry_backoff_multiplier}×</span>
                   </div>
-                  <input
-                    id="retry-multiplier"
-                    type="number"
-                    className="input mono"
-                    min={1}
-                    max={10}
-                    step={0.1}
-                    value={form.retry_backoff_multiplier}
-                    onChange={(e) => updateField('retry_backoff_multiplier', e.target.value, true)}
-                    required
-                  />
+                  <input id="retry-multiplier" type="number" className="input mono" disabled={!canWrite} min={1} max={10} step={0.1} value={form.retry_backoff_multiplier} onChange={(e) => updateField('retry_backoff_multiplier', e.target.value, true)} required />
                 </div>
 
                 <div className="field">
@@ -368,17 +420,7 @@ export function RetrySettings({
                     </span>
                     <span className="setting-unit">{formatDuration(form.retry_max_delay_ms)}</span>
                   </div>
-                  <input
-                    id="retry-max-delay"
-                    type="number"
-                    className="input mono"
-                    min={100}
-                    max={86400000}
-                    step={1000}
-                    value={form.retry_max_delay_ms}
-                    onChange={(e) => updateField('retry_max_delay_ms', e.target.value)}
-                    required
-                  />
+                  <input id="retry-max-delay" type="number" className="input mono" disabled={!canWrite} min={100} max={86400000} step={1000} value={form.retry_max_delay_ms} onChange={(e) => updateField('retry_max_delay_ms', e.target.value)} required />
                 </div>
 
                 <div className="field">
@@ -394,17 +436,7 @@ export function RetrySettings({
                     </span>
                     <span className="setting-unit">+{Math.round(form.retry_jitter_factor * 100)}%</span>
                   </div>
-                  <input
-                    id="retry-jitter"
-                    type="number"
-                    className="input mono"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={form.retry_jitter_factor}
-                    onChange={(e) => updateField('retry_jitter_factor', e.target.value, true)}
-                    required
-                  />
+                  <input id="retry-jitter" type="number" className="input mono" disabled={!canWrite} min={0} max={1} step={0.05} value={form.retry_jitter_factor} onChange={(e) => updateField('retry_jitter_factor', e.target.value, true)} required />
                 </div>
 
                 <div className="field">
@@ -420,16 +452,7 @@ export function RetrySettings({
                     </span>
                     <span className="setting-unit">{form.default_max_retries === 0 ? 'No retry' : `${form.default_max_retries} max`}</span>
                   </div>
-                  <input
-                    id="default-max-retries"
-                    type="number"
-                    className="input mono"
-                    min={0}
-                    max={50}
-                    value={form.default_max_retries}
-                    onChange={(e) => updateField('default_max_retries', e.target.value)}
-                    required
-                  />
+                  <input id="default-max-retries" type="number" className="input mono" disabled={!canWrite} min={0} max={50} value={form.default_max_retries} onChange={(e) => updateField('default_max_retries', e.target.value)} required />
                 </div>
               </div>
             </div>
@@ -437,16 +460,13 @@ export function RetrySettings({
             {renderFooter()}
           </form>
 
-          {/* Clean Live Backoff Schedule Preview */}
           <div className="card sticky-panel">
             <div className="card-header">
               <div>
                 <h3 className="card-title">Schedule Preview</h3>
                 <p className="card-subtitle">Estimated wait after each failed attempt</p>
               </div>
-              {form.default_max_retries > 20 && (
-                <span className="badge badge-neutral">First 20</span>
-              )}
+              {form.default_max_retries > 20 && <span className="badge badge-neutral">First 20</span>}
             </div>
 
             {schedulePreview.length === 0 ? (
@@ -487,8 +507,7 @@ export function RetrySettings({
         </div>
       )}
 
-      {/* TAB 2: Worker & Circuit Breaker */}
-      {activeTab === 'worker' && form && (
+      {resolvedTab === 'worker' && form && (
         <div style={{ maxWidth: '820px' }}>
           <form onSubmit={handleSave} className="card">
             <div className="card-header">
@@ -516,16 +535,7 @@ export function RetrySettings({
                     </span>
                     <span className="setting-unit">{form.concurrency === 1 ? 'sequential' : `${form.concurrency} parallel`}</span>
                   </div>
-                  <input
-                    id="worker-concurrency"
-                    type="number"
-                    className="input mono"
-                    min={1}
-                    max={500}
-                    value={form.concurrency}
-                    onChange={(e) => updateField('concurrency', e.target.value)}
-                    required
-                  />
+                  <input id="worker-concurrency" type="number" className="input mono" disabled={!canWrite} min={1} max={500} value={form.concurrency} onChange={(e) => updateField('concurrency', e.target.value)} required />
                 </div>
 
                 <div className="field">
@@ -541,16 +551,7 @@ export function RetrySettings({
                     </span>
                     <span className="setting-unit">{form.default_max_in_flight === 0 ? 'unlimited' : `${form.default_max_in_flight} / ep`}</span>
                   </div>
-                  <input
-                    id="worker-max-in-flight"
-                    type="number"
-                    className="input mono"
-                    min={0}
-                    max={500}
-                    value={form.default_max_in_flight}
-                    onChange={(e) => updateField('default_max_in_flight', e.target.value)}
-                    required
-                  />
+                  <input id="worker-max-in-flight" type="number" className="input mono" disabled={!canWrite} min={0} max={500} value={form.default_max_in_flight} onChange={(e) => updateField('default_max_in_flight', e.target.value)} required />
                 </div>
 
                 <div className="field">
@@ -566,17 +567,7 @@ export function RetrySettings({
                     </span>
                     <span className="setting-unit">{formatDuration(form.default_timeout)}</span>
                   </div>
-                  <input
-                    id="default-timeout"
-                    type="number"
-                    className="input mono"
-                    min={1000}
-                    max={120000}
-                    step={1000}
-                    value={form.default_timeout}
-                    onChange={(e) => updateField('default_timeout', e.target.value)}
-                    required
-                  />
+                  <input id="default-timeout" type="number" className="input mono" disabled={!canWrite} min={1000} max={120000} step={1000} value={form.default_timeout} onChange={(e) => updateField('default_timeout', e.target.value)} required />
                 </div>
 
                 <div className="field">
@@ -592,17 +583,7 @@ export function RetrySettings({
                     </span>
                     <span className="setting-unit">{formatDuration(form.poll_interval)}</span>
                   </div>
-                  <input
-                    id="poll-interval"
-                    type="number"
-                    className="input mono"
-                    min={100}
-                    max={60000}
-                    step={100}
-                    value={form.poll_interval}
-                    onChange={(e) => updateField('poll_interval', e.target.value)}
-                    required
-                  />
+                  <input id="poll-interval" type="number" className="input mono" disabled={!canWrite} min={100} max={60000} step={100} value={form.poll_interval} onChange={(e) => updateField('poll_interval', e.target.value)} required />
                 </div>
 
                 <div className="field">
@@ -618,16 +599,7 @@ export function RetrySettings({
                     </span>
                     <span className="setting-unit">{form.circuit_failure_threshold} fails</span>
                   </div>
-                  <input
-                    id="circuit-threshold"
-                    type="number"
-                    className="input mono"
-                    min={1}
-                    max={100}
-                    value={form.circuit_failure_threshold}
-                    onChange={(e) => updateField('circuit_failure_threshold', e.target.value)}
-                    required
-                  />
+                  <input id="circuit-threshold" type="number" className="input mono" disabled={!canWrite} min={1} max={100} value={form.circuit_failure_threshold} onChange={(e) => updateField('circuit_failure_threshold', e.target.value)} required />
                 </div>
 
                 <div className="field">
@@ -643,17 +615,7 @@ export function RetrySettings({
                     </span>
                     <span className="setting-unit">{formatDuration(form.circuit_cooldown_ms)}</span>
                   </div>
-                  <input
-                    id="circuit-cooldown"
-                    type="number"
-                    className="input mono"
-                    min={1000}
-                    max={3600000}
-                    step={1000}
-                    value={form.circuit_cooldown_ms}
-                    onChange={(e) => updateField('circuit_cooldown_ms', e.target.value)}
-                    required
-                  />
+                  <input id="circuit-cooldown" type="number" className="input mono" disabled={!canWrite} min={1000} max={3600000} step={1000} value={form.circuit_cooldown_ms} onChange={(e) => updateField('circuit_cooldown_ms', e.target.value)} required />
                 </div>
               </div>
             </div>
@@ -663,63 +625,100 @@ export function RetrySettings({
         </div>
       )}
 
-      {/* TAB 3: Live Runtime Limits */}
-      {activeTab === 'limits' && (
-        <RuntimeLimitsSettings readOnly={currentUser?.role !== 'admin' && Boolean(authEnabled)} />
+      {resolvedTab === 'limits' && <RuntimeLimitsSettings readOnly={!canWrite} />}
+
+      {resolvedTab === 'kafka' && <KafkaReplySettings readOnly={!canWrite} />}
+
+      {resolvedTab === 'retention' && <RetentionSettings />}
+
+      {resolvedTab === 'transforms' && isSiteAdmin && (
+        <form onSubmit={handleSaveTransformSettings} className="card" style={{ maxWidth: '820px' }}>
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">Transform Sandbox &amp; Organization VM Pools</h2>
+              <p className="card-subtitle">
+                Trade off efficiency (<code className="mono">vm-pool</code>) vs isolation (<code className="mono">isolated</code> / <code className="mono">disabled</code>). Per-organization overrides can be configured in Site Admin → Organizations.
+              </p>
+            </div>
+          </div>
+          <div className="card-body form-grid-2" style={{ gap: '14px' }}>
+            <div className="field">
+              <label className="field-label">Default Mode</label>
+              <select
+                className="input"
+                disabled={!canWrite}
+                value={transformSettings.default_mode}
+                onChange={(e) => setTransformSettings({ ...transformSettings, default_mode: e.target.value })}
+              >
+                <option value="vm">vm — fresh VM context per execution</option>
+                <option value="vm-pool">vm-pool — per-organization pooled VM contexts</option>
+                <option value="isolated">isolated — pluggable hard-sandbox adapter</option>
+                <option value="disabled">disabled — disallow custom JS transforms</option>
+              </select>
+            </div>
+            <div className="field">
+              <label className="field-label">Max Pooled Contexts / Org</label>
+              <input type="number" className="input mono" disabled={!canWrite} min={1} max={64} value={transformSettings.vm_pool_max_per_org} onChange={(e) => setTransformSettings({ ...transformSettings, vm_pool_max_per_org: e.target.value })} />
+            </div>
+            <div className="field">
+              <label className="field-label">Max Uses Before Recycle</label>
+              <input type="number" className="input mono" disabled={!canWrite} min={1} max={100000} value={transformSettings.vm_pool_max_uses} onChange={(e) => setTransformSettings({ ...transformSettings, vm_pool_max_uses: e.target.value })} />
+            </div>
+            <div className="field">
+              <label className="field-label">Idle TTL (ms)</label>
+              <input type="number" className="input mono" disabled={!canWrite} min={5000} value={transformSettings.vm_pool_idle_ttl_ms} onChange={(e) => setTransformSettings({ ...transformSettings, vm_pool_idle_ttl_ms: e.target.value })} />
+            </div>
+            {poolStats && (
+              <div style={{ gridColumn: '1 / -1', fontSize: '12px', color: 'var(--text-secondary)' }}>
+                Pool stats: {poolStats.active_orgs} org(s) · {poolStats.total_contexts} context(s) · {poolStats.hits} hits · {poolStats.misses} misses · {poolStats.recycles} recycles · {poolStats.errors} errors
+              </div>
+            )}
+          </div>
+          {canWrite && (
+            <div className="card-footer">
+              <button type="submit" className="btn btn-primary btn-sm">Save Transform Settings</button>
+            </div>
+          )}
+        </form>
       )}
 
-      {activeTab === 'kafka' && (
-        <KafkaReplySettings readOnly={currentUser?.role !== 'admin' && Boolean(authEnabled)} />
+      {resolvedTab === 'smtp' && isSiteAdmin && (
+        <form onSubmit={handleSaveSmtp} className="card" style={{ maxWidth: '820px' }}>
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">SMTP Email (Invitations)</h2>
+              <p className="card-subtitle">Optional. Copyable one-time invitation links are always returned even if SMTP is disabled or fails.</p>
+            </div>
+          </div>
+          <div className="card-body form-grid-2" style={{ gap: '14px' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', gridColumn: '1 / -1' }}>
+              <input type="checkbox" checked={Boolean(smtp.enabled)} disabled={!canWrite} onChange={(e) => setSmtp({ ...smtp, enabled: e.target.checked })} />
+              Enable SMTP invitation emails
+            </label>
+            <div className="field"><label className="field-label">Host</label><input className="input mono" disabled={!canWrite} value={smtp.host} onChange={(e) => setSmtp({ ...smtp, host: e.target.value })} placeholder="smtp.example.com" /></div>
+            <div className="field"><label className="field-label">Port</label><input type="number" className="input mono" disabled={!canWrite} value={smtp.port} onChange={(e) => setSmtp({ ...smtp, port: e.target.value })} /></div>
+            <div className="field"><label className="field-label">Username</label><input className="input mono" disabled={!canWrite} value={smtp.username} onChange={(e) => setSmtp({ ...smtp, username: e.target.value })} /></div>
+            <div className="field"><label className="field-label">Password {smtp.has_password ? '(set — leave blank to keep)' : ''}</label><input type="password" className="input mono" disabled={!canWrite} value={smtp.password} onChange={(e) => setSmtp({ ...smtp, password: e.target.value })} /></div>
+            <div className="field"><label className="field-label">From Email</label><input className="input mono" disabled={!canWrite} value={smtp.from_email} onChange={(e) => setSmtp({ ...smtp, from_email: e.target.value })} placeholder="noreply@example.com" /></div>
+            <div className="field"><label className="field-label">App Base URL</label><input className="input mono" disabled={!canWrite} value={smtp.app_base_url} onChange={(e) => setSmtp({ ...smtp, app_base_url: e.target.value })} placeholder="https://hooks.example.com" /></div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', gridColumn: '1 / -1' }}>
+              <input type="checkbox" checked={Boolean(smtp.secure)} disabled={!canWrite} onChange={(e) => setSmtp({ ...smtp, secure: e.target.checked })} />
+              Use TLS/SSL (port 465)
+            </label>
+          </div>
+          {canWrite && (
+            <div className="card-footer" style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <input className="input" placeholder="Test recipient (optional)" value={smtpTestTo} onChange={(e) => setSmtpTestTo(e.target.value)} />
+                <button type="button" className="btn btn-secondary btn-sm" onClick={handleTestSmtp}>Test SMTP</button>
+              </div>
+              <button type="submit" className="btn btn-primary btn-sm">Save SMTP</button>
+            </div>
+          )}
+        </form>
       )}
 
-      {/* TAB 4: Data Retention */}
-      {activeTab === 'retention' && <RetentionSettings />}
-
-      {/* TAB 4: Backup & Restore */}
-      {activeTab === 'backup' && <BackupSettings key={activeWorkspaceSlug} />}
-
-      {/* TAB: Workspaces / Projects */}
-      {activeTab === 'workspaces' && (
-        <WorkspaceSettings
-          activeWorkspaceSlug={activeWorkspaceSlug}
-          isAdmin={!authEnabled || currentUser?.role === 'admin'}
-          onWorkspacesChanged={(nextSlug) => onWorkspacesChanged?.(nextSlug)}
-        />
-      )}
-
-      {/* TAB: Organization (members, invitations, pool subscriptions, audit log) */}
-      {activeTab === 'organization' && (
-        <OrganizationSettings user={currentUser ?? null} onChanged={onPasswordChanged} />
-      )}
-
-      {/* TAB: Site Admin Console */}
-      {activeTab === 'site-admin' && isSiteAdmin && (
-        <SiteAdminConsole user={currentUser ?? null} onImpersonationChanged={onPasswordChanged} />
-      )}
-
-      {/* TAB 5: Account & Password */}
-      {activeTab === 'account' && (
-        <AccountSettings user={currentUser ?? null} onPasswordChanged={onPasswordChanged} />
-      )}
-
-      {/* TAB 6: Local Users (env admin only) */}
-      {activeTab === 'users' && currentUser?.is_env_admin && <UserManagement />}
-      {activeTab === 'users' && !currentUser?.is_env_admin && (
-        <div className="banner banner-error">
-          <span>Only the env-defined admin (<code className="mono">HOOKRELAY_USERNAME</code>) can manage users.</span>
-        </div>
-      )}
-
-      {/* TAB 7: SSO / OIDC Providers (env admin only) */}
-      {activeTab === 'sso' && currentUser?.is_env_admin && <OidcProvidersSettings />}
-      {activeTab === 'sso' && !currentUser?.is_env_admin && (
-        <div className="banner banner-error">
-          <span>Only the env-defined admin (<code className="mono">HOOKRELAY_USERNAME</code>) can manage SSO providers.</span>
-        </div>
-      )}
-
-      {/* TAB 8: About */}
-      {activeTab === 'about' && <AboutSettings />}
+      {resolvedTab === 'sso' && isSiteAdmin && <OidcProvidersSettings />}
     </div>
   );
 }

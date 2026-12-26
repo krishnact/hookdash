@@ -178,7 +178,7 @@ The dashboard is a React 19 single-page app. The API serves `dashboard/dist` aft
 | Timeline, input, transform, attempts | `EventTimeline.tsx`, `EventInputDetails.tsx`, `EventTransformationDetails.tsx`, `EventAttemptsDetails.tsx` |
 | Sources, routers, endpoints | `SourceList.tsx`, `RouterList.tsx`, `EndpointList.tsx` and their form components |
 | Cron, analytics, diagnostics | `CronJobs.tsx`, `Analytics.tsx`, `Diagnostics.tsx` |
-| Users, SSO, tokens, settings | `UserManagement.tsx`, `OidcProvidersSettings.tsx`, `AuthTokens.tsx`, and the settings components |
+| Settings, Platform & Site Admin | `SettingsPage.tsx`, `OrganizationSettings.tsx`, `PlatformSettings.tsx`, `SiteAdminConsole.tsx`, `UserManagement.tsx`, `OidcProvidersSettings.tsx`, `AuthTokens.tsx` |
 
 ### PostgreSQL
 
@@ -189,7 +189,7 @@ PostgreSQL is the system of record. `src/db/connection.ts` opens the pool, appli
 | Routing | `workspaces`, `sources`, `routers`, `router_sources`, `router_endpoints`, `endpoints` |
 | Traffic | `events`, `deliveries`, `delivery_attempts`, `router_dedupe_keys` |
 | Operations | `settings`, `cron_jobs`, `cron_runs`, `worker_heartbeats`, `kafka_reply_outbox` |
-| Access | `users`, `user_sessions`, `user_workspaces`, `oidc_providers`, `user_identities`, `auth_tokens`, `source_auth_tokens` |
+| Access | `organizations`, `users`, `user_sessions`, `organization_memberships`, `organization_invitations`, `organization_pool_subscriptions`, `audit_logs`, `oidc_providers`, `user_identities`, `auth_tokens`, `source_auth_tokens` |
 
 SQL cron jobs use a separate role, `hookrelay_cron`, created by `src/db/cron-role.ts`. That role can delete only from `events`.
 
@@ -283,7 +283,7 @@ stateDiagram-v2
 | `dead` | Retries are exhausted, or an operator aborted the delivery |
 | `transform_failed` | A transform threw and the failure policy parked the payload |
 
-Each HTTP try is stored as a delivery attempt with request and response snapshots. If the endpoint has `kafka_reply_topic` and Kafka reply publishing is enabled in Settings or by `HOOKRELAY_KAFKA_BROKERS`, the worker publishes the final `success` or `dead` response to that topic, keyed by `event_id`.
+Each HTTP try is stored as a delivery attempt with request and response snapshots. If the endpoint has `kafka_reply_topic` and Kafka reply publishing is enabled in **Platform Settings → Kafka Reply** or by `HOOKRELAY_KAFKA_BROKERS`, the worker publishes the final `success` or `dead` response to that topic, keyed by `event_id`.
 
 ---
 

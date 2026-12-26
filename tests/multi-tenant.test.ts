@@ -31,7 +31,6 @@ describe('multi-organization architecture', () => {
   it('controls impersonation audit visibility via environment variable', () => {
     expect(showImpersonationToOrganizations({})).toBe(false);
     expect(showImpersonationToOrganizations({ HOOKRELAY_AUDIT_SHOW_IMPERSONATION_TO_ORGS: 'true' })).toBe(true);
-    expect(showImpersonationToOrganizations({ HOOKRELAY_AUDIT_SHOW_IMPERSONATION_TO_TENANTS: '1' })).toBe(true);
     expect(showImpersonationToOrganizations({ HOOKRELAY_AUDIT_SHOW_IMPERSONATION_TO_ORGS: 'false' })).toBe(false);
   });
 

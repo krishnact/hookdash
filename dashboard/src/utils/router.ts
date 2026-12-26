@@ -8,13 +8,19 @@ export type PageId =
   | 'cron'
   | 'diagnostics'
   | 'stats'
-  | 'retry';
+  | 'settings'
+  | 'platform'
+  | 'site-admin';
 
 export type DiagnosticsTab = 'overview' | 'queue' | 'workers';
-export type SettingsTab = 'retry' | 'worker' | 'limits' | 'kafka' | 'retention' | 'backup' | 'workspaces' | 'organization' | 'site-admin' | 'account' | 'users' | 'sso' | 'about';
+export type SettingsTab = 'organization' | 'workspaces' | 'backup' | 'account' | 'about';
+export type PlatformTab = 'retry' | 'worker' | 'limits' | 'kafka' | 'retention' | 'transforms' | 'smtp' | 'sso';
+export type SiteAdminTab = 'organizations' | 'pool' | 'users' | 'audit';
 
 export const DIAGNOSTICS_TABS: readonly DiagnosticsTab[] = ['overview', 'queue', 'workers'];
-export const SETTINGS_TABS: readonly SettingsTab[] = ['retry', 'worker', 'limits', 'kafka', 'retention', 'backup', 'workspaces', 'organization', 'site-admin', 'account', 'users', 'sso', 'about'];
+export const SETTINGS_TABS: readonly SettingsTab[] = ['organization', 'workspaces', 'backup', 'account', 'about'];
+export const PLATFORM_TABS: readonly PlatformTab[] = ['retry', 'worker', 'limits', 'kafka', 'retention', 'transforms', 'smtp', 'sso'];
+export const SITE_ADMIN_TABS: readonly SiteAdminTab[] = ['organizations', 'pool', 'users', 'audit'];
 
 export interface ParsedRoute {
   page: PageId;
@@ -82,13 +88,28 @@ export function parseLocation(pathname: string): ParsedRoute {
         subTab: tab && DIAGNOSTICS_TABS.includes(tab) ? tab : 'overview',
       };
     }
-    case 'settings':
-    case 'retry': {
+    case 'settings': {
       const tab = segments[1] as SettingsTab | undefined;
       return {
-        page: 'retry',
+        page: 'settings',
         eventId: null,
-        subTab: tab && SETTINGS_TABS.includes(tab) ? tab : 'retry',
+        subTab: tab && SETTINGS_TABS.includes(tab) ? tab : null,
+      };
+    }
+    case 'platform': {
+      const tab = segments[1] as PlatformTab | undefined;
+      return {
+        page: 'platform',
+        eventId: null,
+        subTab: tab && PLATFORM_TABS.includes(tab) ? tab : 'retry',
+      };
+    }
+    case 'site-admin': {
+      const tab = segments[1] as SiteAdminTab | undefined;
+      return {
+        page: 'site-admin',
+        eventId: null,
+        subTab: tab && SITE_ADMIN_TABS.includes(tab) ? tab : 'organizations',
       };
     }
     default:
@@ -112,10 +133,18 @@ export function buildPath(route: {
       ? `/diagnostics/${route.subTab}`
       : '/diagnostics';
   }
-  if (route.page === 'retry') {
+  if (route.page === 'settings') {
+    return route.subTab ? `/settings/${route.subTab}` : '/settings';
+  }
+  if (route.page === 'platform') {
     return route.subTab && route.subTab !== 'retry'
-      ? `/settings/${route.subTab}`
-      : '/settings';
+      ? `/platform/${route.subTab}`
+      : '/platform';
+  }
+  if (route.page === 'site-admin') {
+    return route.subTab && route.subTab !== 'organizations'
+      ? `/site-admin/${route.subTab}`
+      : '/site-admin';
   }
   if (route.page === 'endpoints') {
     return route.subTab ? `/endpoints/${encodeURIComponent(route.subTab)}` : '/endpoints';

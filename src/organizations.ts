@@ -87,13 +87,7 @@ export function serializeOrganization(row: OrganizationDbRow): Organization {
 }
 
 export function showImpersonationToOrganizations(env: NodeJS.ProcessEnv = process.env): boolean {
-  const raw = (
-    env.HOOKRELAY_AUDIT_SHOW_IMPERSONATION_TO_ORGS ??
-    env.HOOKRELAY_AUDIT_SHOW_IMPERSONATION_TO_TENANTS ??
-    ''
-  )
-    .trim()
-    .toLowerCase();
+  const raw = (env.HOOKRELAY_AUDIT_SHOW_IMPERSONATION_TO_ORGS ?? '').trim().toLowerCase();
   return raw === 'true' || raw === '1' || raw === 'yes';
 }
 

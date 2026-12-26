@@ -262,16 +262,6 @@ export async function importPortableEndpoints(
       'SELECT id, locked, unlocked_until, transform_script FROM endpoints WHERE workspace_id = $1 AND url = $2',
       [workspaceId, item.url.trim()],
     );
-    const domainId = parsedDomainId.value;
-    if (domainId) {
-      const profile = await db.query('SELECT 1 FROM users WHERE domain_id = $1', [domainId]);
-      if (!profile.rows[0]) {
-        skipped++;
-        errors.push(`Endpoint #${i + 1}: domain_id "${domainId}" does not match a user profile.`);
-        continue;
-      }
-    }
-
     if (existing.rows[0] && isArtifactLocked(existing.rows[0])) {
       skipped++;
       errors.push(`Endpoint #${i + 1}: endpoint "${item.url.trim()}" is locked; temporarily unlock it first.`);
@@ -321,7 +311,7 @@ export async function importPortableEndpoints(
              transform_script = $13, transform_failure_policy = $14, active = $15,
              connect_timeout_ms = $16, allow_insecure_tls = $17,
              name = $18, notes = $19, kafka_reply_topic = $21, dynamic = $22,
-             event_type = $23, domain_id = $24
+             event_type = $23
          WHERE id = $20`,
         [
           httpMethod.value,
@@ -347,7 +337,6 @@ export async function importPortableEndpoints(
           kafkaReplyTopic.value,
           item.dynamic === true ? 1 : 0,
           parsedEventType.value,
-          domainId,
         ],
       );
       invalidateTransformScript(existing.rows[0].transform_script);
@@ -360,8 +349,8 @@ export async function importPortableEndpoints(
            id, workspace_id, url, name, notes, http_method, event_filter, headers, timeout_ms, max_retries,
            rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy,
            batch_size, batch_window_ms, transform_script, transform_failure_policy, active, connect_timeout_ms, allow_insecure_tls, kafka_reply_topic,
-           dynamic, event_type, domain_id
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)`,
+           dynamic, event_type
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)`,
         [
           endpointId,
           workspaceId,
@@ -388,7 +377,6 @@ export async function importPortableEndpoints(
           kafkaReplyTopic.value,
           item.dynamic === true ? 1 : 0,
           parsedEventType.value,
-          domainId,
         ],
       );
       await attachEndpointToDefaultRouter(db, workspaceId, endpointId);
@@ -438,8 +426,9 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     const ws = await requireWorkspace(request, reply, db);
     if (!ws) return;
     const res = await db.query(
-      `SELECT e.*
+      `SELECT e.*, o.domain_id AS domain_id
        FROM endpoints e
+       LEFT JOIN organizations o ON o.id = e.organization_id
        WHERE e.workspace_id = $1
        ORDER BY e.created_at DESC`,
       [ws.id],
@@ -452,8 +441,9 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     const ws = await requireWorkspace(request, reply, db);
     if (!ws) return;
     const res = await db.query(
-      `SELECT e.*
+      `SELECT e.*, o.domain_id AS domain_id
        FROM endpoints e
+       LEFT JOIN organizations o ON o.id = e.organization_id
        WHERE e.workspace_id = $1
        ORDER BY e.url ASC`,
       [ws.id],
@@ -599,11 +589,11 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     const parsedEventType = parseEndpointEventType(body.event_type);
     if (!parsedEventType.ok) return reply.status(400).send({ error: parsedEventType.error });
     if (parsedDomainId.value && caller?.is_site_admin_org) {
-      const profile = await db.query(
-        'SELECT 1 FROM organizations WHERE LOWER(domain_id) = $1 UNION ALL SELECT 1 FROM users WHERE domain_id = $1 LIMIT 1',
+      const orgCheck = await db.query(
+        'SELECT 1 FROM organizations WHERE LOWER(domain_id) = $1 LIMIT 1',
         [parsedDomainId.value],
       );
-      if (!profile.rows[0]) {
+      if (!orgCheck.rows[0]) {
         return reply.status(400).send({ error: `Domain ID "${parsedDomainId.value}" does not match an organization.` });
       }
     }
@@ -661,8 +651,8 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         `INSERT INTO endpoints (
            id, organization_id, workspace_id, url, name, notes, http_method, event_filter, headers, timeout_ms, max_retries,
            rate_limit_count, rate_limit_window_sec, max_in_flight, initial_delay_ms, drain_policy, batch_size, batch_window_ms, transform_script, transform_failure_policy, active,
-           connect_timeout_ms, allow_insecure_tls, kafka_reply_topic, dynamic, event_type, domain_id
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)`,
+           connect_timeout_ms, allow_insecure_tls, kafka_reply_topic, dynamic, event_type
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)`,
         [
           id,
           ws.organization_id,
@@ -690,7 +680,6 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
           kafkaReplyTopic.value,
           body.dynamic === true ? 1 : 0,
           parsedEventType.value,
-          parsedDomainId.value,
         ],
       );
     } catch (err) {
@@ -702,7 +691,13 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     invalidateTransformScript(transformScript);
 
     await attachEndpointToDefaultRouter(db, ws.id, id);
-    const created = await db.query('SELECT * FROM endpoints WHERE id = $1', [id]);
+    const created = await db.query(
+      `SELECT e.*, o.domain_id AS domain_id
+       FROM endpoints e
+       LEFT JOIN organizations o ON o.id = e.organization_id
+       WHERE e.id = $1`,
+      [id],
+    );
     return serializeEndpoint(created.rows[0]);
   });
 
@@ -714,7 +709,10 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     const body = (request.body ?? {}) as any;
 
     const existingRes = await db.query(
-      'SELECT * FROM endpoints WHERE id = $1 AND workspace_id = $2',
+      `SELECT e.*, o.domain_id AS domain_id
+       FROM endpoints e
+       LEFT JOIN organizations o ON o.id = e.organization_id
+       WHERE e.id = $1 AND e.workspace_id = $2`,
       [id, ws.id],
     );
     const existing = existingRes.rows[0];
@@ -846,11 +844,11 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       : { ok: true as const, value: existing.event_type ?? null };
     if (!parsedEventType.ok) return reply.status(400).send({ error: parsedEventType.error });
     if (parsedDomainId.value && caller?.is_site_admin_org) {
-      const profile = await db.query(
-        'SELECT 1 FROM organizations WHERE LOWER(domain_id) = $1 UNION ALL SELECT 1 FROM users WHERE domain_id = $1 LIMIT 1',
+      const orgCheck = await db.query(
+        'SELECT 1 FROM organizations WHERE LOWER(domain_id) = $1 LIMIT 1',
         [parsedDomainId.value],
       );
-      if (!profile.rows[0]) {
+      if (!orgCheck.rows[0]) {
         return reply.status(400).send({ error: `Domain ID "${parsedDomainId.value}" does not match an organization.` });
       }
     }
@@ -862,7 +860,7 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
            rate_limit_window_sec = $8, max_in_flight = $9, initial_delay_ms = $10, drain_policy = $11, batch_size = $12, batch_window_ms = $13,
            transform_script = $14, transform_failure_policy = $15, active = $16, connect_timeout_ms = $17, allow_insecure_tls = $18,
            name = $19, notes = $20, kafka_reply_topic = $22, dynamic = $23,
-           event_type = $24, domain_id = $25
+           event_type = $24
        WHERE id = $21`,
       [
         nextUrl, nextHttpMethod, nextEventFilter, nextHeaders,
@@ -870,14 +868,20 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
         nextRateLimitWindow, nextMaxInFlight, nextInitialDelayMs, nextDrainPolicy, nextBatchSize, nextBatchWindowMs,
         nextTransformScript, nextFailurePolicy, nextActive, http.value.connectTimeoutMs, http.value.allowInsecureTls ? 1 : 0,
         nextName, nextNotes, id, nextKafkaReplyTopic, nextDynamic,
-        parsedEventType.value, parsedDomainId.value,
+        parsedEventType.value,
       ],
     );
     invalidateTransformScript(existing.transform_script);
     invalidateTransformScript(nextTransformScript);
     await invalidateRouteCache(ws.id);
 
-    const updated = await db.query('SELECT * FROM endpoints WHERE id = $1', [id]);
+    const updated = await db.query(
+      `SELECT e.*, o.domain_id AS domain_id
+       FROM endpoints e
+       LEFT JOIN organizations o ON o.id = e.organization_id
+       WHERE e.id = $1`,
+      [id],
+    );
     return serializeEndpoint(updated.rows[0]);
   });
 

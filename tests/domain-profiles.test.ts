@@ -78,12 +78,9 @@ describe('assigned read-only domain_id', () => {
   it('auto-assigns caller domain_id on POST and blocks non-admins from assigning another user domain_id', async () => {
     const query = vi.fn(async (sql: string) => {
       if (sql.includes('FROM workspaces')) {
-        return { rows: [{ id: 'ws_default', slug: 'default', name: 'Default', is_default: 1 }] };
+        return { rows: [{ id: 'ws_default', organization_id: 'org_acme', slug: 'default', name: 'Default', is_default: 1 }] };
       }
-      if (sql.includes('SELECT 1 FROM users WHERE domain_id')) {
-        return { rows: [{ '?column?': 1 }] };
-      }
-      if (sql.includes('SELECT * FROM endpoints WHERE id = $1')) {
+      if (sql.includes('FROM endpoints e') && sql.includes('WHERE e.id = $1')) {
         return {
           rows: [
             {
@@ -160,7 +157,7 @@ describe('assigned read-only domain_id', () => {
     });
     expect(created.statusCode).toBe(200);
     const insertCall = query.mock.calls.find(([sql]) => String(sql).includes('INSERT INTO endpoints'));
-    expect(insertCall?.[1][26]).toBe('dom_alice');
+    expect(insertCall?.[1][1]).toBe('org_acme');
 
     await app.close();
   });
@@ -170,7 +167,7 @@ describe('assigned read-only domain_id', () => {
       if (sql.includes('FROM workspaces')) {
         return { rows: [{ id: 'ws_default', slug: 'default', name: 'Default', is_default: 1 }] };
       }
-      if (sql.includes('FROM endpoints WHERE id = $1 AND workspace_id = $2')) {
+      if (sql.includes('FROM endpoints e') && sql.includes('WHERE e.id = $1 AND e.workspace_id = $2')) {
         return {
           rows: [
             {

@@ -35,7 +35,7 @@ sequenceDiagram
 
 ### Setup
 
-1. Configure Kafka reply publishing in **Settings → Kafka reply**, or set `HOOKRELAY_KAFKA_BROKERS` as the starting default. Use **Test connection** before relying on the first reply.
+1. Configure Kafka reply publishing in **Platform Settings → Kafka Reply**, or set `HOOKRELAY_KAFKA_BROKERS` as the starting default. Use **Test connection** before relying on the first reply.
 2. Create a source for App X and one endpoint for the HTTP service that should answer the call.
 3. Set `kafka_reply_topic` on that endpoint. App X can give each endpoint its own topic to segment traffic, or point several endpoints at the same topic.
 4. Keep retries low for this path, typically `max_retries` of 1 or 2, and set App X’s caller timeout a little longer than those attempts plus the endpoint timeout.

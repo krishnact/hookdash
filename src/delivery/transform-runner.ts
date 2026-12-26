@@ -39,7 +39,7 @@ function parseMode(raw: unknown): TransformSandboxMode {
 }
 
 export function readEnvTransformSandboxConfig(env: NodeJS.ProcessEnv = process.env): TransformSandboxConfig {
-  const maxPerOrg = Number(env.TRANSFORM_VM_POOL_MAX_PER_TENANT ?? env.TRANSFORM_VM_POOL_MAX_PER_ORG ?? '4');
+  const maxPerOrg = Number(env.TRANSFORM_VM_POOL_MAX_PER_ORG ?? '4');
   const maxUses = Number(env.TRANSFORM_VM_POOL_MAX_USES ?? '500');
   const idleTtlMs = Number(env.TRANSFORM_VM_POOL_IDLE_TTL_MS ?? '300000');
   return {

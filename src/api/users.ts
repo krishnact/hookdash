@@ -37,7 +37,7 @@ function serializeUser(row: any, workspaceIds: string[] = []) {
   return {
     id: row.id,
     username: row.username,
-    domain_id: row.domain_id ?? null,
+    email: row.email ?? null,
     display_name: row.display_name ?? null,
     role: row.role === 'admin' ? 'admin' : 'operator',
     active: Number(row.active) === 1,
@@ -47,23 +47,6 @@ function serializeUser(row: any, workspaceIds: string[] = []) {
     created_at: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
     updated_at: row.updated_at instanceof Date ? row.updated_at.toISOString() : row.updated_at,
   };
-}
-
-async function replaceUserWorkspaces(db: any, userId: string, workspaceIds: string[]): Promise<string[]> {
-  await db.query('DELETE FROM user_workspaces WHERE user_id = $1', [userId]);
-  if (workspaceIds.length === 0) return [];
-  const valid = await db.query(
-    'SELECT id FROM workspaces WHERE id = ANY($1::text[]) OR slug = ANY($1::text[])',
-    [workspaceIds],
-  );
-  const resolvedIds = valid.rows.map((r: any) => String(r.id));
-  for (const wsId of resolvedIds) {
-    await db.query(
-      'INSERT INTO user_workspaces (user_id, workspace_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
-      [userId, wsId],
-    );
-  }
-  return resolvedIds;
 }
 
 /**
@@ -83,20 +66,18 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
   // GET /api/users
   fastify.get('/', async () => {
     const res = await db.query(
-      `SELECT id, username, domain_id, display_name, role, active, must_change_password, last_login_at, created_at, updated_at
-       FROM users
-       ORDER BY created_at DESC`,
+      `SELECT u.id, u.username, u.email, u.display_name, u.active, u.must_change_password,
+              u.last_login_at, u.created_at, u.updated_at,
+              COALESCE(
+                (SELECT m.role FROM organization_memberships m
+                 WHERE m.user_id = u.id AND m.organization_id = 'org_default' LIMIT 1),
+                (SELECT m.role FROM organization_memberships m WHERE m.user_id = u.id LIMIT 1),
+                'operator'
+              ) AS role
+       FROM users u
+       ORDER BY u.created_at DESC`,
     );
-    const assignRes = await db.query<{ user_id: string; workspace_id: string }>(
-      'SELECT user_id, workspace_id FROM user_workspaces',
-    );
-    const byUser = new Map<string, string[]>();
-    for (const r of assignRes.rows) {
-      const list = byUser.get(r.user_id) ?? [];
-      list.push(r.workspace_id);
-      byUser.set(r.user_id, list);
-    }
-    return { users: res.rows.map((u) => serializeUser(u, byUser.get(u.id) ?? [])) };
+    return { users: res.rows.map((u) => serializeUser(u, [])) };
   });
 
   // POST /api/users
@@ -130,24 +111,25 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
 
     try {
       const res = await db.query(
-        `INSERT INTO users (id, username, domain_id, display_name, password_hash, role, active, must_change_password)
-         VALUES ($1, $2, $3, $4, $5, $6, 1, $7)
-         RETURNING id, username, domain_id, display_name, role, active, must_change_password, last_login_at, created_at, updated_at`,
+        `INSERT INTO users (id, username, display_name, password_hash, active, must_change_password)
+         VALUES ($1, $2, $3, $4, 1, $5)
+         RETURNING id, username, display_name, active, must_change_password, last_login_at, created_at, updated_at`,
         [
           id,
           username,
-          `dom_${nanoid(16).toLowerCase()}`,
           parsed.data.display_name || null,
           passwordHash,
-          parsed.data.role,
           parsed.data.must_change_password ? 1 : 0,
         ],
       );
+      await db.query(
+        `INSERT INTO organization_memberships (organization_id, user_id, role)
+         VALUES ('org_default', $1, $2)
+         ON CONFLICT (organization_id, user_id) DO UPDATE SET role = EXCLUDED.role, updated_at = NOW()`,
+        [id, parsed.data.role],
+      );
       invalidateUserCountCache();
-      const wsIds = parsed.data.workspace_ids
-        ? await replaceUserWorkspaces(db, id, parsed.data.workspace_ids)
-        : [];
-      return reply.status(201).send({ user: serializeUser(res.rows[0], wsIds) });
+      return reply.status(201).send({ user: serializeUser({ ...res.rows[0], role: parsed.data.role }, []) });
     } catch (err: any) {
       if (err?.code === '23505') {
         return reply.status(409).send({ error: `Username "${username}" already exists.` });
@@ -172,7 +154,6 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
 
     const displayName =
       parsed.data.display_name !== undefined ? parsed.data.display_name || null : current.display_name;
-    const role = parsed.data.role ?? current.role;
     const active = parsed.data.active !== undefined ? (parsed.data.active ? 1 : 0) : current.active;
     const mustChange =
       parsed.data.must_change_password !== undefined
@@ -183,28 +164,25 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
 
     const res = await db.query(
       `UPDATE users
-       SET display_name = $1, role = $2, active = $3, must_change_password = $4, updated_at = NOW()
-       WHERE id = $5
-       RETURNING id, username, domain_id, display_name, role, active, must_change_password, last_login_at, created_at, updated_at`,
-      [displayName, role, active, mustChange, id],
+       SET display_name = $1, active = $2, must_change_password = $3, updated_at = NOW()
+       WHERE id = $4
+       RETURNING id, username, display_name, active, must_change_password, last_login_at, created_at, updated_at`,
+      [displayName, active, mustChange, id],
     );
+
+    if (parsed.data.role) {
+      await db.query(
+        `UPDATE organization_memberships SET role = $1, updated_at = NOW()
+         WHERE user_id = $2 AND organization_id = 'org_default'`,
+        [parsed.data.role, id],
+      );
+    }
 
     if (active === 0) {
       await revokeAllUserSessions(db, id);
     }
 
-    let wsIds: string[];
-    if (parsed.data.workspace_ids !== undefined) {
-      wsIds = await replaceUserWorkspaces(db, id, parsed.data.workspace_ids);
-    } else {
-      const wsRes = await db.query<{ workspace_id: string }>(
-        'SELECT workspace_id FROM user_workspaces WHERE user_id = $1',
-        [id],
-      );
-      wsIds = wsRes.rows.map((r) => r.workspace_id);
-    }
-
-    return { user: serializeUser(res.rows[0], wsIds) };
+    return { user: serializeUser({ ...res.rows[0], role: parsed.data.role ?? 'operator' }, []) };
   });
 
   // POST /api/users/:id/reset-password
@@ -241,18 +219,11 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
   // DELETE /api/users/:id
   fastify.delete('/:id', async (request, reply) => {
     const { id } = request.params as { id: string };
-    const affected = await db.query<{ workspace_id: string }>(
-      `SELECT DISTINCT workspace_id
-       FROM endpoints
-       WHERE domain_id = (SELECT domain_id FROM users WHERE id = $1)`,
-      [id],
-    );
     const res = await db.query('DELETE FROM users WHERE id = $1 RETURNING id', [id]);
     if ((res.rowCount ?? 0) === 0) {
       return reply.status(404).send({ error: 'User not found.' });
     }
     await db.query('DELETE FROM user_saved_filters WHERE owner_key = $1', [`user:${id}`]);
-    await Promise.all(affected.rows.map((row) => invalidateRouteCache(row.workspace_id)));
     invalidateUserCountCache();
     return { ok: true };
   });

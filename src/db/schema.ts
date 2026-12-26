@@ -1,7 +1,6 @@
 /**
- * PostgreSQL 19 schema for hookrelay.
- * This is the single current schema. Recreate the database to apply it.
- * Statements stay idempotent so a restart against an already-created database is safe.
+ * PostgreSQL 19 schema for hookrelay (fresh multi-organization install).
+ * Statements stay idempotent so restarts against an already-created database are safe.
  */
 export const SCHEMA_SQL = `
 -- Organizations (top-level multi-tenant security & routing boundary)
@@ -73,7 +72,6 @@ CREATE TABLE IF NOT EXISTS endpoints (
   http_method TEXT NOT NULL DEFAULT 'POST',
   event_filter TEXT,
   event_type TEXT,
-  domain_id TEXT,
   headers TEXT,
   timeout_ms INTEGER NOT NULL DEFAULT 30000,
   connect_timeout_ms INTEGER NOT NULL DEFAULT 10000,
@@ -347,15 +345,12 @@ CREATE TABLE IF NOT EXISTS source_auth_tokens (
 CREATE INDEX IF NOT EXISTS idx_source_auth_tokens_token ON source_auth_tokens(token_id);
 
 -- Local database-backed users (identity only; roles & domain_id live on organizations/memberships)
--- Legacy columns role and domain_id are retained nullable for smooth upgrades from single-tenant DBs.
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   username TEXT NOT NULL UNIQUE,
   email TEXT,
-  domain_id TEXT,
   display_name TEXT,
   password_hash TEXT NOT NULL,
-  role TEXT NOT NULL DEFAULT 'operator' CHECK (role IN ('operator', 'admin')),
   active SMALLINT NOT NULL DEFAULT 1,
   must_change_password SMALLINT NOT NULL DEFAULT 0,
   last_login_at TIMESTAMPTZ,
@@ -365,7 +360,7 @@ CREATE TABLE IF NOT EXISTS users (
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_ci ON users(LOWER(email)) WHERE email IS NOT NULL;
 
--- Organization memberships (replaces user_workspaces as the multi-tenant RBAC boundary)
+-- Organization memberships (multi-organization RBAC boundary)
 CREATE TABLE IF NOT EXISTS organization_memberships (
   organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -456,16 +451,6 @@ CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_user_sessions_expires ON user_sessions(expires_at);
 CREATE INDEX IF NOT EXISTS idx_user_sessions_impersonated ON user_sessions(impersonated_organization_id)
   WHERE impersonated_organization_id IS NOT NULL;
-
--- Legacy per-user workspace assignments (superseded by organization_memberships)
-CREATE TABLE IF NOT EXISTS user_workspaces (
-  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  PRIMARY KEY (user_id, workspace_id)
-);
-
-CREATE INDEX IF NOT EXISTS idx_user_workspaces_workspace ON user_workspaces(workspace_id);
 
 -- Per-user saved Event Log filters (owner_key is 'user:<id>', 'env:<username>', or 'anon')
 CREATE TABLE IF NOT EXISTS user_saved_filters (
