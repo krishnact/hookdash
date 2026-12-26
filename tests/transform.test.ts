@@ -4,6 +4,9 @@ import {
   parseTransformDecisions,
   resolveDynamicEndpointUrl,
   validateDynamicEndpointUrl,
+  getTransformCacheStats,
+  invalidateTransformCache,
+  invalidateTransformScript,
   validateTransformScript,
 } from '../src/delivery/transform.js';
 
@@ -26,6 +29,33 @@ describe('Webhook forwarding transforms', () => {
     expect(() => validateDynamicEndpointUrl(`https://example.test/${'a'.repeat(2048)}`)).toThrow(/2048/);
   });
 
+  it('reuses compiled scripts and invalidates saved script sources', () => {
+    invalidateTransformCache();
+    const script = `return { payload: { ...payload, cached: true } };`;
+    const initial = getTransformCacheStats();
+
+    expect(validateTransformScript(script)).toBeNull();
+    expect(getTransformCacheStats().misses).toBe(initial.misses + 1);
+
+    applyTransform(script, {
+      body: '{}',
+      headers: {},
+      eventType: null,
+      sourceName: 'test',
+    });
+    expect(getTransformCacheStats().hits).toBe(initial.hits + 1);
+
+    invalidateTransformScript(script);
+    expect(getTransformCacheStats().entries).toBe(0);
+
+    applyTransform(script, {
+      body: '{}',
+      headers: {},
+      eventType: null,
+      sourceName: 'test',
+    });
+    expect(getTransformCacheStats().misses).toBe(initial.misses + 2);
+  });
   it('validates script syntax', () => {
     expect(validateTransformScript('return { payload: { ...payload, ok: true } };')).toBeNull();
     expect(validateTransformScript('return {{{')).not.toBeNull();

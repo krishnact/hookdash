@@ -1,0 +1,49 @@
+{
+  "format": "hookrelay-routers",
+  "version": 1,
+  "sources": [
+    {
+      "name": "github",
+      "provider": "github",
+      "allow_get": false,
+      "active": false
+    }
+  ],
+  "endpoints": [
+    {
+      "name": "openhands",
+      "url": "https://canvas.example.org/api/automation/v1/events/REPLACE_WORKSPACE_ID/github-relay",
+      "http_method": "POST",
+      "event_filter": [
+        "issues",
+        "pull_request",
+        "pull_request_review"
+      ],
+      "timeout_ms": 30000,
+      "connect_timeout_ms": 10000,
+      "allow_insecure_tls": false,
+      "max_retries": 8,
+      "max_in_flight": 5,
+      "drain_policy": "fifo",
+      "batch_size": null,
+      "batch_window_ms": null,
+      "transform_script": null,
+      "active": true
+    }
+  ],
+  "routers": [
+    {
+      "name": "default",
+      "is_default": true,
+      "active": true,
+      "event_filter": null,
+      "transform_script": null,
+      "source_names": [
+        "github"
+      ],
+      "endpoint_urls": [
+        "https://canvas.example.org/api/automation/v1/events/REPLACE_WORKSPACE_ID/github-relay"
+      ]
+    }
+  ]
+}

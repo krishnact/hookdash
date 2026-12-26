@@ -14,6 +14,7 @@ import { attachEndpointToDefaultRouter, attachSourceToDefaultRouter, ensureDefau
 import { invalidateRouteCache } from '../routing.js';
 import { parseTransformFailurePolicy } from '../delivery/transform-failure.js';
 import { parseKafkaReplyTopic } from '../delivery/kafka-reply.js';
+import { invalidateTransformCache } from '../delivery/transform.js';
 
 function toIso(val: Date | string | null | undefined): string | null {
   if (!val) return null;
@@ -764,6 +765,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
 
     invalidateAuthTokenCache();
     await invalidateRouteCache(ws.id);
+    invalidateTransformCache();
     if (summary.settings > 0) {
       const next = await getDeliverySettings(db, fastify.hookrelayConfig?.delivery).catch(() => null);
       if (next) settingsEvents.emit('settings:updated', next);

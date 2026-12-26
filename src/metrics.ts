@@ -2,6 +2,7 @@ import type { Pool } from 'pg';
 import { firstEligibleDueSql, retryBackoffDueSql } from './delivery/delay.js';
 import { getDeliverySettings } from './delivery/settings.js';
 import type { WalDiskSnapshot } from './ingestion/wal.js';
+import { getTransformCacheStats } from './delivery/transform.js';
 
 const DURATION_BUCKETS = [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10];
 
@@ -107,6 +108,14 @@ export async function renderPrometheusMetrics(ctx: MetricsSnapshotContext): Prom
   emitCounterMap('hookrelay_events_invalid_signature_total', 'Total incoming webhook requests rejected due to invalid signatures.', 'source', eventsInvalidSig);
   emitCounterMap('hookrelay_deliveries_total', 'Total webhook delivery attempts completed by resulting status.', 'status', deliveriesTotal);
   emitCounterMap('hookrelay_deliveries_rate_limited_total', 'Total webhook deliveries deferred due to endpoint rate limits.', 'endpoint_id', deliveriesRateLimited);
+
+  const transformCache = getTransformCacheStats();
+  emitGauge(lines, 'hookrelay_transform_cache_entries', 'Number of compiled transform scripts currently cached.', transformCache.entries);
+  emitGauge(lines, 'hookrelay_transform_cache_max_entries', 'Maximum number of compiled transform scripts retained in the cache.', transformCache.maxEntries);
+  emitCounter(lines, 'hookrelay_transform_cache_hits_total', 'Total compiled transform cache hits in this process session.', transformCache.hits);
+  emitCounter(lines, 'hookrelay_transform_cache_misses_total', 'Total compiled transform cache misses in this process session.', transformCache.misses);
+  emitCounter(lines, 'hookrelay_transform_cache_evictions_total', 'Total compiled transform cache evictions in this process session.', transformCache.evictions);
+  emitCounter(lines, 'hookrelay_transform_cache_invalidations_total', 'Total compiled transform cache invalidations in this process session.', transformCache.invalidations);
 
   lines.push('# HELP hookrelay_delivery_duration_seconds Outbound webhook delivery HTTP duration in seconds.');
   lines.push('# TYPE hookrelay_delivery_duration_seconds histogram');
