@@ -41,6 +41,7 @@
     "start": "node dist/index.js start",
     "seed:sample": "tsx scripts/seed-sample.ts",
     "org:create-admin": "node scripts/create-org-admin.mjs",
+    "site-admin:set": "node scripts/set-site-admin.mjs",
     "user:reset-password": "node scripts/reset-password.mjs",
     "lint": "eslint src/ --ext .ts",
     "typecheck": "tsc --noEmit",

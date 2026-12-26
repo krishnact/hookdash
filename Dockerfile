@@ -33,6 +33,7 @@ COPY --chown=node:node --from=builder /app/dist ./dist
 COPY --chown=node:node --from=builder /app/dashboard/dist ./dashboard/dist
 COPY --chown=node:node --from=builder /app/scripts/reset-password.mjs ./scripts/reset-password.mjs
 COPY --chown=node:node --from=builder /app/scripts/create-org-admin.mjs ./scripts/create-org-admin.mjs
+COPY --chown=node:node --from=builder /app/scripts/set-site-admin.mjs ./scripts/set-site-admin.mjs
 
 # curl is for in-container debugging (health checks, ingest, peer services).
 RUN apk add --no-cache curl

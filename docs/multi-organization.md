@@ -175,6 +175,40 @@ ADMIN_PASSWORD="StrongPassword123!" docker compose exec -T hookrelay \
 
 ---
 
+### Adding Users to the Site Admin Organization
+
+The dedicated `site-admin` organization (`org_site_admin`) manages the platform, all other organizations, common pool sources, and impersonation. It supports three roles: `super_admin`, `admin`, and `support`.
+
+#### Option A: CLI Script (create user, change role, or reset password)
+
+Use [`scripts/set-site-admin.mjs`](../scripts/set-site-admin.mjs) — interactive by default, or pass flags / `SITE_ADMIN_PASSWORD`:
+
+```bash
+# Fully interactive (prompts for any omitted options)
+npm run site-admin:set
+docker compose exec hookrelay node scripts/set-site-admin.mjs
+
+# Create a Site Admin super_admin non-interactively
+SITE_ADMIN_PASSWORD="StrongPassword123!" docker compose exec -T hookrelay \
+  node scripts/set-site-admin.mjs --email admin@example.com --role super_admin
+
+# Reset an existing Site Admin user's password (unlocks account & revokes sessions)
+SITE_ADMIN_PASSWORD="NewPassword123!" docker compose exec -T hookrelay \
+  node scripts/set-site-admin.mjs --email admin@example.com --reset-password --must-change
+```
+
+#### Option B: Dashboard UI (no CLI)
+
+1. Sign in as the Environment Admin (`HOOKRELAY_USERNAME` / `HOOKRELAY_PASSWORD`) or an existing Site Admin `super_admin`.
+2. Ensure your active organization is **Site Admin** (use the **Organization** dropdown in the sidebar if you belong to multiple orgs).
+3. Open **Operations → Settings → Organization → Invitations**.
+4. Enter the teammate's email, pick **`super_admin`**, **`admin`**, or **`support`**, and click **Send Invitation**.
+5. Copy the one-time `/invite/<token>` link (always shown even without SMTP) and have them accept it to set their password.
+
+> Only a `super_admin` (or `HOOKRELAY_USERNAME`) can add, modify, or remove members in the `site-admin` organization, and the last active `super_admin` cannot be removed or demoted.
+
+---
+
 ## Members & Invitations (SMTP + Copyable Links)
 
 - Organization admins manage teammates under **Settings → Organization → Members / Invitations**.
