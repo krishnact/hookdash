@@ -468,6 +468,18 @@ tar czf hookrelay-portable-$(date +%F).tar.gz data/ .env hookrelay.config.yml do
 
 Copy the archive to the new host, extract, update `SERVER_BIND_IP` in `.env` if needed, and run `docker compose up -d`.
 
+---
+
+## Multi-Organization, SMTP & Transform Sandbox
+
+See [Multi-Organization Architecture & Common Pool Routing](./multi-organization.md) for the full guide, role matrix, common pool vs. direct routing comparison, collision prevention, and environment variables (`SMTP_*`, `APP_BASE_URL`, `TRANSFORM_SANDBOX_MODE`, `TRANSFORM_VM_POOL_*`, `HOOKRELAY_AUDIT_SHOW_IMPERSONATION_TO_ORGS`).
+
+When testing a non-`main` branch with `docker-compose.yml`, override the build context URL (because `docker-compose.yml` defaults to `#main` on GitHub):
+
+```bash
+HOOKRELAY_REPO_URL=https://github.com/krishnact/hookrelay.git#feat/multi-tenant docker compose up -d --build
+```
+
 ### Migration Scripts (All Data)
 
 Use the bundled migration scripts to export/import PostgreSQL 19, the durable disk spool, and `hookrelay.config.yml` (auto-detects Docker Compose `postgres` or falls back to `DATABASE_URL`):

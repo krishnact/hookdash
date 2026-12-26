@@ -942,7 +942,10 @@ export class SegmentedWal {
     const workspaceSlug = (envelope.workspace_slug || 'default').trim().toLowerCase();
 
     const wsRes = await db.query<{ id: string; slug: string; organization_id: string }>(
-      'SELECT id, slug, organization_id FROM workspaces WHERE slug = $1 OR id = $1 LIMIT 1',
+      `SELECT id, slug, organization_id
+       FROM workspaces
+       WHERE id = $1 OR (organization_id = 'org_default' AND slug = $1)
+       LIMIT 1`,
       [workspaceSlug],
     );
     const workspace = wsRes.rows[0];

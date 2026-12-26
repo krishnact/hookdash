@@ -82,8 +82,7 @@ export async function resolveWorkspaceBySlug(
     : await db.query<{ id: string; slug: string; organization_id: string }>(
         `SELECT id, slug, organization_id
          FROM workspaces
-         WHERE LOWER(slug) = $1 OR LOWER(id) = $1
-         ORDER BY CASE WHEN organization_id = $2 THEN 0 ELSE 1 END
+         WHERE LOWER(id) = $1 OR (organization_id = $2 AND LOWER(slug) = $1)
          LIMIT 1`,
         [normalized, DEFAULT_ORG_ID],
       );

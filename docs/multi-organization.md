@@ -1,0 +1,222 @@
+# Multi-Organization Architecture & Common Pool Routing
+
+[Back to docs index](./README.md)
+
+HookRelay supports **multi-organization (multi-tenant) operation** with a two-level hierarchy:
+
+- **Organizations** are the **security, billing, routing, and membership boundary**. Every organization owns a unique, Site-Admin-managed `domain_id`.
+- **Workspaces** live *inside* an organization purely for **house-cleaning and grouping** (e.g., `orders`, `billing`, `sandbox`). Artifacts in one workspace can be linked and reused by routers/tokens in another workspace **of the same organization**, never across organizations.
+- A single dedicated **Site Admin** organization (`org_site_admin`, slug `site-admin`) manages the platform, all other organizations, common pool sources, global settings, SMTP, transform sandbox policy, and impersonation.
+
+```mermaid
+flowchart TB
+    SA["Site Admin Organization (is_site_admin = 1)"]
+    Pool["Common Pool Sources (/webhook/pool/:source)"]
+    SA --> Pool
+    OrgA["Organization: Acme (domain_id: acme)"]
+    OrgB["Organization: Beta (domain_id: beta)"]
+    OrgA --> Aws1["Workspace: default"]
+    OrgA --> Aws2["Workspace: orders"]
+    OrgB --> Bws1["Workspace: default"]
+    Pool -->|"domain_id=acme + event_type"| OrgA
+    Pool -->|"domain_id=beta + event_type"| OrgB
+```
+
+---
+
+## Common Pool Sources vs. Organization Routing
+
+This is the most important distinction in multi-organization HookRelay:
+
+| Concept | Direct Organization Sources & Routing | Common Pool Sources & Routing |
+|---|---|---|
+| **Who owns the source?** | A specific Organization (`visibility = 'organization'`) | Dedicated Site Admin Organization (`visibility = 'pool'`) |
+| **Ingestion URL** | `/webhook/:org/:workspace/:source` *(legacy: `/webhook/:source` / `/webhook/:workspace/:source` for `org_default`)* | `/webhook/pool/:source` |
+| **Who calls it?** | External sender pushing webhooks **exclusively for one organization** | A **shared upstream platform** (SaaS, payment hub, internal event bus) sending events for **many organizations** into one URL |
+| **Signature / Auth Token verification** | Verified against that organization's source secret/tokens | Verified **once** against the pool source secret/tokens; resulting `signature_valid` and `auth_token_valid` flags propagate to each routed copy |
+| **How is the target Organization chosen?** | Implicitly by the URL (`:org` and `:workspace`) | Explicitly by **`domain_id`** (query param `?domain_id=...` → header `x-hookrelay-domain-id` → JSON payload field `domain_id`) |
+| **How are target Endpoints chosen?** | Via **Routers** inside the organization (which link sources to endpoints across any of that organization's workspaces, with optional transforms & filters) | Via **`organization_pool_subscriptions`** and/or any active endpoint inside the target organization whose **`event_type`** matches the incoming event type (spanning **all** workspaces of that organization) |
+| **Event storage & isolation** | Stored directly on the organization's `events` table | Raw pool event stored in `org_site_admin` (tracking `routed` / `unrouted`); an **isolated event copy** (`origin_pool_event_id`) is inserted into each matching target organization workspace |
+| **If no endpoint matches / org unknown or suspended** | Normal zero-delivery event inside that organization | Raw pool event marked `pool_routing_status = 'unrouted'` with an explanatory `pool_routing_note` (visible only in **Site Admin → Common Pool**) |
+
+### When to use which?
+- Use **Direct Organization Sources + Routers** when each organization configures its own Stripe/GitHub/custom webhook URL, owns its signing secret, and runs its own router filters/transforms across its workspaces.
+- Use **Common Pool Sources** when one shared upstream sends events for *all* organizations to a single endpoint (e.g., `POST /webhook/pool/orders-pool?domain_id=acme`). You configure verification **once** in Site Admin, and HookRelay fans out isolated copies strictly to the organization owning `acme` across every matching active endpoint in that organization.
+
+### Common Pool routing precedence
+
+1. **`domain_id` extraction** (trimmed and lowercased):
+   1. Query string parameter: `?domain_id=<id>`
+   2. Request header: `x-hookrelay-domain-id`
+   3. Top-level JSON payload field: `domain_id`
+2. **`event_type` extraction**:
+   1. Top-level JSON payload aliases: `event_type`, `eventType`, `eventtype`, `EventType`
+   2. Otherwise the provider-extracted event type (header/parser)
+3. **Target resolution**:
+   - Must match an active organization via `LOWER(organizations.domain_id) = $1`.
+   - Unknown or `suspended` organizations are marked `unrouted`.
+4. **Endpoint matching inside the target organization**:
+   - Matches active `organization_pool_subscriptions` rows for `(pool_source_id, target_org.id, event_type)`.
+   - Also matches any active endpoint inside `target_org.id` with `endpoints.event_type = event_type` across **all** workspaces of that organization.
+   - Endpoints are deduplicated by `endpoint_id`, grouped by owning workspace, and each workspace receives its own isolated `events` row (with `origin_pool_event_id` pointing back to the raw pool event).
+
+---
+
+## How Source & Endpoint Collisions Are Prevented Between Organizations
+
+HookRelay prevents collisions across organizations at **five layers**:
+
+1. **Database uniqueness constraints** (`src/db/schema.ts`):
+   - `organizations.slug` is globally `UNIQUE`.
+   - `organizations.domain_id` is globally `UNIQUE` (case-insensitive index on `LOWER(domain_id)`).
+   - `workspaces` has `UNIQUE (organization_id, slug)` — so Org A and Org B can both have workspaces named `default` or `orders` without colliding.
+   - `sources` has `UNIQUE (workspace_id, name)` — Org A and Org B can both have a source named `stripe`.
+   - `endpoints` has `UNIQUE (workspace_id, url)` — Org A and Org B can both forward to `https://api.example.com/hook`.
+   - `routers`, `auth_tokens`, and `cron_jobs` are all `UNIQUE (workspace_id, name)`.
+2. **Collision-free ingestion URLs** (`src/ingestion/routes.ts`):
+   - **Organization-scoped direct route:** `/webhook/:organization/:workspace/:source` looks up `LOWER(o.slug) = $1 AND LOWER(w.slug) = $2` and resolves to the globally unique internal `workspace.id` (`ws_...`) before spooling/draining.
+   - **Common pool route:** `/webhook/pool/:source` is a static prefix matched ahead of `/webhook/:workspace/:source` and always resolves strictly to `ws_site_admin` (the Site Admin organization's default workspace).
+   - **Legacy 2-segment routes:** `/webhook/:source` and `/webhook/:workspace/:source` only match workspace **slugs inside `org_default`** (or an exact globally unique `ws_...` ID), so two non-default organizations with the same workspace slug can **never** collide or hijack each other's webhook path.
+3. **Strict `organization_id` ownership checks on artifact links**:
+   - Router membership (`router_sources`, `router_endpoints`) and auth token bindings (`source_auth_tokens`) verify `organization_id = $1` for every linked ID. Artifacts can be reused across workspaces **inside the same organization**, never across organizations.
+   - Pool subscriptions (`organization_pool_subscriptions`) verify that `pool_source.visibility = 'pool'` and that any linked `endpoint_id` or `router_id` belongs to the subscribing `organization_id`.
+4. **Isolated event & delivery copies + scoped real-time feeds**:
+   - Common pool fan-out creates a separate `events` row with `organization_id = target_org.id` for each matched workspace — an organization can never query, replay, or view another organization's events.
+   - SSE streams (`GET /api/stream`) are strictly keyed by the authenticated session's `organization_id` (plus optional workspace filter).
+5. **No `domain_id` spoofing**:
+   - `domain_id` belongs to the `organizations` table and is **read-only for organization members** (editable only by Site Admin).
+   - On `POST /api/endpoints` and `PUT /api/endpoints/:id`, non-Site-Admin callers cannot assign or change an endpoint to another organization's `domain_id` (`403`).
+
+> **Note:** Always use `/webhook/:org/:workspace/:source` for non-default organizations, and `/webhook/pool/:source` for common pool ingestion. Avoid naming a workspace `pool` in `org_default` since `/webhook/pool/:source` is reserved.
+
+---
+
+## Roles & Permissions
+
+### Site Admin Organization (`is_site_admin = 1`)
+
+| Capability | `super_admin` | `admin` | `support` |
+|---|---|---|---|
+| Manage Site Admin members & roles (incl. `super_admin`) | Yes | No | No |
+| Manage global users (`/api/users`) | Yes | No | No |
+| Platform settings (`/api/settings/*`), drain/resume (`/api/system/*`), OIDC providers | Yes | Yes | Read-only |
+| SMTP email & Transform Sandbox settings | Yes | Yes | Read-only |
+| SQL cron jobs (`target_type = 'sql'`) | Yes | Yes | No |
+| Create/edit/suspend Organizations & edit `domain_id` / `transform_mode` | Yes | Yes | Read-only |
+| Delete non-default standard Organizations | Yes | No | No |
+| Manage common pool sources & view raw pool events | Yes | Yes | Read-only |
+| View worker pods (`worker_heartbeats`), global diagnostics & global audit logs | Yes | Yes | Yes |
+| Impersonate any standard Organization as `admin` or `operator` (full write, audited) | Yes | Yes | Yes |
+
+### Standard Organization (`is_site_admin = 0`)
+
+| Capability | `admin` | `operator` |
+|---|---|---|
+| Access **all workspaces & artifacts** inside their organization | Yes | Yes *(mutations audit-logged)* |
+| Create/edit/delete unlocked sources & endpoints | Yes | Yes |
+| Manage routers, auth tokens, HTTP/webhook cron jobs | Yes | No |
+| Lock/unlock artifacts, export/import organization backup & secrets | Yes | No |
+| Retry/replay/cancel events, preview/test transforms | Yes | Yes |
+| Workspace house-cleaning CRUD inside the organization | Yes | No |
+| Manage common pool subscriptions | Yes | Read-only |
+| View organization `domain_id` | Read-only | Read-only |
+| Manage organization **Members** (`admin` / `operator`) & **Invitations** | Yes | No |
+| View organization audit log *(impersonation entries gated by ENV)* | Yes | No |
+| Access Site Admin APIs, global settings, SQL cron, or edit `domain_id` | No | No |
+
+### Safety Invariants
+- The **Site Admin** organization cannot be deleted, suspended, or impersonated.
+- The **default** organization (`org_default`) cannot be deleted.
+- You cannot remove or demote the **last active `super_admin`** in `org_site_admin`.
+- You cannot remove or demote the **last active `admin`** in a standard organization (unless done by Site Admin).
+- `HOOKRELAY_USERNAME` / `HOOKRELAY_PASSWORD` remains a break-glass `super_admin` in `org_site_admin`.
+
+---
+
+## Members & Invitations (SMTP + Copyable Links)
+
+- Organization admins manage teammates under **Settings → Organization → Members / Invitations**.
+- **Invitations** generate a 32-byte cryptographically random token and store only its SHA-256 hash (`token_hash`).
+- **One-time copyable invite links are always returned** in the API response and displayed in the UI — even when SMTP is disabled or fails to send.
+- If **SMTP** is configured (via env vars or **Settings → Site Admin → SMTP Email**), HookRelay also emails the invitation link automatically and records `email_sent_at` (or `email_error`).
+- Pending invitations can be **resent** (rotates the token hash and extends expiry by 7 days) or **revoked** (`status = 'revoked'`).
+- Public acceptance (`/invite/:token`) atomically transitions `status = 'pending' → 'accepted'` (preventing double-accept races) and supports both already signed-in users and new account signup.
+- Removing a member immediately clears active sessions targeting that organization (and any active impersonations if removed from Site Admin).
+
+---
+
+## Impersonation
+
+- Stored **server-side** on `user_sessions` (never client headers or writable cookies). Requires a DB session cookie (`u.*`); Basic Auth cannot impersonate.
+- Available to Site Admin `super_admin`, `admin`, and `support` for **any standard organization**, choosing either `admin` or `operator` role (full write access for the chosen role, optional reason, TTL 5–240 min, default 60 min).
+- Guards:
+  - Cannot impersonate the Site Admin organization.
+  - Cannot chain impersonation (must exit current impersonation first).
+  - While impersonating, effective `is_site_admin_org` is `false` — Site Admin APIs and SQL cron are blocked (except `DELETE /api/admin/impersonation`, which is always allowed).
+  - Suspending an organization immediately terminates active impersonations targeting it.
+- A persistent banner in the dashboard header displays the impersonated organization, `domain_id`, role, expiration time, and **Exit Impersonation**.
+- Every action taken during impersonation records the real `actor_user_id`, `impersonated_organization_id`, and `impersonated_role` in `audit_logs`.
+- Visibility of impersonation entries in organization-facing audit logs is controlled by **`HOOKRELAY_AUDIT_SHOW_IMPERSONATION_TO_ORGS`** (default `false`; always visible in Site Admin).
+
+---
+
+## Transform Sandbox Modes & Per-Organization VM Pools
+
+Configure globally via `TRANSFORM_SANDBOX_MODE` (or **Settings → Site Admin → Transform Sandbox**) and optionally override per organization (`organizations.transform_mode`):
+
+| Mode | Behavior | Trade-off |
+|---|---|---|
+| `vm` *(default)* | Fresh Node `vm.createContext(...)` per delivery | Simple baseline; reloads Lodash/Day.js on each run that uses them |
+| `vm-pool` | Reuses a bounded pool of `vm.Context` instances **per organization**, pre-loading Lodash/Day.js once and clearing per-invocation globals after each run | Much lower CPU overhead for high-volume orgs; recycles on max uses, idle TTL, or error/timeout *(note: Node `vm` is still not a hard boundary against hostile JS)* |
+| `isolated` | Delegates to a pluggable adapter registered via `registerIsolatedTransformAdapter(...)` (fails closed with an error if none is registered) | Highest security tier for untrusted organization JS (e.g., `isolated-vm` or dedicated worker/subprocess) |
+| `disabled` | Rejects custom JS transform execution | Zero JS execution surface |
+
+Live pool diagnostics (`active_orgs`, `total_contexts`, `hits`, `misses`, `recycles`, `errors`) are visible in **Settings → Site Admin → Transform Sandbox**.
+
+---
+
+## Environment Variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `HOOKRELAY_AUDIT_SHOW_IMPERSONATION_TO_ORGS` | `false` | Show impersonation entries inside organization audit logs (`true` / `1` / `yes`). Always visible to Site Admin. |
+| `TRANSFORM_SANDBOX_MODE` | `vm` | Default transform mode: `disabled`, `vm`, `vm-pool`, or `isolated`. |
+| `TRANSFORM_VM_POOL_MAX_PER_TENANT` | `4` | Max cached VM contexts per organization in `vm-pool` mode (alias: `TRANSFORM_VM_POOL_MAX_PER_ORG`). |
+| `TRANSFORM_VM_POOL_MAX_USES` | `500` | Executions before a pooled VM context is recycled. |
+| `TRANSFORM_VM_POOL_IDLE_TTL_MS` | `300000` | Idle TTL (ms) before a pooled VM context is evicted. |
+| `SMTP_HOST` | `""` | SMTP server hostname for invitation emails. |
+| `SMTP_PORT` | `587` | SMTP port (`465` enables TLS automatically). |
+| `SMTP_SECURE` | `false` | Use implicit TLS/SSL (`true` / `1` / `yes`). |
+| `SMTP_USER` | `""` | Optional SMTP username. |
+| `SMTP_PASS` | `""` | Optional SMTP password. |
+| `SMTP_FROM` | `$SMTP_USER` | Sender email address for invitations. |
+| `APP_BASE_URL` | *(request host)* | Public base URL used in generated `/invite/:token` links (e.g., `https://hooks.example.com`). |
+| `HOOKRELAY_REPO_URL` | `...#main` | Used by `docker-compose.yml` build context — override to test a branch (e.g., `https://github.com/krishnact/hookrelay.git#feat/multi-tenant`). |
+
+---
+
+## API Endpoint Summary
+
+### Auth & Context
+- `GET /api/auth/me` — includes `organization_id`, `organization_slug`, `organization_name`, `organization_domain_id`, `is_site_admin_org`, `org_role`, `memberships[]`, and `impersonation`.
+- `POST /api/auth/switch-organization` — `{ organization_id }` switches the session's active organization.
+- `GET /api/auth/domain-profiles` — returns only the active organization's `{ display_name, domain_id }`.
+
+### Site Admin (`/api/admin/*`, requires `is_site_admin_org`)
+- `GET/POST /api/admin/organizations`, `PUT/DELETE /api/admin/organizations/:id`
+- `POST /api/admin/impersonation`, `DELETE /api/admin/impersonation`
+- `GET/POST /api/admin/pool-sources`, `GET /api/admin/pool-events`
+- `GET /api/admin/audit-logs`
+- `GET/PUT /api/admin/smtp`, `POST /api/admin/smtp/test`
+- `GET/PUT /api/admin/transform-settings`
+
+### Organization Management (`/api/organizations/:orgId/*`)
+- `GET/PUT /api/organizations/:orgId` *(name only; `domain_id` is Site Admin only)*
+- `GET /api/organizations/:orgId/members`, `PUT/DELETE /api/organizations/:orgId/members/:userId`
+- `GET/POST /api/organizations/:orgId/invitations`, `POST .../resend`, `POST .../revoke`
+- `GET/POST /api/organizations/:orgId/pool-subscriptions`, `DELETE .../:subId`
+- `GET /api/organizations/:orgId/audit-logs`
+
+### Public Invitation Acceptance
+- `GET /api/invitations/:token` — non-sensitive invite preview.
+- `POST /api/invitations/:token/accept` — atomic acceptance for signed-in users or new account signup.
