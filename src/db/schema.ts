@@ -4,24 +4,47 @@
  * Statements stay idempotent so a restart against an already-created database is safe.
  */
 export const SCHEMA_SQL = `
--- Workspaces / Projects (top-level segmentation boundary)
-CREATE TABLE IF NOT EXISTS workspaces (
+-- Organizations (top-level multi-tenant security & routing boundary)
+CREATE TABLE IF NOT EXISTS organizations (
   id TEXT PRIMARY KEY,
   slug TEXT NOT NULL UNIQUE,
   name TEXT NOT NULL,
-  description TEXT,
-  is_default SMALLINT NOT NULL DEFAULT 0,
+  domain_id TEXT NOT NULL UNIQUE,
+  is_site_admin SMALLINT NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended')),
+  transform_mode TEXT CHECK (transform_mode IN ('disabled', 'vm', 'vm-pool', 'isolated')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS idx_organizations_domain_id_ci ON organizations(LOWER(domain_id));
+CREATE UNIQUE INDEX IF NOT EXISTS idx_organizations_single_site_admin ON organizations(is_site_admin) WHERE is_site_admin = 1;
+
+-- Workspaces / Projects (house-cleaning groups inside an organization)
+CREATE TABLE IF NOT EXISTS workspaces (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL DEFAULT 'org_default' REFERENCES organizations(id) ON DELETE CASCADE,
+  slug TEXT NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT,
+  is_default SMALLINT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (organization_id, slug)
+);
+
+CREATE INDEX IF NOT EXISTS idx_workspaces_org ON workspaces(organization_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_workspaces_org_default ON workspaces(organization_id) WHERE is_default = 1;
+
 -- Webhook sources / providers
 CREATE TABLE IF NOT EXISTS sources (
   id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL DEFAULT 'org_default' REFERENCES organizations(id) ON DELETE CASCADE,
   workspace_id TEXT NOT NULL DEFAULT 'ws_default' REFERENCES workspaces(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
   notes TEXT,
   provider TEXT NOT NULL DEFAULT 'generic',
+  visibility TEXT NOT NULL DEFAULT 'organization' CHECK (visibility IN ('organization', 'pool')),
   signing_secret TEXT,
   rate_limit_count INTEGER,
   rate_limit_window_sec INTEGER,
@@ -35,12 +58,14 @@ CREATE TABLE IF NOT EXISTS sources (
   UNIQUE (workspace_id, name)
 );
 
+CREATE INDEX IF NOT EXISTS idx_sources_org ON sources(organization_id);
 CREATE INDEX IF NOT EXISTS idx_sources_workspace ON sources(workspace_id);
 CREATE INDEX IF NOT EXISTS idx_sources_workspace_active ON sources(workspace_id, active);
 
 -- Forwarding endpoints
 CREATE TABLE IF NOT EXISTS endpoints (
   id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL DEFAULT 'org_default' REFERENCES organizations(id) ON DELETE CASCADE,
   workspace_id TEXT NOT NULL DEFAULT 'ws_default' REFERENCES workspaces(id) ON DELETE CASCADE,
   url TEXT NOT NULL,
   name TEXT,
@@ -76,14 +101,17 @@ CREATE TABLE IF NOT EXISTS endpoints (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE INDEX IF NOT EXISTS idx_endpoints_org ON endpoints(organization_id);
+CREATE INDEX IF NOT EXISTS idx_endpoints_org_event_type ON endpoints(organization_id, event_type) WHERE event_type IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_endpoints_workspace ON endpoints(workspace_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_endpoints_workspace_url ON endpoints(workspace_id, url);
 CREATE INDEX IF NOT EXISTS idx_endpoints_workspace_active ON endpoints(workspace_id, active);
 CREATE INDEX IF NOT EXISTS idx_endpoints_circuit_open ON endpoints(circuit_state) WHERE circuit_state = 'open';
 
--- Routers map many sources to many endpoints and may transform payloads
+-- Routers map many sources to many endpoints (across workspaces within the same organization) and may transform payloads
 CREATE TABLE IF NOT EXISTS routers (
   id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL DEFAULT 'org_default' REFERENCES organizations(id) ON DELETE CASCADE,
   workspace_id TEXT NOT NULL DEFAULT 'ws_default' REFERENCES workspaces(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
   notes TEXT,
@@ -100,6 +128,7 @@ CREATE TABLE IF NOT EXISTS routers (
   UNIQUE (workspace_id, name)
 );
 
+CREATE INDEX IF NOT EXISTS idx_routers_org ON routers(organization_id);
 CREATE INDEX IF NOT EXISTS idx_routers_workspace ON routers(workspace_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_routers_workspace_default ON routers(workspace_id) WHERE is_default = 1;
 CREATE INDEX IF NOT EXISTS idx_routers_workspace_active ON routers(workspace_id, active);
@@ -125,8 +154,12 @@ CREATE INDEX IF NOT EXISTS idx_router_endpoints_endpoint ON router_endpoints(end
 -- Incoming webhook events
 CREATE TABLE IF NOT EXISTS events (
   id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL DEFAULT 'org_default' REFERENCES organizations(id) ON DELETE CASCADE,
   workspace_id TEXT NOT NULL DEFAULT 'ws_default' REFERENCES workspaces(id) ON DELETE CASCADE,
   source_id TEXT NOT NULL REFERENCES sources(id),
+  origin_pool_event_id TEXT REFERENCES events(id) ON DELETE SET NULL,
+  pool_routing_status TEXT,
+  pool_routing_note TEXT,
   event_type TEXT,
   headers TEXT NOT NULL,
   body TEXT NOT NULL,
@@ -137,6 +170,7 @@ CREATE TABLE IF NOT EXISTS events (
   received_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE INDEX IF NOT EXISTS idx_events_org_received ON events(organization_id, received_at DESC);
 CREATE INDEX IF NOT EXISTS idx_events_received ON events(received_at);
 CREATE INDEX IF NOT EXISTS idx_events_workspace_received ON events(workspace_id, received_at DESC);
 CREATE INDEX IF NOT EXISTS idx_events_source ON events(source_id);
@@ -230,6 +264,7 @@ CREATE TABLE IF NOT EXISTS settings (
 -- Scheduled cron jobs (HTTP, internal webhook, or PostgreSQL script)
 CREATE TABLE IF NOT EXISTS cron_jobs (
   id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL DEFAULT 'org_default' REFERENCES organizations(id) ON DELETE CASCADE,
   workspace_id TEXT NOT NULL DEFAULT 'ws_default' REFERENCES workspaces(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
   schedule TEXT NOT NULL,
@@ -288,6 +323,7 @@ CREATE INDEX IF NOT EXISTS idx_worker_heartbeats_seen ON worker_heartbeats(last_
 -- Named source auth tokens (many-to-many with sources)
 CREATE TABLE IF NOT EXISTS auth_tokens (
   id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL DEFAULT 'org_default' REFERENCES organizations(id) ON DELETE CASCADE,
   workspace_id TEXT NOT NULL DEFAULT 'ws_default' REFERENCES workspaces(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
   token_hash TEXT NOT NULL UNIQUE,
@@ -310,14 +346,13 @@ CREATE TABLE IF NOT EXISTS source_auth_tokens (
 
 CREATE INDEX IF NOT EXISTS idx_source_auth_tokens_token ON source_auth_tokens(token_id);
 
--- Local database-backed users (roles: operator | admin)
--- Env-defined HOOKRELAY_USERNAME/HOOKRELAY_PASSWORD acts as super-admin and is the only principal allowed to manage users.
--- Note: endpoints_domain_id_fkey (ON UPDATE CASCADE ON DELETE SET NULL) is added in applySchema()
--- because endpoints is declared before users.
+-- Local database-backed users (identity only; roles & domain_id live on organizations/memberships)
+-- Legacy columns role and domain_id are retained nullable for smooth upgrades from single-tenant DBs.
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   username TEXT NOT NULL UNIQUE,
-  domain_id TEXT NOT NULL UNIQUE,
+  email TEXT,
+  domain_id TEXT,
   display_name TEXT,
   password_hash TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'operator' CHECK (role IN ('operator', 'admin')),
@@ -328,19 +363,101 @@ CREATE TABLE IF NOT EXISTS users (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_ci ON users(LOWER(email)) WHERE email IS NOT NULL;
+
+-- Organization memberships (replaces user_workspaces as the multi-tenant RBAC boundary)
+CREATE TABLE IF NOT EXISTS organization_memberships (
+  organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('super_admin', 'admin', 'support', 'operator')),
+  invited_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (organization_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_org_memberships_user ON organization_memberships(user_id);
+
+-- Organization member invitations (token_hash stores SHA-256 of the opaque invite token)
+CREATE TABLE IF NOT EXISTS organization_invitations (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('super_admin', 'admin', 'support', 'operator')),
+  token_hash TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'revoked', 'expired')),
+  invited_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  accepted_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  email_sent_at TIMESTAMPTZ,
+  email_error TEXT,
+  expires_at TIMESTAMPTZ NOT NULL,
+  revoked_at TIMESTAMPTZ,
+  accepted_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_org_invitations_pending_email
+  ON organization_invitations(organization_id, LOWER(email)) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS idx_org_invitations_org ON organization_invitations(organization_id, created_at DESC);
+
+-- Organization subscriptions to common-pool sources (owned by the site_admin organization)
+CREATE TABLE IF NOT EXISTS organization_pool_subscriptions (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  pool_source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+  event_type TEXT NOT NULL,
+  endpoint_id TEXT REFERENCES endpoints(id) ON DELETE CASCADE,
+  router_id TEXT REFERENCES routers(id) ON DELETE SET NULL,
+  active SMALLINT NOT NULL DEFAULT 1,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_org_pool_subs_lookup
+  ON organization_pool_subscriptions(pool_source_id, organization_id, event_type)
+  WHERE active = 1;
+CREATE INDEX IF NOT EXISTS idx_org_pool_subs_org
+  ON organization_pool_subscriptions(organization_id);
+
+-- Audit logs (impersonation, organization/member/invite changes, and operator/admin mutations)
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id TEXT PRIMARY KEY,
+  actor_user_id TEXT,
+  impersonated_organization_id TEXT REFERENCES organizations(id) ON DELETE SET NULL,
+  impersonated_role TEXT,
+  target_organization_id TEXT REFERENCES organizations(id) ON DELETE SET NULL,
+  action TEXT NOT NULL,
+  resource_type TEXT,
+  resource_id TEXT,
+  metadata TEXT,
+  ip TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_target_org ON audit_logs(target_organization_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_actor ON audit_logs(actor_user_id, created_at DESC);
+
 -- Opaque server-side user sessions (only SHA-256 hash of cookie token is stored)
 CREATE TABLE IF NOT EXISTS user_sessions (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   token_hash TEXT NOT NULL UNIQUE,
+  active_organization_id TEXT REFERENCES organizations(id) ON DELETE SET NULL,
+  impersonated_organization_id TEXT REFERENCES organizations(id) ON DELETE SET NULL,
+  impersonated_role TEXT CHECK (impersonated_role IN ('admin', 'operator')),
+  impersonation_started_at TIMESTAMPTZ,
+  impersonation_expires_at TIMESTAMPTZ,
+  impersonation_reason TEXT,
   expires_at TIMESTAMPTZ NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_user_sessions_expires ON user_sessions(expires_at);
+CREATE INDEX IF NOT EXISTS idx_user_sessions_impersonated ON user_sessions(impersonated_organization_id)
+  WHERE impersonated_organization_id IS NOT NULL;
 
--- Optional per-user workspace assignments (0 rows = unrestricted access to all workspaces for operators)
+-- Legacy per-user workspace assignments (superseded by organization_memberships)
 CREATE TABLE IF NOT EXISTS user_workspaces (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
@@ -353,6 +470,7 @@ CREATE INDEX IF NOT EXISTS idx_user_workspaces_workspace ON user_workspaces(work
 -- Per-user saved Event Log filters (owner_key is 'user:<id>', 'env:<username>', or 'anon')
 CREATE TABLE IF NOT EXISTS user_saved_filters (
   id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL DEFAULT 'org_default' REFERENCES organizations(id) ON DELETE CASCADE,
   workspace_id TEXT NOT NULL DEFAULT 'ws_default' REFERENCES workspaces(id) ON DELETE CASCADE,
   owner_key TEXT NOT NULL,
   name TEXT NOT NULL,

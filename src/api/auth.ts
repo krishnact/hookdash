@@ -1,7 +1,6 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
-import { invalidateRouteCache } from '../routing.js';
-import { domainIdSchema } from '../config/schema.js';
+import { getUserOrganizationMemberships } from '../organizations.js';
 import {
   authenticateCredentials,
   buildAnonymousUser,
@@ -16,6 +15,7 @@ import {
   revokeDbSessionByToken,
   SESSION_COOKIE_NAME,
   setSessionCookie,
+  sha256Hex,
   validatePassword,
   verifyPassword,
   OIDC_PASSWORD_SENTINEL,
@@ -31,8 +31,8 @@ const changePasswordSchema = z.object({
   new_password: z.string().min(8, 'New password must be at least 8 characters').max(128),
 });
 
-const updateProfileSchema = z.object({
-  domain_id: domainIdSchema,
+const switchOrgSchema = z.object({
+  organization_id: z.string().trim().min(1),
 });
 
 // Simple per-IP login brute-force protection (10 failed attempts / 15 min)
@@ -87,53 +87,60 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
     };
   });
 
+  // Returns only the active organization's domain profile (domain_id is organization-owned).
   fastify.get('/domain-profiles', async (request) => {
     const user = request.authUser;
-    if (!user || !user.domain_id) {
+    if (!user || !user.organization_domain_id) {
       return { profiles: [] };
     }
     return {
-      profiles: [{ display_name: user.display_name, domain_id: user.domain_id }],
+      profiles: [{ display_name: user.organization_name, domain_id: user.organization_domain_id }],
     };
   });
 
-  fastify.put('/profile', async (request, reply) => {
+  // POST /api/auth/switch-organization — switches the session's active organization (must be a member)
+  fastify.post('/switch-organization', async (request, reply) => {
     const user = request.authUser;
     if (!user || user.is_env_admin || user.id === 'anon') {
-      return reply.status(400).send({ error: 'A local user profile is required to configure a domain ID.' });
+      return reply.status(400).send({ error: 'Organization switching requires a local user session.' });
+    }
+    if (user.impersonation?.active) {
+      return reply.status(409).send({ error: 'Exit impersonation before switching organizations.' });
     }
 
-    const parsed = updateProfileSchema.safeParse(request.body ?? {});
+    const parsed = switchOrgSchema.safeParse(request.body ?? {});
     if (!parsed.success) {
-      return reply.status(400).send({ error: parsed.error.errors.map((e) => e.message).join('; ') });
+      return reply.status(400).send({ error: 'organization_id is required.' });
     }
 
-    const domainId = parsed.data.domain_id.toLowerCase();
-    try {
-      const updated = await db.query<{ domain_id: string }>(
-        `UPDATE users
-         SET domain_id = $1, updated_at = NOW()
-         WHERE id = $2
-         RETURNING domain_id`,
-        [domainId, user.id],
-      );
-      if (!updated.rows[0]) {
-        return reply.status(404).send({ error: 'User profile not found.' });
-      }
-      const affected = await db.query<{ workspace_id: string }>(
-        `SELECT DISTINCT workspace_id
-         FROM endpoints
-         WHERE domain_id = $1`,
-        [updated.rows[0].domain_id],
-      );
-      await Promise.all(affected.rows.map((row) => invalidateRouteCache(row.workspace_id)));
-      return { domain_id: updated.rows[0].domain_id };
-    } catch (err) {
-      if ((err as { code?: string }).code === '23505') {
-        return reply.status(409).send({ error: `Domain ID "${domainId}" is already assigned to another user.` });
-      }
-      throw err;
+    const memberships = await getUserOrganizationMemberships(db, user.id);
+    const target = memberships.find(
+      (m) =>
+        m.organization_id === parsed.data.organization_id ||
+        m.organization_slug.toLowerCase() === parsed.data.organization_id.toLowerCase(),
+    );
+    if (!target) {
+      return reply.status(403).send({ error: 'You are not a member of that organization.' });
     }
+
+    const cookieToken = (request as typeof request & { cookies?: Record<string, string | undefined> })
+      .cookies?.[SESSION_COOKIE_NAME];
+    if (!cookieToken || !cookieToken.startsWith('u.')) {
+      return reply.status(400).send({ error: 'An interactive browser session is required to switch organizations.' });
+    }
+
+    await db.query(
+      'UPDATE user_sessions SET active_organization_id = $1 WHERE token_hash = $2 AND user_id = $3',
+      [target.organization_id, sha256Hex(cookieToken), user.id],
+    );
+    return { ok: true, organization_id: target.organization_id, organization_slug: target.organization_slug };
+  });
+
+  // Organization domain IDs are managed by Site Admin, not individual users.
+  fastify.put('/profile', async (_request, reply) => {
+    return reply.status(403).send({
+      error: 'Domain IDs belong to Organizations and can only be edited by Site Admin.',
+    });
   });
 
   // POST /api/auth/login — authenticates env admin or local DB user and sets HttpOnly session cookie

@@ -2,15 +2,50 @@ import { useState } from 'react';
 import { api } from '../api/client.ts';
 import { KeyIcon, XIcon } from './Icons.tsx';
 
+export interface OrganizationMembershipInfo {
+  organization_id: string;
+  organization_slug: string;
+  organization_name: string;
+  organization_domain_id: string;
+  is_site_admin: boolean;
+  status: 'active' | 'suspended';
+  role: 'super_admin' | 'admin' | 'support' | 'operator';
+}
+
+export interface ImpersonationBannerInfo {
+  active: true;
+  actor_user_id: string;
+  actor_username: string;
+  actor_role: 'super_admin' | 'admin' | 'support';
+  target_organization_id: string;
+  target_organization_slug: string;
+  target_organization_name: string;
+  target_organization_domain_id: string;
+  target_role: 'admin' | 'operator';
+  started_at: string;
+  expires_at: string;
+  reason: string | null;
+}
+
 export interface AuthUserInfo {
   id: string;
   username: string;
+  email?: string | null;
   domain_id?: string | null;
   display_name: string | null;
   role: 'operator' | 'admin';
   is_env_admin: boolean;
   must_change_password: boolean;
   has_local_password?: boolean;
+  organization_id?: string;
+  organization_slug?: string;
+  organization_name?: string;
+  organization_domain_id?: string;
+  organization_status?: 'active' | 'suspended';
+  is_site_admin_org?: boolean;
+  org_role?: 'super_admin' | 'admin' | 'support' | 'operator';
+  memberships?: OrganizationMembershipInfo[];
+  impersonation?: ImpersonationBannerInfo | null;
 }
 
 interface AccountSettingsProps {
@@ -86,12 +121,12 @@ export function AccountSettings({ user, onPasswordChanged }: AccountSettingsProp
           </div>
           {user && !user.is_env_admin && user.id !== 'anon' && (
             <div style={{ gridColumn: '1 / -1' }}>
-              <div className="field-hint">System-wide Domain ID</div>
+              <div className="field-hint">Active Organization &amp; Domain ID</div>
               <div className="mono" style={{ fontSize: '13px', marginTop: '2px' }}>
-                {user.domain_id || '—'}
+                {user.organization_name || 'Default Organization'} ({user.organization_domain_id || user.domain_id || '—'})
               </div>
               <div className="field-hint" style={{ marginTop: '2px' }}>
-                Assigned automatically to your account and applied to new endpoints you create (read-only).
+                Domain IDs belong to the organization and are managed by Site Admin (read-only).
               </div>
             </div>
           )}

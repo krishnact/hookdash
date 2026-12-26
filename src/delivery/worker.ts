@@ -679,13 +679,16 @@ export class DeliveryWorker {
                 s.name AS source_name,
                 s.provider AS source_provider,
                 COALESCE(w.id, 'ws_default') AS workspace_id,
-                COALESCE(w.slug, 'default') AS workspace_slug
+                COALESCE(w.slug, 'default') AS workspace_slug,
+                COALESCE(ev.organization_id, w.organization_id, 'org_default') AS organization_id,
+                o.transform_mode AS organization_transform_mode
          FROM claimed c
          JOIN endpoints e ON c.endpoint_id = e.id
          JOIN routers r ON c.router_id = r.id
          JOIN events ev ON c.event_id = ev.id
          JOIN sources s ON ev.source_id = s.id
          LEFT JOIN workspaces w ON w.id = ev.workspace_id
+         LEFT JOIN organizations o ON o.id = COALESCE(ev.organization_id, w.organization_id, 'org_default')
          ORDER BY c.rn ASC`,
         [nowIso, circuitCutoff, staleLockCutoff, fetchLimit, this.workerId, saturatedEndpointIds],
       );
@@ -1022,6 +1025,8 @@ export class DeliveryWorker {
             eventType: d.event_type ?? null,
             sourceName: d.source_name ?? '',
             context: eventCtx,
+            organizationId: d.organization_id ?? undefined,
+            transformMode: d.organization_transform_mode ?? null,
           });
           const excludedByRouter =
             stage.label === 'router' && deliveryExcludedByDecisions(d, transformed.decisions);
@@ -1407,6 +1412,8 @@ export class DeliveryWorker {
           eventType: d.event_type ?? null,
           sourceName: d.source_name ?? '',
           context: { ...deliveryCtx, headers: outgoingHeaders, payload: undefined },
+          organizationId: d.organization_id ?? undefined,
+          transformMode: d.organization_transform_mode ?? null,
         });
         const excludedByRouter =
           stage.label === 'router' && deliveryExcludedByDecisions(d, transformed.decisions);

@@ -322,10 +322,11 @@ export const sourceRoutes: FastifyPluginAsync = async (fastify) => {
 
     try {
       await db.query(
-        `INSERT INTO sources (id, workspace_id, name, notes, provider, signing_secret, rate_limit_count, rate_limit_window_sec, allow_get, active)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        `INSERT INTO sources (id, organization_id, workspace_id, name, notes, provider, signing_secret, rate_limit_count, rate_limit_window_sec, allow_get, active)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
         [
           id,
+          ws.organization_id,
           ws.id,
           name,
           parsedNotes.value,

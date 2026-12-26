@@ -81,6 +81,9 @@ export const cronRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(400).send({ error: 'sql_query is required for SQL cron jobs' });
     }
     if (data.target_type === 'sql') {
+      if (!request.authUser?.is_site_admin_org || request.authUser.org_role === 'support') {
+        return reply.status(403).send({ error: 'SQL cron jobs are restricted to Site Admin.' });
+      }
       const sqlCheck = validateCronSql(data.sql_query ?? '');
       if (!sqlCheck.ok) {
         return reply.status(400).send({ error: sqlCheck.error });
@@ -93,11 +96,12 @@ export const cronRoutes: FastifyPluginAsync = async (fastify) => {
     try {
       await db.query(
         `INSERT INTO cron_jobs (
-           id, workspace_id, name, schedule, target_type, source_name, target_url, method,
+           id, organization_id, workspace_id, name, schedule, target_type, source_name, target_url, method,
            headers, payload, sql_query, enabled, next_run_at
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
         [
           id,
+          ws.organization_id,
           ws.id,
           data.name,
           data.schedule.trim(),
@@ -161,6 +165,9 @@ export const cronRoutes: FastifyPluginAsync = async (fastify) => {
     const nextRun = computeNextRun(nextSchedule).toISOString();
 
     if (nextTargetType === 'sql') {
+      if (!request.authUser?.is_site_admin_org || request.authUser.org_role === 'support') {
+        return reply.status(403).send({ error: 'SQL cron jobs are restricted to Site Admin.' });
+      }
       const sqlCheck = validateCronSql(nextSqlQuery ?? '');
       if (!sqlCheck.ok) {
         return reply.status(400).send({ error: sqlCheck.error });

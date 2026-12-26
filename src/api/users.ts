@@ -73,10 +73,10 @@ async function replaceUserWorkspaces(db: any, userId: string, workspaceIds: stri
 export const userRoutes: FastifyPluginAsync = async (fastify) => {
   const { db } = fastify;
 
-  // Double-check env admin requirement directly inside plugin
+  // Double-check site_admin super_admin requirement directly inside plugin
   fastify.addHook('onRequest', async (request, reply) => {
-    if (!request.authUser?.is_env_admin) {
-      return reply.status(403).send({ error: 'Only the env-defined admin can manage users.' });
+    if (!request.authUser?.is_env_admin && !(request.authUser?.is_site_admin_org && request.authUser?.org_role === 'super_admin')) {
+      return reply.status(403).send({ error: 'Only a Site Admin Super Admin can manage global users.' });
     }
   });
 

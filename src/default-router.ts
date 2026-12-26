@@ -9,6 +9,7 @@ export const DEFAULT_ROUTER_NAME = 'default';
 export async function ensureDefaultRouter(
   db: Queryable,
   workspaceId: string,
+  organizationId?: string,
 ): Promise<string> {
   const existing = await db.query<{ id: string }>(
     'SELECT id FROM routers WHERE workspace_id = $1 AND is_default = 1',
@@ -16,12 +17,21 @@ export async function ensureDefaultRouter(
   );
   if (existing.rows[0]) return existing.rows[0].id;
 
+  let resolvedOrgId = organizationId;
+  if (!resolvedOrgId) {
+    const wsRes = await db.query<{ organization_id?: string }>(
+      'SELECT organization_id FROM workspaces WHERE id = $1 LIMIT 1',
+      [workspaceId],
+    );
+    resolvedOrgId = wsRes.rows[0]?.organization_id ?? 'org_default';
+  }
+
   const id = `rtr_${nanoid(12)}`;
   try {
     await db.query(
-      `INSERT INTO routers (id, workspace_id, name, notes, is_default, active)
-       VALUES ($1, $2, $3, $4, 1, 1)`,
-      [id, workspaceId, DEFAULT_ROUTER_NAME, 'Default router. New sources and endpoints join this router automatically.'],
+      `INSERT INTO routers (id, organization_id, workspace_id, name, notes, is_default, active)
+       VALUES ($1, $2, $3, $4, $5, 1, 1)`,
+      [id, resolvedOrgId, workspaceId, DEFAULT_ROUTER_NAME, 'Default router. New sources and endpoints join this router automatically.'],
     );
     return id;
   } catch (err) {

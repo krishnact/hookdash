@@ -129,7 +129,7 @@ async function findRouterImportCollisions(
 
 async function replaceMembership(
   db: any,
-  workspaceId: string,
+  organizationId: string,
   routerId: string,
   sourceIds: string[] | undefined,
   endpointIds: string[] | undefined,
@@ -138,10 +138,10 @@ async function replaceMembership(
     const unique = [...new Set(sourceIds)];
     if (unique.length > 0) {
       const check = await db.query(
-        'SELECT id FROM sources WHERE workspace_id = $1 AND id = ANY($2::text[])',
-        [workspaceId, unique],
+        'SELECT id FROM sources WHERE organization_id = $1 AND id = ANY($2::text[])',
+        [organizationId, unique],
       );
-      if ((check.rowCount ?? 0) !== unique.length) return 'One or more sources do not belong to this workspace.';
+      if ((check.rowCount ?? 0) !== unique.length) return 'One or more sources do not belong to this organization.';
     }
     await db.query('DELETE FROM router_sources WHERE router_id = $1', [routerId]);
     for (const sourceId of unique) {
@@ -152,10 +152,10 @@ async function replaceMembership(
     const unique = [...new Set(endpointIds)];
     if (unique.length > 0) {
       const check = await db.query(
-        'SELECT id FROM endpoints WHERE workspace_id = $1 AND id = ANY($2::text[])',
-        [workspaceId, unique],
+        'SELECT id FROM endpoints WHERE organization_id = $1 AND id = ANY($2::text[])',
+        [organizationId, unique],
       );
-      if ((check.rowCount ?? 0) !== unique.length) return 'One or more endpoints do not belong to this workspace.';
+      if ((check.rowCount ?? 0) !== unique.length) return 'One or more endpoints do not belong to this organization.';
     }
     await db.query('DELETE FROM router_endpoints WHERE router_id = $1', [routerId]);
     for (const endpointId of unique) {
@@ -420,10 +420,11 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
       } else {
         routerId = `rtr_${nanoid(12)}`;
         await db.query(
-          `INSERT INTO routers (id, workspace_id, name, notes, event_filter, transform_script, transform_failure_policy, is_default, active)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8)`,
+          `INSERT INTO routers (id, organization_id, workspace_id, name, notes, event_filter, transform_script, transform_failure_policy, is_default, active)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0, $9)`,
           [
             routerId,
+            ws.organization_id,
             ws.id,
             name,
             notes.value,
@@ -437,7 +438,7 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
         created++;
       }
 
-      const replaceError = await replaceMembership(db, ws.id, routerId, sourceIds, endpointIds);
+      const replaceError = await replaceMembership(db, ws.organization_id, routerId, sourceIds, endpointIds);
       if (replaceError) {
         skipped++;
         errors.push(`Item #${i + 1}: ${replaceError}`);
@@ -516,10 +517,11 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
     const id = `rtr_${nanoid(12)}`;
     try {
       await db.query(
-        `INSERT INTO routers (id, workspace_id, name, notes, event_filter, transform_script, transform_failure_policy, is_default, active)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8)`,
+        `INSERT INTO routers (id, organization_id, workspace_id, name, notes, event_filter, transform_script, transform_failure_policy, is_default, active)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0, $9)`,
         [
           id,
+          ws.organization_id,
           ws.id,
           parsed.data.name,
           notes.value,
@@ -539,7 +541,7 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
 
     const membershipError = await replaceMembership(
       db,
-      ws.id,
+      ws.organization_id,
       id,
       parsed.data.source_ids ?? [],
       parsed.data.endpoint_ids ?? [],
@@ -623,7 +625,7 @@ export const routerRoutes: FastifyPluginAsync = async (fastify) => {
 
     const membershipError = await replaceMembership(
       db,
-      ws.id,
+      ws.organization_id,
       id,
       parsed.data.source_ids,
       parsed.data.endpoint_ids,

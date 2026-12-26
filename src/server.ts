@@ -26,6 +26,7 @@ import {
   type RuntimeLimitsConfig,
 } from './runtime-limits.js';
 import { initKafkaReplySettings } from './delivery/kafka-reply-settings.js';
+import { initTransformSandboxConfig } from './delivery/transform-runner.js';
 import { buildFastifyLogger, DEFAULT_LOGGING } from './logging.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -61,6 +62,7 @@ export async function createServer(config: HookRelayConfig) {
   const cronScheduler = new CronScheduler(db, app);
   const initialLimits = await initRuntimeLimits(db);
   await initKafkaReplySettings(db);
+  await initTransformSandboxConfig(db);
   const webhookSpool = new WebhookSpool();
   webhookSpool.applyRuntimeLimits({
     pendingWarnThreshold: initialLimits.spool_pending_warn_threshold,

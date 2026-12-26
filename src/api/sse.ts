@@ -1,16 +1,38 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { Client } from 'pg';
 import { deliveryEvents } from '../delivery/worker.js';
+import { DEFAULT_ORG_ID } from '../organizations.js';
+import { extractRequestedWorkspaces } from '../workspaces.js';
 
 const BATCH_INTERVAL_MS = 5000;
 export const SSE_EVENT_NEW_CHANNEL = 'hookrelay_event_new';
 export const SSE_DELIVERY_UPDATE_CHANNEL = 'hookrelay_delivery_update';
 let pgNotifyClient: Client | null = null;
 
-function noteNewEvent(workspaceSlug: string): void {
-  pendingNewEvents++;
+function parseScopePayload(raw: string | undefined): { organizationId: string | null; workspaceSlug: string } {
+  const value = (raw || 'default').trim();
+  if (value.includes(':')) {
+    const sep = value.indexOf(':');
+    return {
+      organizationId: value.slice(0, sep).trim() || null,
+      workspaceSlug: value.slice(sep + 1).trim().toLowerCase() || 'default',
+    };
+  }
+  return { organizationId: null, workspaceSlug: value.toLowerCase() || 'default' };
+}
+
+function noteNewEvent(workspaceSlug: string, organizationId?: string | null): void {
   const wsSlug = workspaceSlug.trim().toLowerCase() || 'default';
-  pendingNewByWorkspace.set(wsSlug, (pendingNewByWorkspace.get(wsSlug) ?? 0) + 1);
+  const orgId = organizationId || DEFAULT_ORG_ID;
+  const scopeKey = `${orgId}:${wsSlug}`;
+  pendingNewByScope.set(scopeKey, (pendingNewByScope.get(scopeKey) ?? 0) + 1);
+  pendingNewByOrg.set(orgId, (pendingNewByOrg.get(orgId) ?? 0) + 1);
+  scheduleFlush();
+}
+
+function noteDeliveryUpdate(organizationId?: string | null): void {
+  const orgId = organizationId || DEFAULT_ORG_ID;
+  pendingDeliveryByOrg.set(orgId, (pendingDeliveryByOrg.get(orgId) ?? 0) + 1);
   scheduleFlush();
 }
 
@@ -18,9 +40,11 @@ function noteNewEvent(workspaceSlug: string): void {
 export async function notifyDashboardEventNew(
   db: { query: (sql: string, params?: unknown[]) => Promise<unknown> },
   workspaceSlug: string,
+  organizationId?: string | null,
 ): Promise<void> {
   const slug = (workspaceSlug || 'default').trim().toLowerCase() || 'default';
-  await db.query(`SELECT pg_notify('${SSE_EVENT_NEW_CHANNEL}', $1)`, [slug]).catch(() => {});
+  const payload = organizationId ? `${organizationId}:${slug}` : slug;
+  await db.query(`SELECT pg_notify('${SSE_EVENT_NEW_CHANNEL}', $1)`, [payload]).catch(() => {});
 }
 
 export async function startSsePgListener(dbUrl: string): Promise<void> {
@@ -30,12 +54,13 @@ export async function startSsePgListener(dbUrl: string): Promise<void> {
     client.on('notification', (msg) => {
       if (activeClients.size === 0) return;
       if (msg.channel === SSE_DELIVERY_UPDATE_CHANNEL) {
-        pendingDeliveryUpdates++;
-        scheduleFlush();
+        const scope = parseScopePayload(typeof msg.payload === 'string' ? msg.payload : undefined);
+        noteDeliveryUpdate(scope.organizationId);
         return;
       }
       if (msg.channel === SSE_EVENT_NEW_CHANNEL) {
-        noteNewEvent(typeof msg.payload === 'string' ? msg.payload : 'default');
+        const scope = parseScopePayload(typeof msg.payload === 'string' ? msg.payload : undefined);
+        noteNewEvent(scope.workspaceSlug, scope.organizationId);
       }
     });
     client.on('error', () => {});
@@ -56,40 +81,49 @@ export async function stopSsePgListener(): Promise<void> {
   }
 }
 
-// Global registry of active SSE connections (with optional workspace filter)
+// Global registry of active SSE connections strictly scoped by organization (+ optional workspace filter)
 interface SseClient {
-  workspace: string | null;
+  organizationId: string;
+  workspaces: string[] | null;
   send: (event: string, data: any) => void;
 }
 const activeClients = new Set<SseClient>();
 
-// Server-side coalescing state so high webhook volume doesn't flood browsers
-let pendingNewEvents = 0;
-const pendingNewByWorkspace = new Map<string, number>();
-let pendingDeliveryUpdates = 0;
+// Server-side coalescing state scoped by organization so tenants never observe each other's counts.
+const pendingNewByScope = new Map<string, number>();
+const pendingNewByOrg = new Map<string, number>();
+const pendingDeliveryByOrg = new Map<string, number>();
 let flushTimerId: NodeJS.Timeout | null = null;
 
 function flushBatch(): void {
   flushTimerId = null;
-  if (pendingNewEvents === 0 && pendingDeliveryUpdates === 0) return;
+  if (pendingNewByOrg.size === 0 && pendingDeliveryByOrg.size === 0) return;
 
-  const totalNew = pendingNewEvents;
-  const byWs = new Map(pendingNewByWorkspace);
-  const deliveries = pendingDeliveryUpdates;
+  const byScope = new Map(pendingNewByScope);
+  const byOrg = new Map(pendingNewByOrg);
+  const deliveriesByOrg = new Map(pendingDeliveryByOrg);
   const timestamp = new Date().toISOString();
 
-  pendingNewEvents = 0;
-  pendingNewByWorkspace.clear();
-  pendingDeliveryUpdates = 0;
+  pendingNewByScope.clear();
+  pendingNewByOrg.clear();
+  pendingDeliveryByOrg.clear();
 
   if (activeClients.size === 0) return;
   for (const client of activeClients) {
-    const newCount = client.workspace ? (byWs.get(client.workspace) ?? 0) : totalNew;
+    let newCount = 0;
+    if (!client.workspaces) {
+      newCount = byOrg.get(client.organizationId) ?? 0;
+    } else {
+      for (const wsSlug of client.workspaces) {
+        newCount += byScope.get(`${client.organizationId}:${wsSlug}`) ?? 0;
+      }
+    }
+    const deliveries = deliveriesByOrg.get(client.organizationId) ?? 0;
     if (newCount === 0 && deliveries === 0) continue;
     client.send('batch:update', {
       new_events: newCount,
       delivery_updates: deliveries,
-      workspace: client.workspace ?? undefined,
+      workspace: client.workspaces ? client.workspaces.join(',') : undefined,
       timestamp,
     });
   }
@@ -102,14 +136,13 @@ function scheduleFlush(): void {
 }
 
 // Coalesce delivery worker updates into the shared 5-second batch window
-deliveryEvents.on('delivery:update', () => {
+deliveryEvents.on('delivery:update', (payload: any) => {
   if (activeClients.size === 0) return;
-  pendingDeliveryUpdates++;
-  scheduleFlush();
+  noteDeliveryUpdate(typeof payload?.organization_id === 'string' ? payload.organization_id : null);
 });
 
 /**
- * Broadcast an event to all active dashboard SSE connections.
+ * Broadcast an event to active dashboard SSE connections in the matching organization.
  * High-frequency events (event:new, delivery:update) are coalesced and flushed
  * once every 5 seconds as a compact batch:update frame to save bandwidth.
  */
@@ -117,32 +150,29 @@ export function broadcastSSE(event: string, data: any): void {
   if (activeClients.size === 0) return;
 
   if (event === 'event:new') {
-    noteNewEvent(typeof data?.workspace_slug === 'string' ? data.workspace_slug : 'default');
+    noteNewEvent(
+      typeof data?.workspace_slug === 'string' ? data.workspace_slug : 'default',
+      typeof data?.organization_id === 'string' ? data.organization_id : null,
+    );
     return;
   }
 
   if (event === 'delivery:update') {
-    pendingDeliveryUpdates++;
-    scheduleFlush();
+    noteDeliveryUpdate(typeof data?.organization_id === 'string' ? data.organization_id : null);
     return;
   }
 
+  const targetOrgId = typeof data?.organization_id === 'string' ? data.organization_id : null;
   for (const client of activeClients) {
+    if (targetOrgId && client.organizationId !== targetOrgId) continue;
     client.send(event, data);
   }
 }
 
 export const sseRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.get('/stream', async (request, reply) => {
-    const query = (request.query ?? {}) as { workspace?: string };
-    const wsHeader = request.headers['x-hookrelay-workspace'];
-    const rawWs =
-      typeof query.workspace === 'string' && query.workspace.trim()
-        ? query.workspace
-        : typeof wsHeader === 'string' && wsHeader.trim()
-          ? wsHeader
-          : null;
-    const workspace = rawWs ? rawWs.trim().toLowerCase() : null;
+    const organizationId = request.authUser?.organization_id ?? DEFAULT_ORG_ID;
+    const requestedWorkspaces = extractRequestedWorkspaces(request);
 
     // SSE headers. EventSource with credentials cannot use Access-Control-Allow-Origin: *.
     const origin = typeof request.headers.origin === 'string' ? request.headers.origin : '';
@@ -164,7 +194,7 @@ export const sseRoutes: FastifyPluginAsync = async (fastify) => {
       reply.raw.write(`data: ${JSON.stringify(data)}\n\n`);
     };
 
-    const client: SseClient = { workspace, send };
+    const client: SseClient = { organizationId, workspaces: requestedWorkspaces, send };
     activeClients.add(client);
 
     // Heartbeat every 15 seconds to keep connection alive
@@ -176,7 +206,8 @@ export const sseRoutes: FastifyPluginAsync = async (fastify) => {
     send('connected', {
       timestamp: new Date().toISOString(),
       batch_interval_ms: BATCH_INTERVAL_MS,
-      workspace: workspace ?? 'all',
+      organization_id: organizationId,
+      workspace: requestedWorkspaces ? requestedWorkspaces.join(',') : 'all',
     });
 
     // Cleanup on disconnect
@@ -186,9 +217,9 @@ export const sseRoutes: FastifyPluginAsync = async (fastify) => {
       if (activeClients.size === 0 && flushTimerId) {
         clearTimeout(flushTimerId);
         flushTimerId = null;
-        pendingNewEvents = 0;
-        pendingNewByWorkspace.clear();
-        pendingDeliveryUpdates = 0;
+        pendingNewByScope.clear();
+        pendingNewByOrg.clear();
+        pendingDeliveryByOrg.clear();
       }
     });
 

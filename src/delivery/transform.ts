@@ -4,6 +4,12 @@ import vm from 'node:vm';
 import { createHash } from 'node:crypto';
 import type { DeliveryTemplateContext } from './templates.js';
 import { parseQueryParams, serializeQueryParams } from './query-params.js';
+import {
+  getIsolatedTransformAdapter,
+  resolveEffectiveTransformMode,
+  runInOrganizationVmPool,
+} from './transform-runner.js';
+import type { TransformSandboxMode } from '../organizations.js';
 
 const TRANSFORM_TIMEOUT_MS = 50;
 export const MAX_TRANSFORM_SCRIPT_LENGTH = 10_000;
@@ -127,6 +133,8 @@ export interface TransformInput {
   eventType: string | null;
   sourceName: string;
   context?: Partial<DeliveryTemplateContext>;
+  organizationId?: string;
+  transformMode?: TransformSandboxMode | null;
 }
 
 export interface TransformDecisions {
@@ -505,19 +513,56 @@ export function applyTransform(script: string, input: TransformInput): Transform
     query_string: originalQuery,
   };
 
-  const context = vm.createContext(sandbox, {
-    codeGeneration: { strings: false, wasm: false },
-  });
-  if (scriptReferencesIdentifier(script, /\b(?:lodash|_)\b/)) {
-    getLodashScript().runInContext(context, { timeout: 1000 });
-    getLibraryAliasesScript().runInContext(context, { timeout: TRANSFORM_TIMEOUT_MS });
-  }
-  if (scriptReferencesIdentifier(script, /\bdayjs\b/)) {
-    getDayjsScript().runInContext(context, { timeout: 1000 });
+  const effectiveMode = resolveEffectiveTransformMode(input.transformMode);
+  if (effectiveMode === 'disabled') {
+    throw new Error('Custom JavaScript transforms are disabled for this organization.');
   }
 
+  const needsLodash = scriptReferencesIdentifier(script, /\b(?:lodash|_)\b/);
+  const needsDayjs = scriptReferencesIdentifier(script, /\bdayjs\b/);
   const compiled = compileTransformScript(script);
-  const result = compiled.runInContext(context, { timeout: TRANSFORM_TIMEOUT_MS });
+
+  let result: unknown;
+  if (effectiveMode === 'isolated') {
+    const adapter = getIsolatedTransformAdapter();
+    if (!adapter) {
+      throw new Error(
+        'Transform sandbox mode is set to "isolated", but no isolated transform adapter is registered.',
+      );
+    }
+    result = adapter.run(script, sandbox, TRANSFORM_TIMEOUT_MS);
+  } else if (effectiveMode === 'vm-pool' && input.organizationId) {
+    result = runInOrganizationVmPool({
+      organizationId: input.organizationId,
+      script: compiled,
+      timeoutMs: TRANSFORM_TIMEOUT_MS,
+      globals: sandbox,
+      needsLodash,
+      needsDayjs,
+      initLibraries: (ctx) => {
+        if (needsLodash) {
+          getLodashScript().runInContext(ctx, { timeout: 1000 });
+          getLibraryAliasesScript().runInContext(ctx, { timeout: TRANSFORM_TIMEOUT_MS });
+        }
+        if (needsDayjs) {
+          getDayjsScript().runInContext(ctx, { timeout: 1000 });
+        }
+        return { hasLodash: needsLodash, hasDayjs: needsDayjs };
+      },
+    });
+  } else {
+    const context = vm.createContext(sandbox, {
+      codeGeneration: { strings: false, wasm: false },
+    });
+    if (needsLodash) {
+      getLodashScript().runInContext(context, { timeout: 1000 });
+      getLibraryAliasesScript().runInContext(context, { timeout: TRANSFORM_TIMEOUT_MS });
+    }
+    if (needsDayjs) {
+      getDayjsScript().runInContext(context, { timeout: 1000 });
+    }
+    result = compiled.runInContext(context, { timeout: TRANSFORM_TIMEOUT_MS });
+  }
 
   const resultObject =
     result !== null && typeof result === 'object' && !Array.isArray(result)

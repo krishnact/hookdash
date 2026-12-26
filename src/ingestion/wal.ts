@@ -22,6 +22,7 @@ import { getProvider } from '../providers/registry.js';
 import { parseBodyEventType } from './parser.js';
 import { loadSourceRoutes } from '../routing.js';
 import { dispatchEventDeliveries } from '../delivery/router-dispatch.js';
+import { routeCommonPoolEvent } from '../delivery/pool-routing.js';
 import type { SpoolEnvelope } from './spool.js';
 import type { Source } from '../types/index.js';
 import type { EndpointRateLimiter } from '../delivery/rate-limiter.js';
@@ -940,8 +941,8 @@ export class SegmentedWal {
     const rawBody = Buffer.from(envelope.body_base64, 'base64');
     const workspaceSlug = (envelope.workspace_slug || 'default').trim().toLowerCase();
 
-    const wsRes = await db.query<{ id: string; slug: string }>(
-      'SELECT id, slug FROM workspaces WHERE slug = $1 OR id = $1 LIMIT 1',
+    const wsRes = await db.query<{ id: string; slug: string; organization_id: string }>(
+      'SELECT id, slug, organization_id FROM workspaces WHERE slug = $1 OR id = $1 LIMIT 1',
       [workspaceSlug],
     );
     const workspace = wsRes.rows[0];
@@ -994,12 +995,13 @@ export class SegmentedWal {
 
     const inserted = await withTransaction(async (client) => {
       const evInsert = await client.query(
-        `INSERT INTO events (id, workspace_id, source_id, event_type, headers, body, query, content_type, signature_valid, auth_token_valid, received_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::timestamptz)
+        `INSERT INTO events (id, organization_id, workspace_id, source_id, event_type, headers, body, query, content_type, signature_valid, auth_token_valid, received_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::timestamptz)
          ON CONFLICT (id) DO NOTHING
          RETURNING id`,
         [
           envelope.event_id,
+          workspace.organization_id,
           workspace.id,
           source.id,
           eventType,
@@ -1015,22 +1017,38 @@ export class SegmentedWal {
 
       if ((evInsert.rowCount ?? 0) === 0) return false;
 
-      const routes = await loadSourceRoutes(client, workspace.id, source.id);
-      const deliveryIds = await dispatchEventDeliveries(client, {
-        eventId: envelope.event_id,
-        routes,
-        receivedAt: envelope.received_at,
-        workspace: { id: workspace.id, slug: workspace.slug },
-        source: { id: source.id, name: source.name, provider: source.provider },
-        eventType,
-        headers: envelope.headers,
-        body: rawBody.toString('utf8'),
-        query: envelope.query ?? '',
-        signatureValid,
-        authTokenValid: envelope.auth_token_valid,
-        contentType,
-      });
-      deliveryCount = deliveryIds.length;
+      if ((source as Source & { visibility?: string }).visibility === 'pool') {
+        const pooled = await routeCommonPoolEvent(client, {
+          poolEventId: envelope.event_id,
+          poolSourceId: source.id,
+          eventType,
+          headers: envelope.headers,
+          body: rawBody.toString('utf8'),
+          query: envelope.query ?? '',
+          contentType,
+          signatureValid,
+          authTokenValid: envelope.auth_token_valid,
+          receivedAt: envelope.received_at,
+        });
+        deliveryCount = pooled.createdDeliveryIds.length;
+      } else {
+        const routes = await loadSourceRoutes(client, workspace.id, source.id);
+        const deliveryIds = await dispatchEventDeliveries(client, {
+          eventId: envelope.event_id,
+          routes,
+          receivedAt: envelope.received_at,
+          workspace: { id: workspace.id, slug: workspace.slug },
+          source: { id: source.id, name: source.name, provider: source.provider },
+          eventType,
+          headers: envelope.headers,
+          body: rawBody.toString('utf8'),
+          query: envelope.query ?? '',
+          signatureValid,
+          authTokenValid: envelope.auth_token_valid,
+          contentType,
+        });
+        deliveryCount = deliveryIds.length;
+      }
 
       if (deliveryCount > 0) {
         await client.query("SELECT pg_notify('hookrelay_queue_wake', $1)", [envelope.event_id]);

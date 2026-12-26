@@ -32,6 +32,8 @@ interface LayoutProps {
   workspaces?: WorkspaceSummary[];
   activeWorkspaceSlug?: string;
   onSwitchWorkspace?: (slug: string) => void;
+  onSwitchOrganization?: (orgId: string) => void;
+  onStopImpersonation?: () => void;
   sseConnected: boolean;
   updatesPaused: boolean;
   onTogglePause: () => void;
@@ -98,6 +100,8 @@ export function Layout({
   workspaces = [],
   activeWorkspaceSlug = 'default',
   onSwitchWorkspace,
+  onSwitchOrganization,
+  onStopImpersonation,
   sseConnected,
   updatesPaused,
   onTogglePause,
@@ -129,7 +133,36 @@ export function Layout({
   }, [sidebarCollapsed]);
 
   return (
-    <div className={`app-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+    <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100dvh' }}>
+      {currentUser?.impersonation?.active && (
+        <div
+          role="alert"
+          style={{
+            background: 'var(--warning-color, #d97706)',
+            color: '#fff',
+            padding: '8px 16px',
+            fontSize: '13px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            zIndex: 50,
+          }}
+        >
+          <span>
+            Impersonating <strong>{currentUser.impersonation.target_organization_name}</strong> (
+            <code className="mono">{currentUser.impersonation.target_organization_domain_id}</code>) as{' '}
+            <strong>{currentUser.impersonation.target_role}</strong>
+            {' · '}expires {new Date(currentUser.impersonation.expires_at).toLocaleTimeString()}
+          </span>
+          {onStopImpersonation && (
+            <button type="button" className="btn btn-secondary btn-xs" onClick={onStopImpersonation}>
+              Exit Impersonation
+            </button>
+          )}
+        </div>
+      )}
+      <div className={`app-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`} style={{ flex: 1 }}>
       <aside className="sidebar" aria-hidden={sidebarCollapsed} inert={sidebarCollapsed}>
         <div className="sidebar-brand">
           <img className="brand-mark" src="/logo.svg" alt="" />
@@ -147,6 +180,37 @@ export function Layout({
             <PanelLeftIcon size={15} />
           </button>
         </div>
+
+        {currentUser?.memberships && currentUser.memberships.length > 1 && onSwitchOrganization && !currentUser.impersonation?.active && (
+          <div style={{ padding: '0 12px 8px 12px' }}>
+            <span
+              style={{
+                display: 'block',
+                fontSize: '10px',
+                textTransform: 'uppercase',
+                letterSpacing: '0.06em',
+                color: 'var(--text-muted)',
+                fontWeight: 600,
+                marginBottom: '4px',
+              }}
+            >
+              Organization
+            </span>
+            <select
+              aria-label="Active organization"
+              className="input"
+              value={currentUser.organization_id || ''}
+              onChange={(e) => onSwitchOrganization(e.target.value)}
+              style={{ width: '100%', padding: '6px 8px', fontSize: '12.5px', fontWeight: 500 }}
+            >
+              {currentUser.memberships.map((m) => (
+                <option key={m.organization_id} value={m.organization_id}>
+                  {m.organization_name} ({m.role})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         {workspaces.length > 0 && onSwitchWorkspace && (
           <div
@@ -462,6 +526,7 @@ export function Layout({
           )}
           {children}
         </main>
+      </div>
       </div>
     </div>
   );

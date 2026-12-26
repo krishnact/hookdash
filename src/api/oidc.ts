@@ -258,9 +258,15 @@ export const oidcPublicRoutes: FastifyPluginAsync = async (fastify) => {
 
         userId = `usr_${nanoid(12)}`;
         await db.query(
-          `INSERT INTO users (id, username, domain_id, display_name, password_hash, role, active, must_change_password, last_login_at)
+          `INSERT INTO users (id, username, email, display_name, password_hash, role, active, must_change_password, last_login_at)
            VALUES ($1, $2, $3, $4, $5, $6, 1, 0, NOW())`,
-          [userId, finalUsername, `dom_${nanoid(16).toLowerCase()}`, displayName, OIDC_PASSWORD_SENTINEL, mappedRole],
+          [userId, finalUsername, email ? email.toLowerCase() : null, displayName, OIDC_PASSWORD_SENTINEL, mappedRole],
+        );
+        await db.query(
+          `INSERT INTO organization_memberships (organization_id, user_id, role)
+           VALUES ('org_default', $1, $2)
+           ON CONFLICT (organization_id, user_id) DO NOTHING`,
+          [userId, mappedRole === 'admin' ? 'admin' : 'operator'],
         );
         await db.query(
           `INSERT INTO user_identities (id, user_id, provider_id, subject, email)
@@ -287,8 +293,8 @@ export const oidcAdminRoutes: FastifyPluginAsync = async (fastify) => {
   const { db } = fastify;
 
   fastify.addHook('onRequest', async (request, reply) => {
-    if (!request.authUser?.is_env_admin) {
-      return reply.status(403).send({ error: 'Only the env-defined admin can manage SSO providers.' });
+    if (!request.authUser?.is_site_admin_org || (request.method !== 'GET' && request.method !== 'HEAD' && request.authUser.org_role === 'support')) {
+      return reply.status(403).send({ error: 'Site Admin access required to manage SSO providers.' });
     }
   });
 

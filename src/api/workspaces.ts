@@ -3,12 +3,13 @@ import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import {
   DEFAULT_WORKSPACE_ID,
-  hasWorkspaceAccess,
   invalidateWorkspaceCache,
   serializeWorkspace,
   WORKSPACE_SLUG_REGEX,
 } from '../workspaces.js';
+import { DEFAULT_ORG_ID } from '../organizations.js';
 import { ensureDefaultRouter } from '../default-router.js';
+import { recordRequestAudit } from '../audit.js';
 
 const createWorkspaceSchema = z.object({
   slug: z
@@ -32,6 +33,7 @@ const updateWorkspaceSchema = z.object({
 
 interface WorkspaceCountRow {
   id: string;
+  organization_id: string;
   slug: string;
   name: string;
   description: string | null;
@@ -48,6 +50,7 @@ interface WorkspaceCountRow {
 const WORKSPACE_SELECT_SQL = `
   SELECT
     w.id,
+    w.organization_id,
     w.slug,
     w.name,
     w.description,
@@ -76,53 +79,65 @@ function serializeWithCounts(row: WorkspaceCountRow) {
 export const workspaceRoutes: FastifyPluginAsync = async (fastify) => {
   const { db } = fastify;
 
-  // GET /api/workspaces — lists workspaces accessible to the current user
+  // GET /api/workspaces — lists house-cleaning workspaces inside the active organization
   fastify.get('/', async (request) => {
+    const orgId = request.authUser?.organization_id ?? DEFAULT_ORG_ID;
     const res = await db.query<WorkspaceCountRow>(
-      `${WORKSPACE_SELECT_SQL} ORDER BY w.is_default DESC, w.name ASC`,
+      `${WORKSPACE_SELECT_SQL} WHERE w.organization_id = $1 ORDER BY w.is_default DESC, w.name ASC`,
+      [orgId],
     );
-    const accessible = res.rows.filter((r) => hasWorkspaceAccess(request.authUser, r.id));
-    return accessible.map(serializeWithCounts);
+    return res.rows.map(serializeWithCounts);
   });
 
-  // POST /api/workspaces — create a new workspace (admin / env-admin)
+  // POST /api/workspaces — create a new workspace inside the active organization (org admin)
   fastify.post('/', async (request, reply) => {
     const parsed = createWorkspaceSchema.safeParse(request.body ?? {});
     if (!parsed.success) {
       return reply.status(400).send({ error: parsed.error.errors.map((e) => e.message).join('; ') });
     }
 
+    const orgId = request.authUser?.organization_id ?? DEFAULT_ORG_ID;
     const { slug, name, description } = parsed.data;
     const id = `ws_${nanoid(10)}`;
 
     try {
       await db.query(
-        `INSERT INTO workspaces (id, slug, name, description, is_default)
-         VALUES ($1, $2, $3, $4, 0)`,
-        [id, slug, name, description ?? null],
+        `INSERT INTO workspaces (id, organization_id, slug, name, description, is_default)
+         VALUES ($1, $2, $3, $4, $5, 0)`,
+        [id, orgId, slug, name, description ?? null],
       );
-      await ensureDefaultRouter(db, id);
+      await ensureDefaultRouter(db, id, orgId);
       invalidateWorkspaceCache();
+      await recordRequestAudit(db, request, {
+        action: 'workspace.create',
+        resourceType: 'workspace',
+        resourceId: id,
+        metadata: { slug, name },
+      });
       const res = await db.query<WorkspaceCountRow>(`${WORKSPACE_SELECT_SQL} WHERE w.id = $1`, [id]);
       return reply.status(201).send(serializeWithCounts(res.rows[0]));
     } catch (err) {
       const e = err as { code?: string };
       if (e.code === '23505') {
-        return reply.status(409).send({ error: `Workspace slug "${slug}" already exists.` });
+        return reply.status(409).send({ error: `Workspace slug "${slug}" already exists in this organization.` });
       }
       throw err;
     }
   });
 
-  // PUT /api/workspaces/:id — update name/description (slug is immutable to protect webhook URLs)
+  // PUT /api/workspaces/:id — update name/description inside the active organization
   fastify.put<{ Params: { id: string } }>('/:id', async (request, reply) => {
     const parsed = updateWorkspaceSchema.safeParse(request.body ?? {});
     if (!parsed.success) {
       return reply.status(400).send({ error: parsed.error.errors.map((e) => e.message).join('; ') });
     }
 
+    const orgId = request.authUser?.organization_id ?? DEFAULT_ORG_ID;
     const { id } = request.params;
-    const existing = await db.query<{ id: string }>('SELECT id FROM workspaces WHERE id = $1 OR slug = $1', [id]);
+    const existing = await db.query<{ id: string }>(
+      'SELECT id FROM workspaces WHERE organization_id = $1 AND (id = $2 OR slug = $2)',
+      [orgId, id],
+    );
     const ws = existing.rows[0];
     if (!ws) {
       return reply.status(404).send({ error: 'Workspace not found.' });
@@ -149,17 +164,24 @@ export const workspaceRoutes: FastifyPluginAsync = async (fastify) => {
     params.push(ws.id);
     await db.query(`UPDATE workspaces SET ${sets.join(', ')} WHERE id = $${idx}`, params);
     invalidateWorkspaceCache();
+    await recordRequestAudit(db, request, {
+      action: 'workspace.update',
+      resourceType: 'workspace',
+      resourceId: ws.id,
+      metadata: parsed.data,
+    });
 
     const updated = await db.query<WorkspaceCountRow>(`${WORKSPACE_SELECT_SQL} WHERE w.id = $1`, [ws.id]);
     return serializeWithCounts(updated.rows[0]);
   });
 
-  // DELETE /api/workspaces/:id — delete non-default workspace and cascade its scoped data
+  // DELETE /api/workspaces/:id — delete non-default workspace inside the active organization
   fastify.delete<{ Params: { id: string } }>('/:id', async (request, reply) => {
+    const orgId = request.authUser?.organization_id ?? DEFAULT_ORG_ID;
     const { id } = request.params;
     const existing = await db.query<{ id: string; slug: string; is_default: number }>(
-      'SELECT id, slug, is_default FROM workspaces WHERE id = $1 OR slug = $1',
-      [id],
+      'SELECT id, slug, is_default FROM workspaces WHERE organization_id = $1 AND (id = $2 OR slug = $2)',
+      [orgId, id],
     );
     const ws = existing.rows[0];
     if (!ws) {
@@ -171,6 +193,12 @@ export const workspaceRoutes: FastifyPluginAsync = async (fastify) => {
 
     await db.query('DELETE FROM workspaces WHERE id = $1', [ws.id]);
     invalidateWorkspaceCache();
+    await recordRequestAudit(db, request, {
+      action: 'workspace.delete',
+      resourceType: 'workspace',
+      resourceId: ws.id,
+      metadata: { slug: ws.slug },
+    });
     return { deleted: true, id: ws.id, slug: ws.slug };
   });
 };

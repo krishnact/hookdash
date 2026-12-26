@@ -21,6 +21,7 @@ import { Diagnostics } from './components/Diagnostics.tsx';
 import { RetrySettings } from './components/RetrySettings.tsx';
 import { Analytics } from './components/Analytics.tsx';
 import { LoginPage } from './components/LoginPage.tsx';
+import { InviteAcceptPage } from './components/InviteAcceptPage.tsx';
 import type { AuthUserInfo } from './components/AccountSettings.tsx';
 import type { WorkspaceSummary } from './components/WorkspaceSettings.tsx';
 import {
@@ -510,6 +511,18 @@ export default function App() {
     setPage(1);
   };
 
+  const inviteMatch = /^\/invite\/([^/]+)\/?$/.exec(window.location.pathname);
+  if (inviteMatch) {
+    return (
+      <InviteAcceptPage
+        token={decodeURIComponent(inviteMatch[1])}
+        onAccepted={() => {
+          window.location.href = '/';
+        }}
+      />
+    );
+  }
+
   if (!authChecked) {
     return (
       <div style={{ minHeight: '100dvh', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>
@@ -548,6 +561,22 @@ export default function App() {
       onNavigate={handleNavigate}
       onOpenAccount={() => navigate({ page: 'retry', subTab: 'account' })}
       onOpenWorkspaces={() => navigate({ page: 'retry', subTab: 'workspaces' })}
+      onSwitchOrganization={async (orgId) => {
+        try {
+          await api.switchOrganization(orgId);
+          window.location.href = '/';
+        } catch {
+          // Ignore error; state remains unchanged
+        }
+      }}
+      onStopImpersonation={async () => {
+        try {
+          await api.stopImpersonation();
+          window.location.href = '/';
+        } catch {
+          // Ignore error
+        }
+      }}
       onLogout={handleLogout}
       currentUser={currentUser}
       authEnabled={authEnabled}

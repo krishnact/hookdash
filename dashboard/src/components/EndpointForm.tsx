@@ -424,7 +424,7 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
                 disabled
               />
               <span className="field-hint">
-                Automatically assigned from your user profile (read-only). Used with Event Type to route requests containing a matching <code className="mono">domain_id</code> query parameter.
+                Automatically assigned from your organization (read-only). Used with Event Type to route common-pool requests containing a matching <code className="mono">domain_id</code>.
               </span>
             </div>
             <div className="field">

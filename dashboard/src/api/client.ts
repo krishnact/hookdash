@@ -445,4 +445,109 @@ export const api = {
     request(`/api/oidc-providers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   testOidcProvider: (id: string) =>
     request(`/api/oidc-providers/${encodeURIComponent(id)}/test`, { method: 'POST' }),
+
+  // Organizations, Members, Invitations, Pool Subscriptions & Site Admin
+  switchOrganization: (organization_id: string) =>
+    request('/api/auth/switch-organization', {
+      method: 'POST',
+      body: JSON.stringify({ organization_id }),
+    }),
+  getOrganization: (orgId: string) =>
+    request(`/api/organizations/${encodeURIComponent(orgId)}`),
+  updateOrganization: (orgId: string, data: { name: string }) =>
+    request(`/api/organizations/${encodeURIComponent(orgId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  getOrganizationMembers: (orgId: string) =>
+    request(`/api/organizations/${encodeURIComponent(orgId)}/members`),
+  updateOrganizationMemberRole: (orgId: string, userId: string, role: string) =>
+    request(`/api/organizations/${encodeURIComponent(orgId)}/members/${encodeURIComponent(userId)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ role }),
+    }),
+  removeOrganizationMember: (orgId: string, userId: string) =>
+    request(`/api/organizations/${encodeURIComponent(orgId)}/members/${encodeURIComponent(userId)}`, {
+      method: 'DELETE',
+    }),
+  getOrganizationInvitations: (orgId: string) =>
+    request(`/api/organizations/${encodeURIComponent(orgId)}/invitations`),
+  createOrganizationInvitation: (orgId: string, data: { email: string; role: string; expires_in_hours?: number }) =>
+    request(`/api/organizations/${encodeURIComponent(orgId)}/invitations`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  resendOrganizationInvitation: (orgId: string, inviteId: string) =>
+    request(`/api/organizations/${encodeURIComponent(orgId)}/invitations/${encodeURIComponent(inviteId)}/resend`, {
+      method: 'POST',
+    }),
+  revokeOrganizationInvitation: (orgId: string, inviteId: string) =>
+    request(`/api/organizations/${encodeURIComponent(orgId)}/invitations/${encodeURIComponent(inviteId)}/revoke`, {
+      method: 'POST',
+    }),
+  getOrganizationPoolSubscriptions: (orgId: string) =>
+    request(`/api/organizations/${encodeURIComponent(orgId)}/pool-subscriptions`),
+  createOrganizationPoolSubscription: (
+    orgId: string,
+    data: { pool_source_id: string; event_type: string; endpoint_id?: string | null; router_id?: string | null },
+  ) =>
+    request(`/api/organizations/${encodeURIComponent(orgId)}/pool-subscriptions`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  deleteOrganizationPoolSubscription: (orgId: string, subId: string) =>
+    request(`/api/organizations/${encodeURIComponent(orgId)}/pool-subscriptions/${encodeURIComponent(subId)}`, {
+      method: 'DELETE',
+    }),
+  getOrganizationAuditLogs: (orgId: string, limit = 50) =>
+    request(`/api/organizations/${encodeURIComponent(orgId)}/audit-logs?limit=${limit}`),
+
+  // Public Invitation Acceptance
+  getInvitationPreview: (token: string) =>
+    request(`/api/invitations/${encodeURIComponent(token)}`),
+  acceptInvitation: (token: string, data: { username?: string; display_name?: string; password?: string }) =>
+    request(`/api/invitations/${encodeURIComponent(token)}/accept`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  // Site Admin Console
+  getAdminOrganizations: () => request('/api/admin/organizations'),
+  createAdminOrganization: (data: {
+    slug: string;
+    name: string;
+    domain_id?: string;
+    transform_mode?: string | null;
+  }) => request('/api/admin/organizations', { method: 'POST', body: JSON.stringify(data) }),
+  updateAdminOrganization: (
+    id: string,
+    data: { name?: string; domain_id?: string; status?: 'active' | 'suspended'; transform_mode?: string | null },
+  ) => request(`/api/admin/organizations/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteAdminOrganization: (id: string) =>
+    request(`/api/admin/organizations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  startImpersonation: (data: { organization_id: string; role: 'admin' | 'operator'; reason?: string; ttl_minutes?: number }) =>
+    request('/api/admin/impersonation', { method: 'POST', body: JSON.stringify(data) }),
+  stopImpersonation: () =>
+    request('/api/admin/impersonation', { method: 'DELETE' }),
+  getAdminPoolSources: () => request('/api/admin/pool-sources'),
+  createAdminPoolSource: (data: { name: string; provider?: string; signing_secret?: string | null; notes?: string | null }) =>
+    request('/api/admin/pool-sources', { method: 'POST', body: JSON.stringify(data) }),
+  getAdminPoolEvents: (status?: string) =>
+    request(`/api/admin/pool-events${status ? `?status=${encodeURIComponent(status)}` : ''}`),
+  getAdminAuditLogs: (params: { organization_id?: string; action?: string; limit?: number } = {}) => {
+    const sp = new URLSearchParams();
+    if (params.organization_id) sp.set('organization_id', params.organization_id);
+    if (params.action) sp.set('action', params.action);
+    if (params.limit) sp.set('limit', String(params.limit));
+    const qs = sp.toString();
+    return request(`/api/admin/audit-logs${qs ? `?${qs}` : ''}`);
+  },
+  getSmtpSettings: () => request('/api/admin/smtp'),
+  saveSmtpSettings: (data: Record<string, any>) =>
+    request('/api/admin/smtp', { method: 'PUT', body: JSON.stringify(data) }),
+  testSmtpSettings: (to?: string) =>
+    request('/api/admin/smtp/test', { method: 'POST', body: JSON.stringify({ to }) }),
+  getTransformSettings: () => request('/api/admin/transform-settings'),
+  saveTransformSettings: (data: Record<string, any>) =>
+    request('/api/admin/transform-settings', { method: 'PUT', body: JSON.stringify(data) }),
 };

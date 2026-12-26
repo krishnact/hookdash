@@ -17,17 +17,20 @@ export const diagnosticsRoutes: FastifyPluginAsync = async (fastify) => {
 
     const workerDiag = fastify.getWorkerDiagnostics();
 
-    // Live worker pods (embedded + standalone containers) heartbeating in the last 30s
-    const podsRes = await db
-      .query(
-        `SELECT worker_id, hostname, pid, concurrency, in_flight_count,
-                total_dispatched::text, total_completed::text, total_errors::text,
-                last_error, started_at, last_seen_at
-         FROM worker_heartbeats
-         WHERE last_seen_at > NOW() - INTERVAL '30 seconds'
-         ORDER BY last_seen_at DESC`,
-      )
-      .catch(() => ({ rows: [] as any[] }));
+    const isSiteAdmin = Boolean(request.authUser?.is_site_admin_org);
+    // Live worker pods (embedded + standalone containers) — visible only to Site Admin.
+    const podsRes = isSiteAdmin
+      ? await db
+          .query(
+            `SELECT worker_id, hostname, pid, concurrency, in_flight_count,
+                    total_dispatched::text, total_completed::text, total_errors::text,
+                    last_error, started_at, last_seen_at
+             FROM worker_heartbeats
+             WHERE last_seen_at > NOW() - INTERVAL '30 seconds'
+             ORDER BY last_seen_at DESC`,
+          )
+          .catch(() => ({ rows: [] as any[] }))
+      : { rows: [] as any[] };
 
     const workerPods = podsRes.rows.map((p: any) => ({
       worker_id: p.worker_id,

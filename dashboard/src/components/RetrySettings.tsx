@@ -9,6 +9,8 @@ import { AccountSettings, type AuthUserInfo } from './AccountSettings.tsx';
 import { UserManagement } from './UserManagement.tsx';
 import { OidcProvidersSettings } from './OidcProvidersSettings.tsx';
 import { WorkspaceSettings } from './WorkspaceSettings.tsx';
+import { OrganizationSettings } from './OrganizationSettings.tsx';
+import { SiteAdminConsole } from './SiteAdminConsole.tsx';
 import { HelpTooltip } from './HelpTooltip.tsx';
 import { XIcon } from './Icons.tsx';
 
@@ -33,7 +35,7 @@ interface SettingsStateResponse {
   updated_at: string | null;
 }
 
-type SettingsTab = 'retry' | 'worker' | 'limits' | 'kafka' | 'retention' | 'backup' | 'workspaces' | 'account' | 'users' | 'sso' | 'about';
+type SettingsTab = 'retry' | 'worker' | 'limits' | 'kafka' | 'retention' | 'backup' | 'workspaces' | 'organization' | 'site-admin' | 'account' | 'users' | 'sso' | 'about';
 
 function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return '—';
@@ -93,6 +95,11 @@ export function RetrySettings({
   };
 
   useEffect(() => {
+    const canViewPlatformSettings = !authEnabled || Boolean(currentUser?.is_site_admin_org);
+    if (!canViewPlatformSettings) {
+      setLoading(false);
+      return;
+    }
     (async () => {
       try {
         setLoading(true);
@@ -104,7 +111,7 @@ export function RetrySettings({
         setLoading(false);
       }
     })();
-  }, []);
+  }, [authEnabled, currentUser?.is_site_admin_org]);
 
   const updateField = (key: keyof DeliverySettings, rawValue: string, isFloat = false) => {
     setForm((prev) => {
@@ -181,21 +188,31 @@ export function RetrySettings({
     }
   };
 
-  if (loading || !form) {
+  const isSiteAdmin = Boolean(currentUser?.is_site_admin_org);
+  const canViewPlatformSettings = !authEnabled || isSiteAdmin;
+  if (loading || (canViewPlatformSettings && !form && (activeTab === 'retry' || activeTab === 'worker'))) {
     return <div style={{ color: 'var(--text-secondary)' }}>Loading settings...</div>;
   }
 
   const tabs: { id: SettingsTab; label: string }[] = [
-    { id: 'retry', label: 'Retry & Backoff' },
-    { id: 'worker', label: 'Worker & Circuit' },
-    { id: 'limits', label: 'Limits' },
-    { id: 'kafka', label: 'Kafka reply' },
-    { id: 'retention', label: 'Data Retention' },
+    ...(canViewPlatformSettings
+      ? [
+          { id: 'retry' as SettingsTab, label: 'Retry & Backoff' },
+          { id: 'worker' as SettingsTab, label: 'Worker & Circuit' },
+          { id: 'limits' as SettingsTab, label: 'Limits' },
+          { id: 'kafka' as SettingsTab, label: 'Kafka reply' },
+          { id: 'retention' as SettingsTab, label: 'Data Retention' },
+        ]
+      : []),
     { id: 'backup', label: 'Backup & Restore' },
     { id: 'workspaces', label: 'Workspaces' },
+    ...(authEnabled ? [{ id: 'organization' as SettingsTab, label: 'Organization' }] : []),
+    ...(isSiteAdmin ? [{ id: 'site-admin' as SettingsTab, label: 'Site Admin' }] : []),
     ...(authEnabled ? [{ id: 'account' as SettingsTab, label: 'Account' }] : []),
-    ...(currentUser?.is_env_admin ? [{ id: 'users' as SettingsTab, label: 'Users' }] : []),
-    ...(currentUser?.is_env_admin ? [{ id: 'sso' as SettingsTab, label: 'SSO / OIDC' }] : []),
+    ...(currentUser?.is_env_admin || (isSiteAdmin && currentUser?.org_role === 'super_admin')
+      ? [{ id: 'users' as SettingsTab, label: 'Users' }]
+      : []),
+    ...(isSiteAdmin ? [{ id: 'sso' as SettingsTab, label: 'SSO / OIDC' }] : []),
     { id: 'about', label: 'About' },
   ];
 
@@ -261,7 +278,7 @@ export function RetrySettings({
         </span>
       </div>
 
-      {feedback && !['limits', 'retention', 'backup', 'workspaces', 'account', 'users', 'sso', 'about'].includes(activeTab) && (
+      {feedback && !['limits', 'retention', 'backup', 'workspaces', 'organization', 'site-admin', 'account', 'users', 'sso', 'about'].includes(activeTab) && (
         <div className={`banner ${feedback.type === 'success' ? 'banner-success' : 'banner-error'}`}>
           <span>{feedback.message}</span>
           <button type="button" className="banner-close" onClick={() => setFeedback(null)} aria-label="Dismiss">
@@ -271,7 +288,7 @@ export function RetrySettings({
       )}
 
       {/* TAB 1: Retry & Backoff */}
-      {activeTab === 'retry' && (
+      {activeTab === 'retry' && form && (
         <div className="split-layout-settings">
           <form onSubmit={handleSave} className="card">
             <div className="card-header">
@@ -471,7 +488,7 @@ export function RetrySettings({
       )}
 
       {/* TAB 2: Worker & Circuit Breaker */}
-      {activeTab === 'worker' && (
+      {activeTab === 'worker' && form && (
         <div style={{ maxWidth: '820px' }}>
           <form onSubmit={handleSave} className="card">
             <div className="card-header">
@@ -668,6 +685,16 @@ export function RetrySettings({
           isAdmin={!authEnabled || currentUser?.role === 'admin'}
           onWorkspacesChanged={(nextSlug) => onWorkspacesChanged?.(nextSlug)}
         />
+      )}
+
+      {/* TAB: Organization (members, invitations, pool subscriptions, audit log) */}
+      {activeTab === 'organization' && (
+        <OrganizationSettings user={currentUser ?? null} onChanged={onPasswordChanged} />
+      )}
+
+      {/* TAB: Site Admin Console */}
+      {activeTab === 'site-admin' && isSiteAdmin && (
+        <SiteAdminConsole user={currentUser ?? null} onImpersonationChanged={onPasswordChanged} />
       )}
 
       {/* TAB 5: Account & Password */}

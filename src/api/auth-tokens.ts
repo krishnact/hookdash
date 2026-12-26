@@ -111,8 +111,8 @@ export const authTokenRoutes: FastifyPluginAsync = async (fastify) => {
       await withTransaction(async (client) => {
         if (uniqueSourceIds.length > 0) {
           const validSrc = await client.query<{ id: string }>(
-            'SELECT id FROM sources WHERE workspace_id = $1 AND id = ANY($2::text[])',
-            [ws.id, uniqueSourceIds],
+            'SELECT id FROM sources WHERE organization_id = $1 AND id = ANY($2::text[])',
+            [ws.organization_id, uniqueSourceIds],
           );
           if (validSrc.rows.length !== uniqueSourceIds.length) {
             const err = new Error('SOURCE_SCOPE_ERR');
@@ -120,10 +120,11 @@ export const authTokenRoutes: FastifyPluginAsync = async (fastify) => {
           }
         }
         await client.query(
-          `INSERT INTO auth_tokens (id, workspace_id, name, token_hash, token_prefix, active, expires_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          `INSERT INTO auth_tokens (id, organization_id, workspace_id, name, token_hash, token_prefix, active, expires_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
           [
             id,
+            ws.organization_id,
             ws.id,
             name,
             generated.hash,
