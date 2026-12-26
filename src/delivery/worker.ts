@@ -1025,20 +1025,20 @@ export class DeliveryWorker {
           });
           const excludedByRouter =
             stage.label === 'router' && deliveryExcludedByDecisions(d, transformed.decisions);
-          const resolvedUrl = resolveDynamicEndpointUrl(
+          if (stage.label === 'endpoint') {
+            for (const endpointId of Object.keys(transformed.decisions.endpoint_urls ?? {})) {
+              if (endpointId !== d.endpoint_id) {
+                throw new Error(`Transform returned an unknown endpoint id "${endpointId}".`);
+              }
+            }
+          }
+          // Batching is disabled for dynamic endpoints, so this only guards against invalid overrides.
+          resolveDynamicEndpointUrl(
             transformed.decisions,
             d.endpoint_id,
-            Number(d.endpoint_dynamic) === 1,
+            false,
             Number(d.event_signature_valid) === 1 || Number(d.event_auth_token_valid) === 1,
           );
-          if (resolvedUrl) {
-            d.endpoint_url = resolvedUrl;
-            await this.db.query(
-              `UPDATE deliveries SET endpoint_url_override = $1
-               WHERE id = $2 AND lock_token IS NOT DISTINCT FROM $3`,
-              [resolvedUrl, d.id, d.lock_token ?? null],
-            );
-          }
           if (transformed.dropped || excludedByRouter) {
             const skipMsg = transformed.dropped
               ? transformed.dropReason
@@ -1410,6 +1410,13 @@ export class DeliveryWorker {
         });
         const excludedByRouter =
           stage.label === 'router' && deliveryExcludedByDecisions(d, transformed.decisions);
+        if (stage.label === 'endpoint') {
+          for (const endpointId of Object.keys(transformed.decisions.endpoint_urls ?? {})) {
+            if (endpointId !== d.endpoint_id) {
+              throw new Error(`Transform returned an unknown endpoint id "${endpointId}".`);
+            }
+          }
+        }
         const resolvedUrl = resolveDynamicEndpointUrl(
           transformed.decisions,
           d.endpoint_id,

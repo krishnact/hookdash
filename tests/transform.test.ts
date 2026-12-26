@@ -7,6 +7,7 @@ import {
   getTransformCacheStats,
   invalidateTransformCache,
   invalidateTransformScript,
+  scriptReferencesIdentifier,
   validateTransformScript,
 } from '../src/delivery/transform.js';
 
@@ -109,6 +110,13 @@ describe('Webhook forwarding transforms', () => {
       day: '2025-02-03',
       same_key: 'order_created',
     });
+  });
+
+  it('ignores comments and quoted strings when detecting VM libraries', () => {
+    expect(scriptReferencesIdentifier('// use _ or dayjs here\nreturn { payload: "_" };', /\b(?:lodash|_)\b/)).toBe(false);
+    expect(scriptReferencesIdentifier("return { payload: 'dayjs' };", /\bdayjs\b/)).toBe(false);
+    expect(scriptReferencesIdentifier('return { payload: { k: _.snakeCase(payload.a) } };', /\b(?:lodash|_)\b/)).toBe(true);
+    expect(scriptReferencesIdentifier('return { payload: `${dayjs(payload.d).year()}` };', /\bdayjs\b/)).toBe(true);
   });
 
   it('supports returning { payload, headers } wrapper', () => {

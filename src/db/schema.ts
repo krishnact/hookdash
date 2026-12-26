@@ -312,6 +312,8 @@ CREATE INDEX IF NOT EXISTS idx_source_auth_tokens_token ON source_auth_tokens(to
 
 -- Local database-backed users (roles: operator | admin)
 -- Env-defined HOOKRELAY_USERNAME/HOOKRELAY_PASSWORD acts as super-admin and is the only principal allowed to manage users.
+-- Note: endpoints_domain_id_fkey (ON UPDATE CASCADE ON DELETE SET NULL) is added in applySchema()
+-- because endpoints is declared before users.
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   username TEXT NOT NULL UNIQUE,

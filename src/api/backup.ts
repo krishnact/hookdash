@@ -14,7 +14,8 @@ import { attachEndpointToDefaultRouter, attachSourceToDefaultRouter, ensureDefau
 import { invalidateRouteCache } from '../routing.js';
 import { parseTransformFailurePolicy } from '../delivery/transform-failure.js';
 import { parseKafkaReplyTopic } from '../delivery/kafka-reply.js';
-import { invalidateTransformCache } from '../delivery/transform.js';
+import { invalidateTransformCache, validateDynamicEndpointUrl } from '../delivery/transform.js';
+import { DOMAIN_ID_REGEX } from '../config/schema.js';
 
 function toIso(val: Date | string | null | undefined): string | null {
   if (!val) return null;
@@ -418,7 +419,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
           continue;
         }
         if (ep.domain_id != null &&
-          (typeof ep.domain_id !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(ep.domain_id.trim()))) {
+          (typeof ep.domain_id !== 'string' || !DOMAIN_ID_REGEX.test(ep.domain_id.trim()))) {
           summary.warnings.push(`Endpoint ${ep.url}: domain_id must be a valid profile ID or null.`);
           continue;
         }
@@ -735,6 +736,20 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
             if (!epId) continue;
             const routerId = (d.router_name && routerByName.get(d.router_name)) || defaultRouterId;
 
+            let endpointUrlOverride: string | null = null;
+            if (d.endpoint_url_override != null) {
+              if (typeof d.endpoint_url_override !== 'string') {
+                summary.warnings.push(`Delivery ${d.id ?? '(unknown)'}: endpoint_url_override must be a string or null.`);
+                continue;
+              }
+              try {
+                endpointUrlOverride = validateDynamicEndpointUrl(d.endpoint_url_override.trim());
+              } catch (err) {
+                summary.warnings.push(`Delivery ${d.id ?? '(unknown)'}: invalid endpoint_url_override (${(err as Error).message}).`);
+                continue;
+              }
+            }
+
             const ins = await client.query(
               `INSERT INTO deliveries (id, event_id, router_id, endpoint_id, status, attempts, next_retry_at, first_eligible_at, last_error, endpoint_url_override, created_at)
                VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8::timestamptz, $9, $10, COALESCE($11::timestamptz, NOW()))
@@ -749,7 +764,7 @@ export const backupRoutes: FastifyPluginAsync = async (fastify) => {
                 d.next_retry_at ?? null,
                 d.first_eligible_at ?? null,
                 d.last_error ?? null,
-                d.endpoint_url_override ?? null,
+                endpointUrlOverride,
                 d.created_at ?? null,
               ],
             );

@@ -8,15 +8,47 @@ import { parseQueryParams, serializeQueryParams } from './query-params.js';
 const TRANSFORM_TIMEOUT_MS = 50;
 export const MAX_TRANSFORM_SCRIPT_LENGTH = 10_000;
 const require = createRequire(import.meta.url);
-const lodashSource = readFileSync(require.resolve('lodash/lodash.js'), 'utf8');
-// Lodash probes the global with Function(), which the transform VM intentionally disables.
-const sandboxLodashSource = lodashSource.replace("Function('return this')()", 'globalThis');
-if (sandboxLodashSource === lodashSource) {
-  throw new Error('The installed Lodash distribution is incompatible with the transform sandbox.');
+let cachedLodashScript: vm.Script | null = null;
+let cachedDayjsScript: vm.Script | null = null;
+let cachedLibraryAliasesScript: vm.Script | null = null;
+
+function getLodashScript(): vm.Script {
+  if (!cachedLodashScript) {
+    const lodashSource = readFileSync(require.resolve('lodash/lodash.js'), 'utf8');
+    // Lodash probes the global with Function(), which the transform VM intentionally disables.
+    const sandboxLodashSource = lodashSource.replace("Function('return this')()", 'globalThis');
+    if (sandboxLodashSource === lodashSource) {
+      throw new Error('The installed Lodash distribution is incompatible with the transform sandbox.');
+    }
+    cachedLodashScript = new vm.Script(sandboxLodashSource, { filename: 'lodash.js' });
+  }
+  return cachedLodashScript;
 }
-const LODASH_SCRIPT = new vm.Script(sandboxLodashSource, { filename: 'lodash.js' });
-const DAYJS_SCRIPT = new vm.Script(readFileSync(require.resolve('dayjs'), 'utf8'), { filename: 'dayjs.min.js' });
-const TRANSFORM_LIBRARY_ALIASES = new vm.Script('globalThis.lodash = globalThis._;');
+
+function getLibraryAliasesScript(): vm.Script {
+  if (!cachedLibraryAliasesScript) {
+    cachedLibraryAliasesScript = new vm.Script('globalThis.lodash = globalThis._;');
+  }
+  return cachedLibraryAliasesScript;
+}
+
+function getDayjsScript(): vm.Script {
+  if (!cachedDayjsScript) {
+    cachedDayjsScript = new vm.Script(readFileSync(require.resolve('dayjs'), 'utf8'), { filename: 'dayjs.min.js' });
+  }
+  return cachedDayjsScript;
+}
+
+function stripCommentsAndQuotedStrings(script: string): string {
+  return script.replace(
+    /\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*"/g,
+    ' ',
+  );
+}
+
+export function scriptReferencesIdentifier(script: string, pattern: RegExp): boolean {
+  return pattern.test(stripCommentsAndQuotedStrings(script));
+}
 const TRANSFORM_CACHE_MAX_ENTRIES = 256;
 
 const transformCache = new Map<string, vm.Script>();
@@ -476,11 +508,13 @@ export function applyTransform(script: string, input: TransformInput): Transform
   const context = vm.createContext(sandbox, {
     codeGeneration: { strings: false, wasm: false },
   });
-  if (/\b(?:lodash|_)\b/.test(script)) {
-    LODASH_SCRIPT.runInContext(context, { timeout: 1000 });
-    TRANSFORM_LIBRARY_ALIASES.runInContext(context, { timeout: TRANSFORM_TIMEOUT_MS });
+  if (scriptReferencesIdentifier(script, /\b(?:lodash|_)\b/)) {
+    getLodashScript().runInContext(context, { timeout: 1000 });
+    getLibraryAliasesScript().runInContext(context, { timeout: TRANSFORM_TIMEOUT_MS });
   }
-  if (/\bdayjs\b/.test(script)) DAYJS_SCRIPT.runInContext(context, { timeout: 1000 });
+  if (scriptReferencesIdentifier(script, /\bdayjs\b/)) {
+    getDayjsScript().runInContext(context, { timeout: 1000 });
+  }
 
   const compiled = compileTransformScript(script);
   const result = compiled.runInContext(context, { timeout: TRANSFORM_TIMEOUT_MS });

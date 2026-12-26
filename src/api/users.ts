@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
+import { invalidateRouteCache } from '../routing.js';
 import {
   hashPassword,
   invalidateUserCountCache,
@@ -240,11 +241,18 @@ export const userRoutes: FastifyPluginAsync = async (fastify) => {
   // DELETE /api/users/:id
   fastify.delete('/:id', async (request, reply) => {
     const { id } = request.params as { id: string };
+    const affected = await db.query<{ workspace_id: string }>(
+      `SELECT DISTINCT workspace_id
+       FROM endpoints
+       WHERE domain_id = (SELECT domain_id FROM users WHERE id = $1)`,
+      [id],
+    );
     const res = await db.query('DELETE FROM users WHERE id = $1 RETURNING id', [id]);
     if ((res.rowCount ?? 0) === 0) {
       return reply.status(404).send({ error: 'User not found.' });
     }
     await db.query('DELETE FROM user_saved_filters WHERE owner_key = $1', [`user:${id}`]);
+    await Promise.all(affected.rows.map((row) => invalidateRouteCache(row.workspace_id)));
     invalidateUserCountCache();
     return { ok: true };
   });

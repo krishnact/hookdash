@@ -33,7 +33,7 @@ export type EventRegistry = Readonly<Record<string, Readonly<Record<string, read
 export function buildEventRegistry(routes: RouteMatch[]): EventRegistry {
   const mutable = Object.create(null) as Record<string, Record<string, string[]>>;
   for (const route of routes) {
-    const domainId = route.endpoint_domain_id?.trim();
+    const domainId = route.endpoint_domain_id?.trim().toLowerCase();
     const eventType = route.endpoint_event_type?.trim();
     if (!domainId || !eventType) continue;
     const byEventType = mutable[domainId] ?? (mutable[domainId] = Object.create(null) as Record<string, string[]>);
@@ -213,8 +213,9 @@ export async function dispatchEventDeliveries(
         eventId: input.eventId,
       });
 
+    const initialHeaders = { ...input.headers };
     let eventBody = input.body;
-    let eventHeaders = input.headers;
+    let eventHeaders = { ...initialHeaders };
     let eventQuery = input.query ?? '';
     let eventType = registrySelection ? registryEventType : input.eventType;
     let hasRoutingHook = false;
@@ -316,7 +317,9 @@ export async function dispatchEventDeliveries(
         : registrySelection
           ? candidateRoutes.filter((route) => registrySelection.includes(route.endpoint_id))
           : candidateRoutes;
-      routerRoutes = filterRoutesForEvent(fallbackRoutes, input.eventType);
+      routerRoutes = endpointSelectionApplied
+        ? fallbackRoutes
+        : filterRoutesForEvent(fallbackRoutes, eventType);
       if (routerRoutes.length === 0) continue;
       first = routerRoutes[0];
       transformError = `${processingStage} error: ${(err as Error).message}`;
@@ -335,7 +338,7 @@ export async function dispatchEventDeliveries(
             status: 'pending',
             lastError: transformError,
             transformedBody: input.body,
-            transformedHeaders: input.headers,
+            transformedHeaders: initialHeaders,
             transformedQuery: input.query ?? '',
           })),
         );

@@ -118,7 +118,6 @@ async function applySchema(pgPool: Pool): Promise<void> {
      WHERE domain_id IS NULL OR btrim(domain_id) = ''`,
   );
   await pgPool.query(`ALTER TABLE users ALTER COLUMN domain_id SET NOT NULL`);
-  await pgPool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_domain_id ON users(domain_id)`);
   await pgPool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_domain_id_ci ON users(LOWER(domain_id))`);
   await pgPool.query(`
     DO $$
@@ -173,8 +172,12 @@ async function seedEndpoint(
     ['ws_default', endpoint.url],
   );
   if (existing.rows[0]) {
-    const updates = ['dynamic = $1'];
-    const values: unknown[] = [endpoint.dynamic ? 1 : 0];
+    const updates: string[] = [];
+    const values: unknown[] = [];
+    if (endpoint.dynamic !== undefined) {
+      updates.push(`dynamic = $${values.length + 1}`);
+      values.push(endpoint.dynamic ? 1 : 0);
+    }
     if (endpoint.event_type !== undefined) {
       updates.push(`event_type = $${values.length + 1}`);
       values.push(eventType);
@@ -183,11 +186,13 @@ async function seedEndpoint(
       updates.push(`domain_id = $${values.length + 1}`);
       values.push(domainId);
     }
-    values.push(existing.rows[0].id);
-    await client.query(
-      `UPDATE endpoints SET ${updates.join(', ')} WHERE id = $${values.length}`,
-      values,
-    );
+    if (updates.length > 0) {
+      values.push(existing.rows[0].id);
+      await client.query(
+        `UPDATE endpoints SET ${updates.join(', ')} WHERE id = $${values.length}`,
+        values,
+      );
+    }
     await attachEndpointToDefaultRouter(client, 'ws_default', existing.rows[0].id);
     return;
   }

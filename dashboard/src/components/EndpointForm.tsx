@@ -23,7 +23,6 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
   const isEdit = Boolean(endpointId);
   const [loading, setLoading] = useState(isEdit);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [domainProfilesError, setDomainProfilesError] = useState<string | null>(null);
   const [locked, setLocked] = useState(false);
   const [defaultTimeout, setDefaultTimeout] = useState(30000);
   const [defaultMaxRetries, setDefaultMaxRetries] = useState(8);
@@ -33,7 +32,6 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
   const [url, setUrl] = useState('');
   const [dynamic, setDynamic] = useState(false);
   const [domainId, setDomainId] = useState('');
-  const [domainProfiles, setDomainProfiles] = useState<Array<{ display_name: string | null; domain_id: string }>>([]);
   const [eventType, setEventType] = useState('');
   const [name, setName] = useState('');
   const [notes, setNotes] = useState('');
@@ -79,16 +77,15 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
       } catch {
         // Keep built-in defaults when settings are unavailable.
       }
-      try {
-        const profileResponse = await api.getDomainProfiles();
-        if (!cancelled) {
-          setDomainProfiles(Array.isArray(profileResponse?.profiles) ? profileResponse.profiles : []);
-        }
-      } catch (err: any) {
-        if (!cancelled) setDomainProfilesError(err.message || 'Failed to load domain profiles.');
-      }
-
       if (!endpointId) {
+        try {
+          const authState = await api.getAuthMe();
+          if (!cancelled && authState?.user?.domain_id) {
+            setDomainId(authState.user.domain_id);
+          }
+        } catch {
+          // Leave blank when auth profile is unavailable.
+        }
         if (!cancelled) {
           setTimeoutMs(timeout);
           setConnectTimeoutMs(Math.min(10000, timeout));
@@ -252,7 +249,6 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
     const payload = {
       url,
       dynamic,
-      domain_id: domainId || null,
       event_type: eventType.trim() || null,
       name: name.trim() || null,
       notes: notes.trim() || null,
@@ -419,29 +415,17 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
               />
             </div>
             <div className="field">
-              <label className="field-label">Domain profile (optional)</label>
-              <select
-                className="input"
-                value={domainId}
-                onChange={(e) => setDomainId(e.target.value)}
-                disabled={locked}
-              >
-                <option value="">No domain profile</option>
-                {domainId && !domainProfiles.some((profile) => profile.domain_id === domainId) && (
-                  <option value={domainId}>{domainId} (current)</option>
-                )}
-                {domainProfiles.map((profile) => (
-                  <option key={profile.domain_id} value={profile.domain_id}>
-                    {profile.display_name || profile.domain_id} ({profile.domain_id})
-                  </option>
-                ))}
-              </select>
+              <label className="field-label">Domain ID</label>
+              <input
+                type="text"
+                className="input mono"
+                value={domainId || '—'}
+                readOnly
+                disabled
+              />
               <span className="field-hint">
-                Used with Event Type to route requests containing a matching <code className="mono">domain_id</code> query parameter.
+                Automatically assigned from your user profile (read-only). Used with Event Type to route requests containing a matching <code className="mono">domain_id</code> query parameter.
               </span>
-              {domainProfilesError && (
-                <span className="field-hint" style={{ color: 'var(--error-text)' }}>{domainProfilesError}</span>
-              )}
             </div>
             <div className="field">
               <label className="field-label">Event Type (optional)</label>
@@ -466,7 +450,7 @@ export function EndpointForm({ endpointId, onBack }: EndpointFormProps) {
               Allow transform to set the destination URL
             </label>
             <span className="field-hint">
-              Dynamic URLs are honored only when the source authenticated with a valid token or signature. A transform sets one with <code className="mono">decisions.endpoint_urls</code>.
+              Dynamic URLs are honored only when the source authenticated with a valid token or signature, and disable batching for this endpoint. A transform sets one with <code className="mono">decisions.endpoint_urls</code>.
             </span>
             <div className="field">
               <label className="field-label">HTTP Method</label>

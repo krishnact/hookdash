@@ -17,4 +17,4 @@ return {
 };
 ```
 
-Library code is evaluated from its installed distribution inside the VM for each transform context. The transform does not receive host-side library objects. The VM has a 50 ms execution timeout, but Node.js documents that `vm` is not a security boundary; use transform scripts only from trusted administrators.
+Library sources are loaded lazily on first use and evaluated from their installed distribution inside the VM for each transform context that references them (comments and quoted strings are ignored during detection). The transform does not receive host-side library objects. Evaluating Lodash in a fresh VM context adds per-delivery CPU overhead. The VM has a 50 ms execution timeout, but Node.js documents that `vm` is not a security boundary; use transform scripts only from trusted administrators.

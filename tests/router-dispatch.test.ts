@@ -56,6 +56,11 @@ describe('Router transform decisions', () => {
     expect(Object.isFrozen(registry)).toBe(true);
     expect(Object.isFrozen(registry.dom_acme)).toBe(true);
     expect(Object.isFrozen(registry.dom_acme['order.created'])).toBe(true);
+
+    const mixedCase = buildEventRegistry([
+      route({ endpoint_domain_id: 'DOM_ACME', endpoint_event_type: 'order.created' }),
+    ]);
+    expect(mixedCase.dom_acme['order.created']).toEqual(['ep_orders']);
   });
 
   it('selects registered endpoints from the domain query and payload event type aliases', async () => {
@@ -91,6 +96,35 @@ describe('Router transform decisions', () => {
 
     const inserts = query.mock.calls.filter(([sql]) => String(sql).includes('INSERT INTO deliveries'));
     expect(inserts.map((call) => call[1][3])).toEqual(['ep_orders']);
+  });
+
+  it('parks registry-selected deliveries when transform fails even if incoming eventType differed', async () => {
+    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    await dispatchEventDeliveries(
+      { query } as any,
+      {
+        eventId: 'evt_registry_fail',
+        routes: [
+          route({
+            endpoint_domain_id: 'dom_acme',
+            endpoint_event_type: 'order.created',
+            router_event_filter: JSON.stringify(['order.created']),
+            router_transform_script: 'throw new Error("boom");',
+          }),
+        ],
+        workspace: { id: 'ws_default', slug: 'default' },
+        source: { id: 'src_1', name: 'orders', provider: 'generic' },
+        eventType: 'order.updated',
+        headers: {},
+        query: '?domain_id=dom_acme',
+        body: JSON.stringify({ event_type: 'order.created' }),
+      },
+    );
+
+    const inserts = query.mock.calls.filter(([sql]) => String(sql).includes('INSERT INTO deliveries'));
+    expect(inserts).toHaveLength(1);
+    expect(inserts[0][1][3]).toBe('ep_orders');
+    expect(inserts[0][1][4]).toBe('transform_failed');
   });
 
   it('keeps ordinary routing when no domain is provided or the registry has no match', async () => {

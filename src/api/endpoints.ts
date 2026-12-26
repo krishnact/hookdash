@@ -7,6 +7,7 @@ import { MAX_INITIAL_DELAY_MS } from '../delivery/delay.js';
 import { deliverHttp, parseEndpointHttpSettings } from '../delivery/http-client.js';
 import { parseArtifactName, parseArtifactNotes } from '../artifact-meta.js';
 import { attachEndpointToDefaultRouter, type Queryable } from '../default-router.js';
+import { DOMAIN_ID_REGEX } from '../config/schema.js';
 import { invalidateRouteCache } from '../routing.js';
 
 function parseInitialDelayMs(
@@ -115,7 +116,7 @@ function parseMaxInFlight(
 
 function parseDomainId(raw: unknown): { ok: true; value: string | null } | { ok: false; error: string } {
   if (raw === undefined || raw === null || raw === '') return { ok: true, value: null };
-  if (typeof raw !== 'string' || raw.trim().length > 64 || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(raw.trim())) {
+  if (typeof raw !== 'string' || raw.trim().length > 64 || !DOMAIN_ID_REGEX.test(raw.trim())) {
     return { ok: false, error: 'domain_id must start with a letter or number and contain only letters, numbers, dots, underscores, or hyphens (max 64 characters).' };
   }
   return { ok: true, value: raw.trim().toLowerCase() };
@@ -345,7 +346,7 @@ export async function importPortableEndpoints(
           existing.rows[0].id,
           kafkaReplyTopic.value,
           item.dynamic === true ? 1 : 0,
-          typeof item.event_type === 'string' && item.event_type.trim() ? item.event_type.trim() : null,
+          parsedEventType.value,
           domainId,
         ],
       );
@@ -386,7 +387,7 @@ export async function importPortableEndpoints(
           allowInsecure,
           kafkaReplyTopic.value,
           item.dynamic === true ? 1 : 0,
-          typeof item.event_type === 'string' && item.event_type.trim() ? item.event_type.trim() : null,
+          parsedEventType.value,
           domainId,
         ],
       );
@@ -488,6 +489,9 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
 
     const defaults = await getDeliverySettings(db, fastify.hookrelayConfig?.delivery);
     const result = await importPortableEndpoints(db, ws.id, list, defaults);
+    if (result.created > 0 || result.updated > 0) {
+      await invalidateRouteCache(ws.id);
+    }
     return { success: true, ...result };
   });
 
@@ -577,8 +581,20 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
     if (body.dynamic !== undefined && typeof body.dynamic !== 'boolean') {
       return reply.status(400).send({ error: 'dynamic must be a boolean.' });
     }
-    const parsedDomainId = parseDomainId(body.domain_id);
+    const caller = request.authUser;
+    const hasExplicitDomainId = 'domain_id' in body && body.domain_id !== undefined && body.domain_id !== null && body.domain_id !== '';
+    const parsedDomainId = hasExplicitDomainId
+      ? parseDomainId(body.domain_id)
+      : { ok: true as const, value: caller?.domain_id ?? null };
     if (!parsedDomainId.ok) return reply.status(400).send({ error: parsedDomainId.error });
+    if (
+      caller &&
+      caller.role !== 'admin' &&
+      hasExplicitDomainId &&
+      parsedDomainId.value !== caller.domain_id
+    ) {
+      return reply.status(403).send({ error: 'You can only assign your own domain ID to an endpoint.' });
+    }
     const parsedEventType = parseEndpointEventType(body.event_type);
     if (!parsedEventType.ok) return reply.status(400).send({ error: parsedEventType.error });
     if (parsedDomainId.value) {
@@ -807,8 +823,18 @@ export const endpointRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(400).send({ error: 'dynamic must be a boolean.' });
     }
     const nextDynamic = 'dynamic' in body ? (body.dynamic ? 1 : 0) : Number(existing.dynamic) === 1 ? 1 : 0;
+    const caller = request.authUser;
     const parsedDomainId = 'domain_id' in body ? parseDomainId(body.domain_id) : { ok: true as const, value: existing.domain_id ?? null };
     if (!parsedDomainId.ok) return reply.status(400).send({ error: parsedDomainId.error });
+    if (
+      caller &&
+      caller.role !== 'admin' &&
+      'domain_id' in body &&
+      parsedDomainId.value !== (existing.domain_id ?? null) &&
+      parsedDomainId.value !== caller.domain_id
+    ) {
+      return reply.status(403).send({ error: 'You cannot change an endpoint to another user\'s domain ID.' });
+    }
     const parsedEventType = 'event_type' in body
       ? parseEndpointEventType(body.event_type)
       : { ok: true as const, value: existing.event_type ?? null };

@@ -14,6 +14,13 @@ export const batchConfigSchema = z.object({
   window_ms: z.number().int().min(100).max(300000),
 });
 
+export const DOMAIN_ID_REGEX = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+
+export const domainIdSchema = z.string().trim().min(1).max(64).regex(
+  DOMAIN_ID_REGEX,
+  'Domain ID must start with a letter or number and contain only letters, numbers, dots, underscores, or hyphens.',
+);
+
 const endpointConfigSchema = z.object({
   url: z.string().url(),
   name: z.string().max(120).optional(),
@@ -33,10 +40,7 @@ const endpointConfigSchema = z.object({
   transform_failure_policy: z.enum(['passthrough', 'park']).optional(),
   kafka_reply_topic: z.string().max(249).optional().nullable(),
   dynamic: z.boolean().optional(),
-  domain_id: z.string().trim().min(1).max(64).regex(
-    /^[a-z0-9][a-z0-9._-]*$/i,
-    'Domain ID must start with a letter or number and contain only letters, numbers, dots, underscores, or hyphens.',
-  ).optional().nullable(),
+  domain_id: domainIdSchema.optional().nullable(),
   event_type: z.string().trim().max(200).optional().nullable(),
   http_method: z.enum(['POST', 'GET']).optional(),
 });

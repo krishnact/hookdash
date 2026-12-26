@@ -26,30 +26,49 @@ type RoutingHook = (
   input: RoutingHookInput,
 ) => RoutingHookResult | Partial<RoutingHookResult> | void | Promise<RoutingHookResult | Partial<RoutingHookResult> | void>;
 
+interface CachedHookEntry {
+  mtimeNs: bigint;
+  ctimeNs: bigint;
+  size: bigint;
+  ino: bigint;
+  hook: RoutingHook;
+}
+
+const hookModuleCache = new Map<string, CachedHookEntry>();
+
+export function clearRoutingHookCache(): void {
+  hookModuleCache.clear();
+}
+
 function hooksDirectory(): string {
   return resolve(process.env.HOOKRELAY_HOOKS_DIR || 'config/hooks');
 }
 
-async function hookFile(phase: RoutingHookPhase, routerName?: string): Promise<string | null> {
-  const directory = hooksDirectory();
-  if (routerName && /^[a-z0-9-]+$/.test(routerName)) {
-    const routerPath = resolve(directory, `${routerName}.${phase}.js`);
-    try {
-      await stat(routerPath);
-      return routerPath;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
-  }
-
-  const defaultPath = resolve(directory, `${phase}.js`);
+async function statIfExists(filePath: string): Promise<{ mtimeNs: bigint; ctimeNs: bigint; size: bigint; ino: bigint } | null> {
   try {
-    await stat(defaultPath);
-    return defaultPath;
+    const info = await stat(filePath, { bigint: true });
+    return { mtimeNs: info.mtimeNs, ctimeNs: info.ctimeNs, size: info.size, ino: info.ino };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
   }
+}
+
+async function hookFile(
+  phase: RoutingHookPhase,
+  routerName?: string,
+): Promise<{ path: string; stat: { mtimeNs: bigint; ctimeNs: bigint; size: bigint; ino: bigint } } | null> {
+  const directory = hooksDirectory();
+  if (routerName && /^[a-z0-9-]+$/.test(routerName)) {
+    const routerPath = resolve(directory, `${routerName}.${phase}.js`);
+    const routerStat = await statIfExists(routerPath);
+    if (routerStat) return { path: routerPath, stat: routerStat };
+  }
+
+  const defaultPath = resolve(directory, `${phase}.js`);
+  const defaultStat = await statIfExists(defaultPath);
+  if (defaultStat) return { path: defaultPath, stat: defaultStat };
+  return null;
 }
 
 function normalizeOutput(
@@ -113,16 +132,32 @@ export async function runRoutingHook(
   routerName: string,
   input: RoutingHookInput,
 ): Promise<RoutingHookResult | undefined> {
-  const filePath = await hookFile(phase, routerName);
-  if (!filePath) return undefined;
+  const resolved = await hookFile(phase, routerName);
+  if (!resolved) return undefined;
 
-  const source = await readFile(filePath, 'utf8');
-  const contentHash = createHash('sha256').update(source).digest('hex');
-  const moduleUrl = `${pathToFileURL(filePath).href}?updated=${contentHash}`;
-  const hookModule = (await import(moduleUrl)) as { default?: RoutingHook };
-  if (typeof hookModule.default !== 'function') {
-    throw new Error(`Routing hook "${filePath}" must have a default-exported function.`);
+  const { path: filePath, stat: fileStat } = resolved;
+  const cached = hookModuleCache.get(filePath);
+  let hookFn: RoutingHook;
+  if (
+    cached &&
+    cached.mtimeNs === fileStat.mtimeNs &&
+    cached.ctimeNs === fileStat.ctimeNs &&
+    cached.size === fileStat.size &&
+    cached.ino === fileStat.ino
+  ) {
+    hookFn = cached.hook;
+  } else {
+    const source = await readFile(filePath, 'utf8');
+    const contentHash = createHash('sha256').update(source).digest('hex');
+    const moduleUrl = `${pathToFileURL(filePath).href}?updated=${contentHash}`;
+    const hookModule = (await import(moduleUrl)) as { default?: RoutingHook };
+    if (typeof hookModule.default !== 'function') {
+      throw new Error(`Routing hook "${filePath}" must have a default-exported function.`);
+    }
+    hookFn = hookModule.default;
+    hookModuleCache.set(filePath, { ...fileStat, hook: hookFn });
   }
-  const output = await hookModule.default(input);
+
+  const output = await hookFn(input);
   return normalizeOutput(phase, input, output);
 }

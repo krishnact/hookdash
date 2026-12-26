@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { invalidateRouteCache } from '../routing.js';
+import { domainIdSchema } from '../config/schema.js';
 import {
   authenticateCredentials,
   buildAnonymousUser,
@@ -31,10 +32,7 @@ const changePasswordSchema = z.object({
 });
 
 const updateProfileSchema = z.object({
-  domain_id: z.string().trim().min(3).max(64).regex(
-    /^[a-z0-9][a-z0-9._-]*$/i,
-    'Domain ID must start with a letter or number and contain only letters, numbers, dots, underscores, or hyphens.',
-  ),
+  domain_id: domainIdSchema,
 });
 
 // Simple per-IP login brute-force protection (10 failed attempts / 15 min)
@@ -89,13 +87,14 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
     };
   });
 
-  fastify.get('/domain-profiles', async () => {
-    const res = await db.query(
-      `SELECT display_name, domain_id
-       FROM users
-       ORDER BY display_name ASC NULLS LAST, domain_id ASC`,
-    );
-    return { profiles: res.rows };
+  fastify.get('/domain-profiles', async (request) => {
+    const user = request.authUser;
+    if (!user || !user.domain_id) {
+      return { profiles: [] };
+    }
+    return {
+      profiles: [{ display_name: user.display_name, domain_id: user.domain_id }],
+    };
   });
 
   fastify.put('/profile', async (request, reply) => {
@@ -110,12 +109,6 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     const domainId = parsed.data.domain_id.toLowerCase();
-    const affected = await db.query<{ workspace_id: string }>(
-      `SELECT DISTINCT workspace_id
-       FROM endpoints
-       WHERE domain_id = (SELECT domain_id FROM users WHERE id = $1)`,
-      [user.id],
-    );
     try {
       const updated = await db.query<{ domain_id: string }>(
         `UPDATE users
@@ -127,6 +120,12 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
       if (!updated.rows[0]) {
         return reply.status(404).send({ error: 'User profile not found.' });
       }
+      const affected = await db.query<{ workspace_id: string }>(
+        `SELECT DISTINCT workspace_id
+         FROM endpoints
+         WHERE domain_id = $1`,
+        [updated.rows[0].domain_id],
+      );
       await Promise.all(affected.rows.map((row) => invalidateRouteCache(row.workspace_id)));
       return { domain_id: updated.rows[0].domain_id };
     } catch (err) {

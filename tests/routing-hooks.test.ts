@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dispatchEventDeliveries } from '../src/delivery/router-dispatch.js';
-import { runRoutingHook, type RoutingHookInput } from '../src/delivery/routing-hooks.js';
+import { clearRoutingHookCache, runRoutingHook, type RoutingHookInput } from '../src/delivery/routing-hooks.js';
 
 const input: RoutingHookInput = {
   body: '{"order":1}',
@@ -20,6 +20,7 @@ describe('routing hooks', () => {
   let originalHooksDirectory: string | undefined;
 
   beforeEach(async () => {
+    clearRoutingHookCache();
     directory = await mkdtemp(join(tmpdir(), 'hookrelay-hooks-'));
     originalHooksDirectory = process.env.HOOKRELAY_HOOKS_DIR;
     process.env.HOOKRELAY_HOOKS_DIR = directory;
@@ -154,6 +155,67 @@ describe('routing hooks', () => {
 
     const inserts = query.mock.calls.filter(([sql]) => String(sql).includes('INSERT INTO deliveries'));
     expect(inserts.map((call) => call[1][3])).toEqual(['ep_2']);
+  });
+
+  it('isolates in-place header mutations across routers and passthrough fallback', async () => {
+    await writeFile(
+      join(directory, 'pre-routing.js'),
+      `export default (event) => {
+         event.headers['x-leaked'] = 'yes';
+         return event;
+       };`,
+    );
+    await writeFile(
+      join(directory, 'second.pre-routing.js'),
+      `export default (event) => {
+         event.headers['x-saw-leak'] = event.headers['x-leaked'] || 'no';
+         return event;
+       };`,
+    );
+    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    await dispatchEventDeliveries(
+      { query } as any,
+      {
+        eventId: 'evt_isolation',
+        routes: [
+          {
+            router_id: 'rtr_1',
+            router_name: 'first',
+            router_event_filter: null,
+            router_transform_script: 'throw new Error("boom");',
+            router_transform_failure_policy: 'passthrough',
+            endpoint_id: 'ep_1',
+            endpoint_name: 'one',
+            endpoint_url: 'https://example.test/one',
+            endpoint_dynamic: 0,
+            endpoint_event_filter: null,
+            initial_delay_ms: 0,
+          },
+          {
+            router_id: 'rtr_2',
+            router_name: 'second',
+            router_event_filter: null,
+            router_transform_script: null,
+            endpoint_id: 'ep_2',
+            endpoint_name: 'two',
+            endpoint_url: 'https://example.test/two',
+            endpoint_dynamic: 0,
+            endpoint_event_filter: null,
+            initial_delay_ms: 0,
+          },
+        ],
+        workspace: { id: 'ws_default', slug: 'default' },
+        source: { id: 'src_1', name: 'orders', provider: 'generic' },
+        eventType: 'order.created',
+        headers: { 'x-original': '1' },
+        body: '{}',
+      },
+    );
+
+    const inserts = query.mock.calls.filter(([sql]) => String(sql).includes('INSERT INTO deliveries'));
+    expect(inserts).toHaveLength(2);
+    expect(JSON.parse(inserts[0][1][10])).toEqual({ 'x-original': '1' });
+    expect(JSON.parse(inserts[1][1][10])['x-saw-leak']).toBe('no');
   });
 
   it('rejects invalid hook results and event-type changes after routing', async () => {

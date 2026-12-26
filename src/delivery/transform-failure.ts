@@ -2,9 +2,11 @@ import type { Pool, PoolClient } from 'pg';
 import { applyTransform, resolveDynamicEndpointUrl, type TransformDecisions } from './transform.js';
 import { buildDeliveryContext } from './templates.js';
 import {
+  buildEventRegistry,
   deliveryExcludedByDecisions,
   filterRoutesByDecisions,
 } from './router-dispatch.js';
+import { runRoutingHook } from './routing-hooks.js';
 import type { TransformFailurePolicy } from '../types/index.js';
 import { computeDecisionEligibleAt, type RouteMatch } from '../routing.js';
 
@@ -229,49 +231,93 @@ export async function reprocessTransformFailed(
 
     const first = routerRows[0];
 
-    const headers = parseHeaders(first.event_headers);
+    const initialHeaders = parseHeaders(first.event_headers);
     const policy = parseTransformFailurePolicy(first.router_transform_failure_policy);
     let transformedBody = first.event_body;
-    let transformedHeaders = headers;
+    let transformedHeaders = { ...initialHeaders };
     let transformedQuery = first.event_query ?? '';
+    let eventType = first.event_type;
     let decisions: TransformDecisions = { drop: false };
     let transformError: string | null = null;
+    let hookSelectedIds: Set<string> | null = null;
+    let processingStage = 'pre-routing hook';
 
-    if (first.router_transform_script && first.router_transform_script.trim()) {
-      try {
-        const endpoints = routerRows.map((row) => ({
-          id: row.endpoint_id,
-          name: row.endpoint_name,
-          url: row.endpoint_url,
-          dynamic: Number(row.endpoint_dynamic) === 1,
-        }));
-        const ctx = buildDeliveryContext({
-          source: {
-            id: first.source_id,
-            name: first.source_name,
-            provider: first.source_provider ?? 'generic',
-          },
-          router: { id: first.router_id, name: first.router_name, endpoints },
-          workspace: { id: first.workspace_id, slug: first.workspace_slug },
-          requestHeaders: headers,
-          rawBody: first.event_body,
-          query: first.event_query ?? '',
-          contentType: first.event_content_type,
-          receivedAt: first.event_received_at,
-          signatureValid: first.event_signature_valid,
-          eventId: first.event_id,
-          eventType: first.event_type,
-        });
+    const routes: RouteMatch[] = routerRows.map((row) => ({
+      router_id: row.router_id,
+      router_name: row.router_name,
+      router_event_filter: null,
+      router_transform_script: row.router_transform_script,
+      router_transform_failure_policy: parseTransformFailurePolicy(row.router_transform_failure_policy),
+      endpoint_id: row.endpoint_id,
+      endpoint_name: row.endpoint_name,
+      endpoint_url: row.endpoint_url,
+      endpoint_dynamic: row.endpoint_dynamic,
+      endpoint_event_filter: null,
+      initial_delay_ms: row.initial_delay_ms,
+    }));
+    const endpoints = routerRows.map((row) => ({
+      id: row.endpoint_id,
+      name: row.endpoint_name,
+      url: row.endpoint_url,
+      dynamic: Number(row.endpoint_dynamic) === 1,
+    }));
+    const buildContext = (
+      body: string,
+      headers: Record<string, string>,
+      query: string,
+      currentEventType: string | null,
+    ) =>
+      buildDeliveryContext({
+        source: {
+          id: first.source_id,
+          name: first.source_name,
+          provider: first.source_provider ?? 'generic',
+        },
+        router: { id: first.router_id, name: first.router_name, endpoints },
+        workspace: { id: first.workspace_id, slug: first.workspace_slug },
+        requestHeaders: headers,
+        rawBody: body,
+        query,
+        contentType: first.event_content_type,
+        receivedAt: first.event_received_at,
+        signatureValid: first.event_signature_valid,
+        eventId: first.event_id,
+        eventType: currentEventType,
+      });
+    const platform = Object.freeze({ eventRegistry: buildEventRegistry(routes) });
+
+    try {
+      const preHook = await runRoutingHook('pre-routing', first.router_name, {
+        body: transformedBody,
+        headers: transformedHeaders,
+        query: transformedQuery,
+        eventType,
+        sourceName: first.source_name,
+        context: buildContext(transformedBody, transformedHeaders, transformedQuery, eventType),
+        platform,
+      });
+      if (preHook) {
+        transformedBody = preHook.body;
+        transformedHeaders = preHook.headers;
+        transformedQuery = preHook.query;
+        eventType = preHook.eventType;
+        if (preHook.endpointIds !== undefined) {
+          hookSelectedIds = new Set(preHook.endpointIds);
+        }
+      }
+
+      if (first.router_transform_script && first.router_transform_script.trim()) {
+        processingStage = 'router transform';
         const transformed = applyTransform(first.router_transform_script, {
-          body: first.event_body,
-          headers,
-          query: first.event_query ?? '',
-          eventType: first.event_type,
+          body: transformedBody,
+          headers: transformedHeaders,
+          query: transformedQuery,
+          eventType,
           sourceName: first.source_name,
-          context: ctx,
+          context: buildContext(transformedBody, transformedHeaders, transformedQuery, eventType),
         });
         decisions = transformed.decisions;
-        for (const [endpointId, overrideUrl] of Object.entries(decisions.endpoint_urls ?? {})) {
+        for (const endpointId of Object.keys(decisions.endpoint_urls ?? {})) {
           const row = routerRows.find((item) => item.endpoint_id === endpointId);
           if (!row) throw new Error(`Transform returned an unknown endpoint id "${endpointId}".`);
           resolveDynamicEndpointUrl(
@@ -287,9 +333,26 @@ export async function reprocessTransformFailed(
         if (transformed.dropped) {
           decisions = { ...decisions, drop: true, reason: transformed.dropReason ?? decisions.reason };
         }
-      } catch (err) {
-        transformError = `router transform error: ${(err as Error).message}`;
       }
+
+      processingStage = 'post-routing hook';
+      const postHook = await runRoutingHook('post-routing', first.router_name, {
+        body: transformedBody,
+        headers: transformedHeaders,
+        query: transformedQuery,
+        eventType,
+        sourceName: first.source_name,
+        context: buildContext(transformedBody, transformedHeaders, transformedQuery, eventType),
+        platform,
+      });
+      if (postHook) {
+        transformedBody = postHook.body;
+        transformedHeaders = postHook.headers;
+        transformedQuery = postHook.query;
+        eventType = postHook.eventType;
+      }
+    } catch (err) {
+      transformError = `${processingStage} error: ${(err as Error).message}`;
     }
 
     if (transformError) {
@@ -297,7 +360,7 @@ export async function reprocessTransformFailed(
         for (const row of routerRows) {
           await markPending(db, row.id, {
             transformedBody: first.event_body,
-            transformedHeaders: headers,
+            transformedHeaders: initialHeaders,
             transformedQuery: first.event_query ?? '',
           });
           result.requeued += 1;
@@ -311,20 +374,10 @@ export async function reprocessTransformFailed(
       continue;
     }
 
-    const routes: RouteMatch[] = routerRows.map((row) => ({
-      router_id: row.router_id,
-      router_name: row.router_name,
-      router_event_filter: null,
-      router_transform_script: row.router_transform_script,
-      router_transform_failure_policy: parseTransformFailurePolicy(row.router_transform_failure_policy),
-      endpoint_id: row.endpoint_id,
-      endpoint_name: row.endpoint_name,
-      endpoint_url: row.endpoint_url,
-      endpoint_dynamic: row.endpoint_dynamic,
-      endpoint_event_filter: null,
-      initial_delay_ms: row.initial_delay_ms,
-    }));
-    const selectedIds = new Set(filterRoutesByDecisions(routes, decisions).map((route) => route.endpoint_id));
+    const activeRoutes = hookSelectedIds
+      ? routes.filter((route) => hookSelectedIds.has(route.endpoint_id))
+      : routes;
+    const selectedIds = new Set(filterRoutesByDecisions(activeRoutes, decisions).map((route) => route.endpoint_id));
 
     for (const row of routerRows) {
       if (decisions.drop) {
